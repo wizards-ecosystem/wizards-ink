@@ -17,8 +17,8 @@ qualification; all three gates below remain unchanged.
 
 ## Timing decision
 
-The first public launch, the announcement and the first release, follows Gate 2; the repository is public
-earlier, once [ADR-0235](../decisions/0235-the-repository-goes-public-when-a-checklist-holds-and-work-lands-on-main-continuously.md)'s checklist holds. Gate 2 follows Gate 1, the Foundation and
+The first public launch, the announcement and the first release, follows Gate 2; repository visibility
+follows [ADR-0235](../decisions/0235-the-repository-goes-public-when-a-checklist-holds-and-work-lands-on-main-continuously.md)'s checklist, not this gate. Gate 2 follows Gate 1, the Foundation and
 Bootstrap Baseline, and the v0.4 self-hosting fixed point: the staged-stability decision
 D18 in the [retired planning record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/archive/godfile-2026-09-03.md) and
 [ADR-0126](../decisions/0126-stability-is-earned-in-stages.md). The version label is
@@ -303,7 +303,7 @@ Visibility follows the checklist of [ADR-0235](../decisions/0235-the-repository-
   candidate source and advertised levels. Its full evidence commit SHA is pinned for the
   tag workflow, and its archive digest and transcript review are retained. A reviewing fresh
   agent makes that review, which shares its model's blind spots.
-- [ ] The press kit and claims matrix are complete and link to evidence, not screenshots
+- [ ] The [press and evidence page](press.md) and the [claims matrix](claims.md) are complete and link to evidence, not screenshots
   alone.
 - [ ] G-136: six fresh agent sessions complete the
   [predictability study](../../evals/predictability/protocol.md), and its required repairs
@@ -361,7 +361,7 @@ At 1.0:
 ## Strongly preferred before Beat 1
 
 Beat 1 is the first public announcement, made at Gate 2
-(news beats). These items improve conversion and trust but may ship shortly after launch if the absence is
+([timing map](README.md#shared-timing-map)). These items improve conversion and trust but may ship shortly after launch if the absence is
 prominent and the core path is still excellent:
 
 - [ ] Native artifacts exist for macOS and Windows and are exercised there. The first preview has
@@ -372,8 +372,7 @@ prominent and the core path is still excellent:
   setup.
 - [ ] The Beat 1 agent-enablement set exists at the candidate SHA: `llms.txt` linked
   from the README and docs, Markdown routes for docs pages, an `AGENTS.md` in the
-  `wzi new` template, and the regenerated agent primer
-  (adoption).
+  `wzi new` template, and the regenerated agent primer.
 - [ ] Two fresh agents complete installation and the authority demo on clean environments
   without maintainer intervention, as Gate 1's install box runs them, and their friction results
   are fixed or documented. Agents do not show that people can do the same.
@@ -435,9 +434,8 @@ The roadmap is updated when engineering phases land. In that same pull request o
 commit, the owner of the milestone must review:
 
 1. the relevant readiness boxes;
-2. the matching row in [claims.md](claims.md);
-3. the corresponding plan in the maintainer's private news beats; and
-4. any route in the maintainer's private outlet list whose evidence has aged past 30 days.
+2. the matching row in [claims.md](claims.md) and the [press and evidence page](press.md); and
+3. the matching line of the [timing map](README.md#shared-timing-map).
 
 Before Beat 1, the public-docs owner refreshes all HEAD-sensitive statements after the
 final engineering batch. Before any later beat, the release owner records a new
