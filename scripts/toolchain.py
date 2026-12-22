@@ -24,6 +24,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from collections.abc import Mapping
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -54,6 +55,15 @@ def cargo_build(*args: str, env: dict[str, str] | None = None) -> None:
     subprocess.run(["cargo", "build", "--release", "--locked", *args], cwd=ROOT, check=True, env=env)
 
 
+def musl_compiler(target: str, env: Mapping[str, str]) -> str | None:
+    """The C compiler `env` gives Wasmtime's helper."""
+    for name in (f"CC_{target}", f"CC_{target.replace('-', '_')}"):
+        if env.get(name):
+            return env[name]
+    path = env.get("PATH")
+    return shutil.which("x86_64-linux-musl-gcc", path=path) or shutil.which("musl-gcc", path=path)
+
+
 def musl_compiler_env(target: str, host: str) -> dict[str, str]:
     dashed = f"CC_{target}"
     underscored = f"CC_{target.replace('-', '_')}"
@@ -62,7 +72,7 @@ def musl_compiler_env(target: str, host: str) -> dict[str, str]:
     env = {flags_key: " ".join((os.environ.get(flags_key, ""), *baseline)).strip()}
     if os.environ.get(dashed) or os.environ.get(underscored):
         return env
-    compiler = shutil.which("x86_64-linux-musl-gcc") or shutil.which("musl-gcc")
+    compiler = musl_compiler(target, os.environ)
     if compiler is None and host == target:
         compiler = shutil.which("cc")
     if compiler is None:

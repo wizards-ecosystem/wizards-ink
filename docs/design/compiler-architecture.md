@@ -1351,9 +1351,10 @@ It bootstraps, installs that B in a copy of its toolchain, and tests it with the
 generation, CLI, native, component, mutation, soak, fuzz and seed jobs. A failed
 bootstrap ends the run. After any other failure the remaining jobs still run.
 `<commit>-fixed-point/manifest.json` lists each check with its commands and `pass`,
-`fail` or `not run`. A failed job fails every check it decides. The run rebuilds the
-seed on the same machine, so a clean, disconnected machine still has to
-[replay the archives](#replaying-from-verified-archives) once.
+`fail` or `not run`. A failed job fails every check it decides, and a run whose
+checkout moved proves none. The run replays the seed on its own machine, so check 11
+stays `not run` and the whole run `incomplete` until it gets the receipt of
+[a clean machine](#replaying-on-a-clean-machine).
 
 The generation comparison requires a bootstrap from a clean Git checkout.
 Before starting A and after each step it checks the original manifest, the
@@ -1423,7 +1424,9 @@ python3 scripts/verify.py gates ../wizzy-toolchain
 `gates` runs the CLI, language server, package, native library and component tests
 this way, then two minutes of random image mutants. A mutant the verifier accepts
 must end the same way on the VM and as native code. The night adds the executable
-comparison, the generated programs and the fuzz seeds.
+comparison, programs with their unreached statements deleted, the slow benchmarks, the
+generated and rewritten programs and the seeds of the image fuzz target. The generation
+comparison sweeps these images under the engine settings and the schedules.
 
 The executable comparison builds each selected run program twice from source and
 compares the linked bytes before it starts a process. Each link has its own fresh
@@ -1462,11 +1465,14 @@ Retain the revision, tree ID and hash of `seed.json` separately from the files.
 python3 scripts/seed_inputs.py --revision HEAD --out ../inputs
 ```
 
-The `wizzy-seed-inputs-v2` manifest names the commit and Git tree, the source and
+The `wizzy-seed-inputs-v3` manifest names the commit and Git tree, the source and
 vendor archives with their SHA-256 digests, and each pinned Rust installer by
 filename and digest. All files sit beside the manifest. The source archive has
 the checkout contents at its root. The vendor archive contains the output of
 `cargo vendor --locked --versioned-dirs` with each crate's checksum file.
+The musl C compiler comes from the host, not from an archive. The manifest records its
+version and the digests of its driver, `cc1`, assembler and C headers, because its output
+goes into the component runtime archive. The replay records its own.
 
 Keep the seed manifest hash that collection prints. On the separate reference
 host, record `sha256sum ../reference/manifest.json` after the reference checks pass.
@@ -1488,8 +1494,14 @@ against the source pin, sets an isolated Cargo home with vendored sources and of
 and invokes `verify.py bootstrap --against` using the installed Rust tools. The staged
 runtime maps registry and versioned vendor source directories to the same virtual path;
 a reference made before that normalization needs to be rebuilt before comparison. A successful
-comparison writes `replay.json` with the source identity and the digests of the
-seed, reference and rebuilt manifests. Cargo offline mode
+comparison writes `replay.json` with the source identity, the digests of the
+seed, reference and rebuilt manifests, every artifact's digest, the musl compiler and a
+digest that identifies the machine.
+
+The builds see only the host's `PATH`. Every other variable is dropped, `HOME` is an empty directory,
+and the replay refuses an output directory below a `.cargo/config.toml`, which Cargo
+would read. Put the musl compiler on `PATH`; `CC_x86_64_unknown_linux_musl` has no
+effect here. Cargo offline mode
 alone leaves build scripts able to use the network. Run replay in a new network
 namespace when checking network independence.
 
@@ -1503,6 +1515,23 @@ python3 scripts/verify.py seed --against ../wizzy-bootstrap/manifest.json --out 
 ```
 
 The command replays the commit the manifest names and keeps `seed.json` and `replay.json`.
+Without `--against` it rebuilds `HEAD` and records the digests for another host to compare.
+
+#### Replaying on a clean machine
+
+Run the [seed replay workflow](../../.github/workflows/seed-replay.yml) on the tag. It
+starts a fresh GitHub-hosted runner, collects the archives from the tag's checkout,
+replays them and uploads `replay.json`. It runs only while the repository is public.
+Give that file to the finished run at the same commit.
+
+```sh
+python3 scripts/verify.py fixed-point --out ../fixed-point --replay ../replay.json
+```
+
+This decides check 11 without repeating the others. It passes when the file comes from
+another machine and names the same source, crates, Rust installers and artifact digests
+as the run's own replay. If the artifacts and the musl compilers both differ, the
+finding names both.
 
 #### Rebuilding later compilers
 

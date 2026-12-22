@@ -417,7 +417,15 @@ LAND: tuple[Step, ...] = (
 SOAK = (*TEST, "--workspace", "--", "--ignored")
 LINKED_EXECUTABLES = "every_executable_behaves_as_the_vm"
 LINKED_COMPONENT = "standalone_component_uses_its_locked_artifact"
-GENERATED = "generated_programs_with_tasks_resources_and_errors_agree_on_every_party_in_a_larger_corpus"
+# The soaks whose native code comes from the compiler under test; `generations` holds its images to the engine
+# settings, the schedules and the oracle.
+IMAGE_SOAKS = (
+    ("corpus", "emi::every_program_runs_alike_without_code_its_run_never_reaches"),
+    ("corpus", "every_slow_benchmark_behaves_as_recorded"),
+    ("differential", "generated_programs_with_tasks_resources_and_errors_agree_on_every_party_in_a_larger_corpus"),
+    ("differential", "native_regions_agree_on_a_larger_generated_corpus"),
+    ("metamorphic", "every_relation_holds_over_the_full_population"),
+)
 BOOTSTRAP = "frontend::bootstrap::the_compiler_reproduces_its_image_and_executable"
 GENERATIONS = "frontend::bootstrap::retained_generations_compare_corpus"
 
@@ -427,7 +435,9 @@ GENERATIONS = "frontend::bootstrap::retained_generations_compare_corpus"
 # violations written in (Hephaestus, Chaliasos et al., PLDI 2022).
 def soak(toolchain: Path) -> tuple[Command, ...]:
     executables = ("env", f"WIZZY_TOOLCHAIN={toolchain}", *SOAK, "--exact", LINKED_EXECUTABLES)
-    generated = (*TEST, "-p", "wizc", "--test", "differential", "--", "--ignored", "--exact", GENERATED)
+    images = tuple(
+        (*TEST, "-p", "wizc", "--test", target, "--", "--ignored", "--exact", name) for target, name in IMAGE_SOAKS
+    )
     return (
         (
             *SOAK, "--skip", LINKED_EXECUTABLES, "--skip", LINKED_COMPONENT,
@@ -436,7 +446,7 @@ def soak(toolchain: Path) -> tuple[Command, ...]:
         linked_component(toolchain),
         executables,
         (*TEST, "-p", "wizc", "--test", "differential", "--features", "rehearsal-level", "--", "--ignored", "migration::"),
-        *(on_frontend(toolchain, command) for command in (executables, generated)),
+        *(on_frontend(toolchain, command) for command in (executables, *images)),
     )
 
 
@@ -525,10 +535,12 @@ FIXED_POINT_CHECKS = (
     ("the compiler's image on the VM and the native compiler agree over the corpus", ("generations",)),
     ("every image A and B write passes the verifier", ("generations",)),
     ("mutants of B's images that the verifier accepts end alike on both engines", ("mutants",)),
-    ("the engine-settings, schedule, fuzz and soak sweeps pass on B's images", ("generations", "soak", "fuzz")),
+    ("the setting and schedule sweeps, the executable, unreached-code, generated-program and slow benchmark soaks "
+     "and the image fuzz target pass on B's images, and the other soaks and fuzz targets on stage 0's",
+     ("generations", "soak", "fuzz")),
     ("the LeetCode, Are We Fast Yet and Core oracle programs pass when B compiles them", ("bootstrap", "generations")),
     ("AddressSanitizer passes over the corpus native B compiled", ("generations",)),
-    ("this host rebuilds A, B, C and the runtime archive offline from verified archives", ("seed",)),
+    ("a clean machine rebuilds the same A, B, C and runtime archive offline from verified archives", ("seed",)),
 )
 
 RETAIN: dict[str, tuple[str, tuple[str, ...]]] = {
@@ -797,24 +809,25 @@ def generations(args: argparse.Namespace) -> int:
 
 def replay_seed(args: argparse.Namespace) -> int:
     if args.dry:
-        print(f"collect the source, crates and Rust installers of the revision {args.against} records")
-        print(f"rebuild its bootstrap offline, compare every artifact and keep the two records in {args.out}")
+        print(f"collect the source, crates and Rust installers of {args.against or 'HEAD'}")
+        print(f"rebuild its bootstrap offline and keep the two records in {args.out}")
         return 0
     require_unfiltered()
     if args.out.exists():
         raise VerifyError(f"{args.out} already exists; choose a new directory")
     args.out.parent.mkdir(parents=True, exist_ok=True)
     try:
-        revision = bootstrap_artifacts.read_manifest(args.against)["source"]["revision"]
+        seed.refuse_cargo_config(args.out)
+        revision, reference = "HEAD", None
+        if args.against:
+            revision = bootstrap_artifacts.read_manifest(args.against)["source"]["revision"]
+            reference = seed.PinnedManifest(args.against, seed.digest(args.against))
         # The replay builds gigabytes, and /tmp may be memory.
         with TemporaryDirectory(prefix="wizzy-seed-", dir=args.out.resolve().parent) as temporary:
             inputs, rebuilt = Path(temporary) / "inputs", Path(temporary) / "replay"
             seed_inputs.collect(inputs, revision)
             manifest = inputs / "seed.json"
-            seed.replay(
-                manifest, rebuilt, args.against, manifest_sha256=seed.digest(manifest),
-                reference_sha256=seed.digest(args.against), hops=[], record=None,
-            )
+            seed.replay(manifest, rebuilt, reference, manifest_sha256=seed.digest(manifest), hops=[], record=None)
             args.out.mkdir()
             shutil.copyfile(manifest, args.out / "seed.json")
             shutil.copyfile(rebuilt / "replay.json", args.out / "replay.json")
@@ -983,6 +996,9 @@ def write_findings(out: Path, manifest: dict, previous_dir: Path | None) -> None
     for job in manifest["jobs"]:
         minutes = sum(command["seconds"] for command in job["commands"]) / 60
         lines.append(f"| {job['name']} | {job['status']} | {minutes:.0f} | {before.get(job['name'], '-')} |")
+    if "checks" in manifest:
+        lines += ["", "| check | result | holds |", "| --- | --- | --- |"]
+        lines += [f"| {check['check']} | {check['result']} | {check['holds']} |" for check in manifest["checks"]]
     lines += fuzz_table(out)
     lines += bench_table(out, previous_dir)
     for job in manifest["jobs"]:
@@ -1001,11 +1017,45 @@ def night(args: argparse.Namespace) -> int:
 
 
 def fixed_point(args: argparse.Namespace) -> int:
-    return gather("fixed-point", FIXED_POINT, "-fixed-point", args)
+    suffix = "-fixed-point"
+    if args.replay and not args.dry and not args.force:
+        out = args.out / (git("rev-parse", "HEAD") + suffix)
+        if (out / "manifest.json").is_file():
+            manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+            if manifest["status"] in ("incomplete", "fail") and all(job["status"] == "pass" for job in manifest["jobs"]):
+                replayed = out / "seed" / "replay.json"
+                if bootstrap_artifacts.fingerprint(replayed)["sha256"] != manifest["files"]["seed/replay.json"]:
+                    raise VerifyError(f"{replayed} changed since the run")
+                manifest["status"] = "pass"
+                return settle(out, manifest, args)
+    return gather("fixed-point", FIXED_POINT, suffix, args)
 
 
-def results(jobs: list[dict]) -> list[dict]:
-    """Each check of the fixed point with the commands that decide it and their combined result."""
+def clean_replay(receipt: Path | None, evidence: Path) -> tuple[str, str]:
+    """Whether a replay on another machine rebuilt what this run's own replay rebuilt from the same inputs."""
+    if receipt is None:
+        return "not run", "needs --replay with the replay.json of a clean machine"
+    try:
+        there = json.loads(receipt.read_text(encoding="utf-8"))
+        here = json.loads((evidence / "seed" / "replay.json").read_text(encoding="utf-8"))
+        if there["machine"]["id_sha256"] == here["machine"]["id_sha256"]:
+            return "fail", "the replay ran on this machine"
+        differing = [name for name in ("kind", "source", "rust", "vendor_sha256", "hops", "artifacts") if there[name] != here[name]]
+        if "artifacts" in differing:
+            differing += [f"artifact {name}" for name in here["artifacts"] if there["artifacts"].get(name) != here["artifacts"][name]]
+        differing += ["musl"] if differing and there["musl"] != here["musl"] else []
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+        return "fail", f"unreadable replay: {error!r}"
+    if differing:
+        return "fail", f"the replays differ in {', '.join(differing)}"
+    return "pass", f"replayed on {there['machine']['system']}"
+
+
+def results(jobs: list[dict], status: str, clean: tuple[str, str]) -> list[dict]:
+    """Each check of the fixed point with the commands that decide it and their combined result.
+
+    A run whose checkout moved or that was interrupted proves none of them.
+    """
     checks = []
     for number, (holds, names) in enumerate(FIXED_POINT_CHECKS, 1):
         ran = [job for job in jobs if job["name"] in names]
@@ -1015,9 +1065,30 @@ def results(jobs: list[dict]) -> list[dict]:
             "holds": holds,
             "jobs": list(names),
             "commands": [command["argv"] for job in ran for command in job["commands"]],
-            "result": "fail" if "fail" in states else "pass" if states == ["pass"] * len(names) else "not run",
+            "result": "fail" if "fail" in states else "not run" if states != ["pass"] * len(names)
+            else status if status in ("unstable", "interrupted") else "pass",
         })
+    if checks[-1]["result"] == "pass":
+        checks[-1]["result"], checks[-1]["why"] = clean
     return checks
+
+
+def settle(out: Path, manifest: dict, args: argparse.Namespace) -> int:
+    """Decide the checks and the final status, then write the findings and the manifest."""
+    if manifest["kind"] == "fixed-point":
+        clean = clean_replay(args.replay, out)
+        if args.replay:
+            shutil.copyfile(args.replay, out / "clean-replay.json")
+        manifest["checks"] = results(manifest["jobs"], manifest["status"], clean)
+        found = {check["result"] for check in manifest["checks"]}
+        if manifest["status"] == "pass" and found != {"pass"}:
+            manifest["status"] = "fail" if "fail" in found else "incomplete"
+        for check in manifest["checks"]:
+            print(f"{check['check']:2} {check['result']}: {check['holds']}{'; ' + check['why'] if 'why' in check else ''}")
+    write_findings(out, manifest, previous_run(args.out, out.name, manifest["kind"]))
+    write_manifest(out, manifest)
+    print(f"{manifest['kind']}: {manifest['status']}; findings at {out / 'findings.md'}")
+    return {"pass": 0, "interrupted": 130}.get(manifest["status"], 1)
 
 
 def gather(kind: str, jobs: dict[str, Job], suffix: str, args: argparse.Namespace) -> int:
@@ -1102,14 +1173,7 @@ def gather(kind: str, jobs: dict[str, Job], suffix: str, args: argparse.Namespac
         temporary.cleanup()
     manifest["status"] = status
     manifest["finished"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    if kind == "fixed-point":
-        manifest["checks"] = results(manifest["jobs"])
-        for check in manifest["checks"]:
-            print(f"{check['check']:2} {check['result']}: {check['holds']}")
-    write_findings(out, manifest, previous_run(args.out, label, kind))
-    write_manifest(out, manifest)
-    print(f"{kind}: {status}; findings at {out / 'findings.md'}")
-    return {"pass": 0, "interrupted": 130}.get(status, 1)
+    return settle(out, manifest, args)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1129,8 +1193,8 @@ def main(argv: list[str] | None = None) -> int:
     one.add_argument("retained", type=Path, help="output directory from a successful bootstrap")
     one.add_argument("--asan", action="store_true", help="run the corpus comparison under AddressSanitizer on Linux")
     one.set_defaults(run=generations)
-    one = moments.add_parser("seed", parents=[dry], help="rebuild a retained bootstrap offline from verified archives")
-    one.add_argument("--against", type=Path, required=True, help="manifest.json of a clean bootstrap")
+    one = moments.add_parser("seed", parents=[dry], help="rebuild the bootstrap offline from verified archives")
+    one.add_argument("--against", type=Path, help="manifest.json of a clean bootstrap to match; without it, HEAD is rebuilt and recorded")
     one.add_argument("--out", type=Path, required=True, help="new directory for the seed manifest and the replay receipt")
     one.set_defaults(run=replay_seed)
     one = moments.add_parser("gates", parents=[dry], help="run stage 0's CLI, LSP, package, native and component gates on the Wizzy compiler")
@@ -1144,9 +1208,11 @@ def main(argv: list[str] | None = None) -> int:
     one = moments.add_parser("night", parents=[unattended], help="the unattended night on Linux")
     one.add_argument("--job", action="append", choices=tuple(NIGHT), help="run only this job")
     one.set_defaults(run=night)
-    moments.add_parser(
+    one = moments.add_parser(
         "fixed-point", parents=[unattended], help="run the eleven checks of ADR-0225 on Linux and record each result",
-    ).set_defaults(run=fixed_point)
+    )
+    one.add_argument("--replay", type=Path, help="replay.json of a clean machine, also accepted once the other checks passed")
+    one.set_defaults(run=fixed_point)
     one = moments.add_parser("ci", parents=[dry], help="run CI jobs by name")
     one.add_argument("--job", choices=tuple(JOBS), action="append", required=True, help="repeatable")
     one.set_defaults(run=ci)

@@ -193,5 +193,6 @@ gives the reading of the code behind this.
 
 **Amended 2026-12-21 for [ADR-0235](0235-the-repository-goes-public-when-a-checklist-holds-and-work-lands-on-main-continuously.md).**
 Builds do not run at every merge, so the two jobs of item 3 run each night and not at every merge to
-`main`: `seed` in `verify.py night` is the replay, and `bootstrap` there is the two-frontend
-differential. A night that fails either one blocks holding a milestone, not a merge.
+`main`: `seed` in `verify.py night` is the replay while the chain has no hop, and `bootstrap` there is
+the two-frontend differential. The first hop has to join the `seed` job, with its retained inputs and
+reference. A night that fails either job blocks holding a milestone, not a merge.

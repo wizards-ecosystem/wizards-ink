@@ -7,10 +7,12 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass
+from collections.abc import Mapping
 import hashlib
 import json
 import os
 from pathlib import Path
+import platform
 import re
 import shutil
 import subprocess
@@ -21,6 +23,7 @@ import tomllib
 
 import bootstrap_artifacts
 import seed_hop
+from toolchain import musl_compiler
 
 
 RUST_RELEASE = "1.97.1"
@@ -36,6 +39,40 @@ RUST = {
 def digest(path: Path) -> str:
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def musl_identity(env: Mapping[str, str]) -> dict:
+    """The C compiler and headers that build Wasmtime's helper, which no archive of the seed holds."""
+    compiler = musl_compiler("x86_64-unknown-linux-musl", env)
+    if compiler is None:
+        raise ValueError("the component runtime needs a musl C compiler on PATH; install musl-tools")
+
+    def ask(*args: str, source: str = "") -> str:
+        return subprocess.run(
+            [compiler, *args], env=dict(env), input=source, capture_output=True, text=True, check=True,
+        ).stdout.strip()
+
+    headers = ask("-E", "-P", "-x", "c", "-", source="#include <stdint.h>\n#include <stdlib.h>\n#include <string.h>\n")
+    programs = {name: Path(shutil.which(ask(f"-print-prog-name={name}"), path=env.get("PATH"))) for name in ("cc1", "as")}
+    return {
+        "version": ask("--version").splitlines()[0],
+        "driver_sha256": digest(Path(shutil.which(compiler, path=env.get("PATH")))),
+        **{f"{name}_sha256": digest(path) for name, path in programs.items()},
+        "headers_sha256": hashlib.sha256(headers.encode()).hexdigest(),
+    }
+
+
+def machine() -> dict:
+    identity = Path("/etc/machine-id").read_bytes().strip()
+    return {"id_sha256": hashlib.sha256(identity).hexdigest(), "system": platform.platform()}
+
+
+def refuse_cargo_config(out: Path) -> None:
+    """Cargo reads the configuration of every directory above its own, whatever CARGO_HOME says."""
+    for directory in out.resolve().parents:
+        for name in ("config", "config.toml"):
+            if (directory / ".cargo" / name).exists():
+                raise ValueError(f"{directory / '.cargo' / name} would configure the replay; choose an output directory elsewhere")
 
 
 def manifest_bytes(path: Path, expected_sha256: str) -> tuple[bytes, str]:
@@ -112,8 +149,8 @@ def inputs(manifest_path: Path, *, expected_sha256: str) -> Inputs:
     manifest_path = manifest_path.resolve(strict=True)
     raw, sha256 = manifest_bytes(manifest_path, expected_sha256)
     manifest = json.loads(raw)
-    fields = {"kind", "revision", "tree", "source", "vendor", "rust"}
-    if not isinstance(manifest, dict) or set(manifest) != fields or manifest["kind"] != "wizzy-seed-inputs-v2":
+    fields = {"kind", "revision", "tree", "source", "vendor", "rust", "musl"}
+    if not isinstance(manifest, dict) or set(manifest) != fields or manifest["kind"] != "wizzy-seed-inputs-v3":
         raise ValueError("invalid seed inputs manifest")
     if manifest["rust"] != RUST:
         raise ValueError("the Rust installers differ from the pinned toolchain")
@@ -148,9 +185,11 @@ def install_rust(root: Path, rust: tuple[Path, ...]) -> dict[str, str]:
             raise ValueError(f"expected one Rust component installer: {component}")
         subprocess.run(["sh", str(entries[0] / "install.sh"), f"--prefix={prefix}", "--disable-ldconfig"], check=True)
         shutil.rmtree(unpack)
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("CARGO_", "RUST"))}
-    env.update({"PATH": str(prefix / "bin") + os.pathsep + env.get("PATH", ""),
-                "CARGO_HOME": str(root / "cargo-home"), "CARGO_NET_OFFLINE": "true"})
+    home = root / "home"
+    home.mkdir()
+    # Nothing else of the host's environment reaches a build: a setting would change these bytes and the reference's alike.
+    env = {"PATH": str(prefix / "bin") + os.pathsep + os.environ["PATH"], "HOME": str(home), "LC_ALL": "C.UTF-8",
+           "CARGO_HOME": str(root / "cargo-home"), "CARGO_NET_OFFLINE": "true"}
     version = subprocess.check_output([str(prefix / "bin" / "rustc"), "-vV"], text=True, env=env)
     releases = [line.removeprefix("release: ") for line in version.splitlines() if line.startswith("release: ")]
     if releases != [RUST_RELEASE]:
@@ -220,11 +259,12 @@ def verify_replay(root: Path, receipt: dict) -> None:
             raise ValueError(f"record changed during replay: {path}")
         return path
 
-    reference = retained(root / "reference.json", receipt["reference_sha256"])
     seed = root / "bootstrap"
     manifest = bootstrap_artifacts.read_manifest(retained(seed / "manifest.json", receipt["bootstrap_sha256"]))
-    if manifest["artifacts"] != bootstrap_artifacts.expected(reference):
-        raise ValueError("the rebuilt seed differs from the bootstrap reference")
+    if receipt["reference_sha256"] is not None:
+        reference = retained(root / "reference.json", receipt["reference_sha256"])
+        if manifest["artifacts"] != bootstrap_artifacts.expected(reference):
+            raise ValueError("the rebuilt seed differs from the bootstrap reference")
     bootstrap_artifacts.verify_products(seed, manifest)
     bootstrap_artifacts.verify_sources(root / "source", manifest["artifacts"])
     if bootstrap_artifacts.standard_fingerprint(seed / "toolchain") != manifest["artifacts"]["toolchain"]:
@@ -235,34 +275,42 @@ def verify_replay(root: Path, receipt: dict) -> None:
         seed_hop.verify_products(directory, json.loads(record.read_bytes()), entry)
 
 
-def replay(manifest_path: Path, out: Path, reference: Path, *,
-           manifest_sha256: str, reference_sha256: str,
+def replay(manifest_path: Path, out: Path, reference: PinnedManifest | None, *, manifest_sha256: str,
            hops: list[tuple[PinnedManifest, PinnedManifest]], record: PinnedManifest | None) -> None:
-    reference = reference.resolve(strict=True)
-    reference_raw, reference_digest = manifest_bytes(reference, reference_sha256)
+    """Without a reference the replay only records the artifacts it built, for another host to compare."""
+    if reference is None and (hops or record):
+        raise ValueError("a hop needs the bootstrap reference it follows")
     seed = inputs(manifest_path, expected_sha256=manifest_sha256)
     out = out.absolute()
     if out.exists() or out.is_symlink():
         raise ValueError(f"output already exists: {out}")
     out.parent.mkdir(parents=True, exist_ok=True)
+    refuse_cargo_config(out)
     with tempfile.TemporaryDirectory(prefix=f".{out.name}-", dir=out.parent) as temporary:
         root = Path(temporary) / "replay"
         root.mkdir()
-        baseline = root / "reference.json"
-        baseline.write_bytes(reference_raw)
-        plan = successors(seed, baseline, [(bundle.inputs(), ref) for bundle, ref in hops],
-                          record.inputs() if record else None)
+        plan, against = [], []
+        if reference is not None:
+            baseline = root / "reference.json"
+            baseline.write_bytes(manifest_bytes(reference.path, reference.sha256)[0])
+            plan = successors(seed, baseline, [(bundle.inputs(), ref) for bundle, ref in hops],
+                              record.inputs() if record else None)
+            against = ["--against", str(baseline)]
         seed.materialize(root)
         env = install_rust(root, seed.rust)
         previous = root / "bootstrap"
-        subprocess.run([sys.executable, "scripts/verify.py", "bootstrap", "--out", str(previous),
-                        "--against", str(baseline)], cwd=root / "source", env=env, check=True)
+        subprocess.run([sys.executable, "scripts/verify.py", "bootstrap", "--out", str(previous), *against], cwd=root / "source", env=env, check=True)
         receipt = {
-            "kind": "wizzy-seed-replay-v2",
+            "kind": "wizzy-seed-replay-v3",
             "source": seed.identity,
+            "vendor_sha256": seed.vendor_sha256,
+            "rust": RUST,
+            "musl": musl_identity(env),
+            "machine": machine(),
             "seed_sha256": seed.sha256,
-            "reference_sha256": reference_digest,
+            "reference_sha256": reference.sha256 if reference else None,
             "bootstrap_sha256": digest(previous / "manifest.json"),
+            "artifacts": bootstrap_artifacts.expected(previous / "manifest.json"),
             "hops": [],
         }
         for index, hop in enumerate(plan, 1):
@@ -282,7 +330,7 @@ def replay(manifest_path: Path, out: Path, reference: Path, *,
             })
             configure_cargo(home, out / directory.name / "vendor")
             previous = directory
-        if digest(seed.path) != seed.sha256 or digest(reference) != reference_digest:
+        if digest(seed.path) != seed.sha256 or (reference and digest(reference.path) != reference.sha256):
             raise ValueError("the seed or reference manifest changed during replay")
         if any(digest(hop.inputs.path) != hop.inputs.sha256 for hop in plan):
             raise ValueError("a successor manifest changed during replay")
@@ -315,8 +363,8 @@ def main() -> int:
             for path, pin, ref, ref_pin in args.hop]
     record = PinnedManifest(Path(args.record_hop[0]), args.record_hop[1]) if args.record_hop else None
     try:
-        replay(args.manifest, args.out, args.against, manifest_sha256=args.manifest_sha256,
-               reference_sha256=args.against_sha256, hops=hops, record=record)
+        replay(args.manifest, args.out, PinnedManifest(args.against, args.against_sha256),
+               manifest_sha256=args.manifest_sha256, hops=hops, record=record)
     except (OSError, ValueError, KeyError, tarfile.TarError, subprocess.CalledProcessError) as error:
         print(f"seed replay failed: {error}", file=sys.stderr)
         return 1
