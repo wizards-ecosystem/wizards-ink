@@ -20,6 +20,9 @@ impl Vm<'_> {
         policy: Option<Reg>,
         site: Site,
     ) -> Trap<()> {
+        if !self.dirty.is_empty() {
+            return Err(self.callback_parked(site));
+        }
         let drawn = self.drawn_domain();
         if drawn.is_some() {
             self.resume_plan(self.frames.len() - 1);

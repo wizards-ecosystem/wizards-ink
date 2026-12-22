@@ -1,0 +1,80 @@
+fn shout(m: String) uses io {
+    print(m)
+}
+
+fn hush(m: String) {}
+
+fn same<T>(x: T) -> T {
+    x
+}
+
+struct Hook {
+    f: fn(String) uses io
+    name: String
+}
+
+struct Wrap<T> {
+    item: T
+    rest: List<T>
+}
+
+let handlers = [shout, hush]
+
+let table = ["loud": shout]
+
+let nested = [[hush], [shout]]
+
+let wrapped = Wrap(item: shout, rest: [hush])
+
+let again = Some(handlers)
+
+let picked = Some(shout) ?? hush
+
+let hooks = [Hook(f: shout, name: "a struct field")]
+
+let none: Option<fn(String) uses io> = None
+
+let empty: List<fn(String)> = []
+
+let maybe: List<fn(String) uses io>? = Some([shout])
+
+let texts: List<fn(String) -> String> = [same]
+
+fn each(fs: List<fn(String) uses io> = [shout, hush]) uses io {
+    for f in fs {
+        f("a default")
+    }
+}
+
+fn first(fs: List<fn(String) uses io> = handlers) uses io {
+    fs[0]("a default constant")
+}
+
+fn chosen(f: fn(String) uses io = Some(shout) ?? hush) uses io {
+    f("a default choice")
+}
+
+fn main() uses io {
+    handlers[0]("a list")
+    if let Some(f) = table["loud"] {
+        f("a map")
+    }
+    nested[1][0]("a nested list")
+    (wrapped.item)("a generic struct")
+    if let Some(fs) = again {
+        fs[0]("a constant that reads another")
+    }
+    picked("a choice")
+    (hooks[0].f)(hooks[0].name)
+    if let Some(f) = none {
+        f("never")
+    }
+    print("{empty.len()} functions")
+    if let Some(fs) = maybe {
+        fs[0]("an annotated option")
+    }
+    print(texts[0]("a generic function"))
+    each()
+    first()
+    chosen()
+}

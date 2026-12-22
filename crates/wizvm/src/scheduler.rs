@@ -13,7 +13,7 @@ use wizir::code::{BodyId, Callee, Op};
 use super::tasks::{Saved, Scope, Task, TaskResume, TaskState, WaitReason, WaitToken};
 use super::{DEFERRED_DROP_BUDGET, FUEL, Frame, Ret, Site, Trap, Vm};
 
-const CALLBACK_PARKED: &str = "callback-suspends: a callable entered from a foreign call tried to park, and a foreign call enters Wizzy without a scheduler turn";
+pub(super) const CALLBACK_PARKED: &str = "callback-suspends: a callable entered from a foreign call tried to park, and a foreign call enters Wizzy without a scheduler turn";
 
 impl Vm<'_> {
     pub(super) fn run_root(&mut self, body: BodyId, args: Vec<Value>) -> Trap<Value> {
@@ -256,7 +256,7 @@ impl Vm<'_> {
 
     pub(super) fn park(&mut self, reason: Option<WaitReason>, site: Site) -> Trap<()> {
         if !self.dirty.is_empty() {
-            return Err(self.raise_boxed(site.module, site.span, CALLBACK_PARKED.to_string()));
+            return Err(self.callback_parked(site));
         }
         let stalled = std::mem::take(&mut self.task_mut(self.current).stalled);
         if reason.is_some() && stalled {

@@ -406,7 +406,7 @@ wrapper whose summary may suspend is `error[callback-suspends]` where it is hand
 ([ADR-0078](../decisions/0078-contracts-use-clauses-not-closed-syntax.md)). The summary follows
 the value: a closure by what it calls, a named function by its own, a local by what was bound to
 it. A parameter's type says nothing of suspension, so a callable forwarded from a parameter is
-checked at the entry: if it tries to park, the entry fails with the same name. A deadlock
+checked at the entry: if it spawns, supervises or tries to park, the entry fails with the same name. A deadlock
 or a failed scope of the outer task waits for its next checkpoint, and the entry's teardown
 leaves the deferred drops of the program to the machine. A panic or a
 resource limit inside the entry is returned to the foreign call site, which re-raises it there

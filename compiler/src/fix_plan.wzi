@@ -112,6 +112,7 @@ pub fn make(
             current,
             texts,
             Map<Int, (String, String)>(),
+            true,
             &request,
         ) {
             Ok(next) => next
@@ -147,6 +148,7 @@ pub fn make(
             current,
             formatted,
             Map<Int, (String, String)>(),
+            true,
             &request,
         ) {
             Ok(next) => next

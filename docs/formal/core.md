@@ -1769,7 +1769,8 @@ checkpoint, and no suspension. If `g` ends with `value(v)` the entry yields `v`.
 with a panic or a resource limit `r`, the entry yields `r` to the foreign call, which returns
 its declared abort value to foreign code and raises `r` at its own call site on return; no
 unwind crosses the foreign frame. A deadlock or an outer scope's failure is not delivered
-inside the entry, and a `g` that tries to park ends the entry with a panic. A cancellation requested before or during the entry is
+inside the entry, and a `g` that spawns, supervises or tries to park ends the entry with a
+panic there. A cancellation requested before or during the entry is
 still pending at the entry's end and is delivered at `t`'s next checkpoint.
 
 ### 6.3 Channels
