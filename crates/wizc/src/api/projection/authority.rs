@@ -295,7 +295,11 @@ impl Projection<'_, '_> {
             .effects
             .test_sources
             .get(index)
-            .ok_or_else(|| self.request.control().stop_error(CompilerError::Invalidated))?;
+            .ok_or_else(|| {
+                self.request
+                    .control()
+                    .stop_error(CompilerError::Invalidated)
+            })?;
         facts.sources = self.source_facts(sources.iter(), module)?;
         Ok(facts)
     }

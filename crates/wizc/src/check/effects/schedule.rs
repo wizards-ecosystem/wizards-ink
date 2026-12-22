@@ -210,6 +210,7 @@ impl<'budget> Walk<'budget> {
             }
             ExprKind::Unary { operand, .. } => pending.push_value(*operand)?,
             ExprKind::Binary { lhs, rhs, .. } => {
+                pending.push(|| Step::Structural(expr, position))?;
                 pending.push_value(*rhs)?;
                 pending.push_value(*lhs)?;
             }
@@ -251,7 +252,10 @@ impl<'budget> Walk<'budget> {
                     pending.push_value(*policy)?;
                 }
             }
-            ExprKind::Scope { body } => pending.push_value(*body)?,
+            ExprKind::Scope { body } => {
+                let position = self.branch_position(expr, position)?;
+                pending.push(|| Step::Expr(*body, position))?;
+            }
             ExprKind::List(elements) | ExprKind::Tuple(elements) => {
                 pending.extend(
                     elements
@@ -783,7 +787,8 @@ impl<'budget> Walk<'budget> {
             let target = conversion.target;
             pending.push(|| Step::CallTarget(expr, None, Some(target)))?;
         }
-        pending.push(|| Step::Expr(inner, position))
+        pending.push(|| Step::Structural(expr, position))?;
+        pending.push_value(inner)
     }
 
     fn schedule_spawn(
@@ -845,6 +850,7 @@ impl<'budget> Walk<'budget> {
             _ => None,
         };
         if let Some((scope, slot)) = slot {
+            self.keep_slot_row(scope, slot)?;
             pending.push(|| Step::Expr(value, Position::Bind(scope, slot)))
         } else {
             pending.push_value(value)?;

@@ -898,7 +898,13 @@ impl<'budget> Walk<'budget> {
         {
             self.report_parking_callback(expr)?;
         }
-        if !found.is_empty_in(self.budget)? || self.public_ceiling(expr)?.is_some() {
+        let binds = match position {
+            Position::Bind(scope, slot) | Position::BindFlow(scope, slot, _) => {
+                self.slot_row(scope, slot)?.is_some()
+            }
+            _ => false,
+        };
+        if binds || !found.is_empty_in(self.budget)? || self.public_ceiling(expr)?.is_some() {
             self.flow_fn_value(expr, position, &found)?;
         }
         retire_effects(self.budget, found)
@@ -927,6 +933,20 @@ impl<'budget> Walk<'budget> {
         let key = (self.scopes[scope].body, slot);
         self.slots_grew |= self.slots.absorb_in(self.budget, key, &written)?;
         retire_effects(self.budget, written)
+    }
+
+    /// A slot no `let` bound, such as an `inout` parameter's, may still hold what it came with once it is assigned.
+    pub(super) fn keep_slot_row(&mut self, scope: usize, slot: u32) -> Result<(), CompilerError> {
+        let key = (self.scopes[scope].body, slot);
+        if self.slots.effects_in(self.budget, &key)?.is_some() {
+            return Ok(());
+        }
+        let Some(row) = self.slot_row(scope, slot)? else {
+            return Ok(());
+        };
+        let held = self.row_summary(&row)?;
+        self.slots_grew |= self.slots.absorb_in(self.budget, key, &held)?;
+        retire_effects(self.budget, held)
     }
 
     pub(super) fn place_structural_fn(

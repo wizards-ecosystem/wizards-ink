@@ -801,9 +801,10 @@ fn slot_value(r: Reading, w: inout Walk, place: (Int, Int)) -> Summary {
         return Summary(..nothing(), forwarded: [slot])
     }
     w.read.add(place)
-    if let Some(bound) = w.slots[place] {
-        return bound
-    }
+    w.slots[place] ?? slot_row(r, w, place)
+}
+
+fn slot_row(r: Reading, w: Walk, (frame, slot): (Int, Int)) -> Summary {
     let ty = if frame < 0 {
         r.site.body.slots.get(slot)
     } else {
@@ -916,6 +917,10 @@ fn assign(r: Reading, w: inout Walk, node: NodeId, frame: Int) {
     let row = target.index - r.site.body.first
     let place = place_of(r.site, frame, r.site.body.names[row]) ?? return
     if let Some(found) = valued(r, w, parts.get(1)) {
+        // A slot no `let` bound, such as an `inout` parameter's, may still hold what it came with.
+        if w.slots[place].is_none() {
+            bind(&w, place, slot_row(r, w, place))
+        }
         bind(&w, place, found)
     }
 }
