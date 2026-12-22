@@ -127,13 +127,15 @@ mod declared {
         result: TypeId,
     }
 
+    type Members = BTreeMap<(u32, u32, Lead), Option<Rc<Member>>>;
+
     /// The image's binding and component members by the constants a host call names them with,
     /// and each member's types once derived.
     pub(in crate::verify) struct Declared<'program> {
         bindings: BTreeMap<(u32, i64), &'program Binding>,
         components: BTreeMap<(u32, i64), &'program Declaration>,
         exports: BTreeMap<(u32, i64, i64, i64), &'program Function>,
-        members: RefCell<BTreeMap<(u32, u32, Lead), Option<Rc<Member>>>>,
+        members: RefCell<Members>,
     }
 
     impl<'program> Declared<'program> {

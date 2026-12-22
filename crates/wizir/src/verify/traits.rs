@@ -196,10 +196,13 @@ fn has(shape: &Shape, wanted: Trait) -> bool {
     match shape {
         Shape::Dict(..) => false,
         _ if wanted == Trait::Show => true,
-        Shape::Task(_) | Shape::Chan(_) | Shape::Callable(..) | Shape::Closure(..) => false,
+        Shape::Task(_)
+        | Shape::Chan(_)
+        | Shape::Callable(..)
+        | Shape::Closure(..)
+        | Shape::Raw(_) => false,
         Shape::Struct(id, _) => !catalogue::opaque(*id),
         Shape::Float => wanted != Trait::Hash,
-        Shape::Raw(_) => false,
         Shape::Map(..) | Shape::Set(_) => wanted != Trait::Ord,
         Shape::Heap(_) => wanted == Trait::Eq,
         _ => true,
