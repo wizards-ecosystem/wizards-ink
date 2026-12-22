@@ -129,7 +129,9 @@ fn read_files<E: From<Refusal>>(
                 return Err(Refusal::new(
                     "program-limit",
                     label,
-                    format_args!("a package holds at most {MAX_TREE_ENTRIES} files and directories"),
+                    format_args!(
+                        "a package holds at most {MAX_TREE_ENTRIES} files and directories"
+                    ),
                 )
                 .into());
             }
