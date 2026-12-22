@@ -2029,7 +2029,8 @@ fn read_row(
     diagnostics: inout List<Diagnostic>,
 ) -> List<Int> {
     let paths = effect_paths(s, clause)
-    let found = resolve_effect_paths(&world, paths, module, &diagnostics)
+    let resolved = resolve_effect_paths(&world, paths, module, &diagnostics)
+    let found = effect_rows.canonical(world, resolved)
     let written = paths
         .map(
             fn(path) {
