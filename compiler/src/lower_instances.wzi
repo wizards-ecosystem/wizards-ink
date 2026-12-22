@@ -25,7 +25,8 @@ pub fn arguments(
     for body in wirm.callers(&program) {
         let request = program.requests[body.index]
         let same = match request.definition {
-            FunctionDef(at) | DefaultDef(at, _) => at == index
+            wirm.Definition.FunctionDef(at) | wirm.Definition.DefaultDef(at, _) =>
+                at == index
             _ => false
         }
         if same {

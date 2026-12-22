@@ -894,12 +894,14 @@ pub fn request(program: inout Program, wanted: Request) -> BodyId {
         ClosureDef(_, _) | TestDef(_) | ConstantDef(_) => above
     }
     program.layers.push(layer)
-    program.parents.push(
-        match (wanted.definition, program.asking) {
-            (ConstantDef(_), _) | (_, None) => []
-            (_, Some(body)) => [body]
-        },
-    )
+    program
+        .parents
+        .push(
+            match (wanted.definition, program.asking) {
+                (ConstantDef(_), _) | (_, None) => []
+                (_, Some(body)) => [body]
+            },
+        )
     program.requested[wanted] = id
     match wanted.definition {
         ConstantDef(_) => program.deferred.push(id)

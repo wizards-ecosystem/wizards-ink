@@ -1577,6 +1577,8 @@ pub fn local_generics(
         json: false,
         keyed: Map<ModuleKey, Int>(),
         builtins: Set<String>(),
+        session: false,
+        registered: Set<Int>(),
     )
     let reading = Reading(module, generics, now: Some(solved))
     generics.witnesses = leading.witnesses
