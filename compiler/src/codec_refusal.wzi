@@ -56,9 +56,11 @@ pub fn why(
                     return "{part} is opaque, and its representation has no JSON encoding"
                 }
                 let json = found.interfaces[contract].module
-                let home = found.modules[def.module]
-                if !home.standard && !imports(found, home, json) {
-                    return "{part} is declared in module `{home.name}`, which does not import `std.json`, and only the types of a module that imports it have JSON encodings"
+                if def.module >= 0 {
+                    let home = found.modules[def.module]
+                    if !home.standard && !imports(found, home, json) {
+                        return "{part} is declared in module `{home.name}`, which does not import `std.json`, and only the types of a module that imports it have JSON encodings"
+                    }
                 }
                 if !seen.contains(id) {
                     seen.add(id)
