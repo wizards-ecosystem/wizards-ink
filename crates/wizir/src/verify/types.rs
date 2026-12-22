@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use crate::code::{
     Access, Binding, BodyId, Frame, Need, Op, OwnershipClass, ParamMode, Rep, Shape, Type, TypeId,
@@ -368,6 +368,7 @@ fn body_types(
         "frames name every branch target and instruction after an end",
     )?;
     let mut asked = Vec::new();
+    let mut first = BTreeMap::new();
     let walked = walk(
         context,
         body,
@@ -375,9 +376,9 @@ fn body_types(
         |event| match event {
             Event::Before(pc, state) => {
                 super::traits::asked(&context.types.borrow(), body.code[pc], state, &mut asked);
-                found
-                    .asked
-                    .extend(asked.drain(..).map(|(ty, wanted)| (id, pc, ty, wanted)));
+                for question in asked.drain(..) {
+                    first.entry(question).or_insert(pc);
+                }
                 operands(context, body, state, pc)
             }
             Event::Arrives(state, frame) => within(context, body, state, frame)
@@ -410,13 +411,17 @@ fn body_types(
             && let Some(made) = walked.typing.results[pc].and_then(Type::id)
             && let Shape::Map(key, _) | Shape::Set(key) = context.types.borrow().shape(made)
         {
-            found.asked.push((id, pc, *key, Trait::Hash));
+            first.entry((*key, Trait::Hash)).or_insert(pc);
         }
     }
+    let asked = first.into_iter();
+    found
+        .asked
+        .extend(asked.map(|((ty, wanted), pc)| (id, pc, ty, wanted)));
     let uses = walked.uses.into_iter();
     found
         .uses
-        .extend(uses.map(|(pc, generic, binding)| (id, pc, generic, binding)));
+        .extend(uses.map(|((generic, binding), pc)| (id, pc, generic, binding)));
     Ok(walked.typing)
 }
 

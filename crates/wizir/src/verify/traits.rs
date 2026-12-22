@@ -1,10 +1,11 @@
 //! Every value an image compares, orders, hashes or shows has the trait for it: traits are
 //! structural and static, so an engine meets no value it cannot compare.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::code::{Binding, Op, Reg, Shape, Type, TypeId, Types};
 use crate::ids::Close;
+use crate::image::MAX_GENERICS;
 use crate::run_world::RunWorld;
 use crate::types::{Context, Generic, catalogue};
 
@@ -31,8 +32,34 @@ impl Trait {
     }
 }
 
+/// A set of type parameters, of which a declaration has at most [`MAX_GENERICS`].
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct Params([u64; 4]);
+
+const _: () = assert!(MAX_GENERICS == 4 * u64::BITS);
+
+impl Params {
+    fn insert(&mut self, index: u32) {
+        self.0[(index / 64) as usize] |= 1 << (index % 64);
+    }
+
+    fn contains(self, index: u32) -> bool {
+        self.0
+            .get((index / 64) as usize)
+            .is_some_and(|word| word & (1 << (index % 64)) != 0)
+    }
+
+    fn with(self, other: Self) -> Self {
+        Self(std::array::from_fn(|at| self.0[at] | other.0[at]))
+    }
+
+    fn without(self, other: Self) -> Self {
+        Self(std::array::from_fn(|at| self.0[at] & !other.0[at]))
+    }
+}
+
 /// The type parameters a type's trait depends on, or `None` when no instance has it.
-type Formula = Option<BTreeSet<u32>>;
+type Formula = Option<Params>;
 
 /// The traits an instruction asks of what it reads: a number compares by its own instruction, even
 /// where its type has no order.
@@ -64,95 +91,100 @@ pub(super) fn asked(types: &Types, op: Op, state: &[Type], asked: &mut Vec<(Type
     }
 }
 
-/// Each declaration's formula for one trait, the greatest that its fields allow.
-struct Formulas {
-    structs: Vec<Formula>,
-    enums: Vec<Formula>,
+/// The types, then the structs and the enums, each with what reads its formula.
+struct Graph<'program> {
+    types: &'program Types,
+    world: &'program RunWorld,
+    readers: Vec<Vec<usize>>,
 }
 
-impl Formulas {
-    fn of(types: &Types, world: &RunWorld, wanted: Trait) -> Self {
-        let mut formulas = Self {
-            structs: vec![Some(BTreeSet::new()); world.structs.len()],
-            enums: vec![Some(BTreeSet::new()); world.enums.len()],
+impl<'program> Graph<'program> {
+    fn of(types: &'program Types, world: &'program RunWorld) -> Self {
+        let mut graph = Self {
+            types,
+            world,
+            readers: vec![Vec::new(); types.len() + world.structs.len() + world.enums.len()],
         };
-        let structs = world.structs.len();
-        let fields = |declaration: usize| -> Vec<TypeId> {
-            match declaration.checked_sub(structs) {
-                None => world.structs[declaration].field_types.clone(),
-                Some(id) => world.enums[id].payloads.iter().flatten().copied().collect(),
+        for (at, shape) in types.shapes().iter().enumerate() {
+            for part in shape.components() {
+                graph.readers[part.0 as usize].push(at);
             }
-        };
-        let mut readers = vec![Vec::new(); structs + world.enums.len()];
-        for declaration in 0..readers.len() {
-            let mut pending = fields(declaration);
-            let mut seen = HashSet::new();
-            while let Some(ty) = pending.pop() {
-                if !seen.insert(ty) {
-                    continue;
-                }
-                let shape = types.shape(ty);
-                pending.extend(shape.components());
-                match shape {
-                    Shape::Struct(id, _) => readers[id.0 as usize].push(declaration),
-                    Shape::Enum(id, _) => readers[structs + id.0 as usize].push(declaration),
-                    _ => {}
-                }
+            if let Some(declaration) = graph.declaration(shape) {
+                graph.readers[declaration].push(at);
             }
         }
-        let mut pending: BTreeSet<usize> = (0..readers.len()).collect();
-        while let Some(declaration) = pending.pop_first() {
-            let mut needed = Some(BTreeSet::new());
-            for field in fields(declaration) {
-                needed = needed.and_then(|needed| formulas.with(types, field, wanted, needed));
+        for at in types.len()..graph.readers.len() {
+            for field in graph.fields(at) {
+                graph.readers[field.0 as usize].push(at);
             }
-            let known = match declaration.checked_sub(structs) {
-                None => &mut formulas.structs[declaration],
-                Some(id) => &mut formulas.enums[id],
+        }
+        graph
+    }
+
+    fn declaration(&self, shape: &Shape) -> Option<usize> {
+        match shape {
+            Shape::Struct(id, _) if catalogue::opaque(*id) => None,
+            Shape::Struct(id, _) => Some(self.types.len() + id.0 as usize),
+            Shape::Enum(id, _) => Some(self.types.len() + self.world.structs.len() + id.0 as usize),
+            _ => None,
+        }
+    }
+
+    fn fields(&self, declaration: usize) -> Vec<TypeId> {
+        let id = declaration - self.types.len();
+        match id.checked_sub(self.world.structs.len()) {
+            None => self.world.structs[id].field_types.clone(),
+            Some(id) => self.world.enums[id].payloads.iter().flatten().copied().collect(),
+        }
+    }
+
+    /// Each formula for one trait, the greatest that the types' parts allow.
+    fn formulas(&self, wanted: Trait) -> Vec<Formula> {
+        let mut formulas = vec![Some(Params::default()); self.readers.len()];
+        let mut pending: BTreeSet<usize> = (0..formulas.len()).collect();
+        while let Some(at) = pending.pop_first() {
+            let needed = match self.types.shapes().get(at) {
+                Some(shape) => self.formula(shape, wanted, &formulas),
+                None => all(self.fields(at), &formulas),
             };
-            if *known != needed {
-                *known = needed;
-                pending.extend(&readers[declaration]);
+            if formulas[at] != needed {
+                formulas[at] = needed;
+                pending.extend(&self.readers[at]);
             }
         }
         formulas
     }
 
-    /// `needed` and the parameters `ty` needs to have the trait.
-    fn with(&self, types: &Types, ty: TypeId, wanted: Trait, mut needed: BTreeSet<u32>) -> Formula {
-        let mut pending = vec![ty];
-        let mut seen = HashSet::new();
-        while let Some(ty) = pending.pop() {
-            if !seen.insert(ty) {
-                continue;
-            }
-            let shape = types.shape(ty);
-            let (formula, args) = match shape {
-                Shape::Param(index) => {
-                    needed.insert(*index);
-                    continue;
-                }
-                _ if !has(shape, wanted) => return None,
-                Shape::Struct(id, _) if catalogue::opaque(*id) => continue,
-                Shape::Struct(id, args) => (&self.structs[id.0 as usize], args),
-                Shape::Enum(id, args) => (&self.enums[id.0 as usize], args),
-                Shape::Callable(..) | Shape::Closure(..) | Shape::Task(_) | Shape::Chan(_) => {
-                    continue;
-                }
-                _ => {
-                    pending.extend(shape.components());
-                    continue;
-                }
-            };
-            pending.extend(
-                formula
-                    .as_ref()?
-                    .iter()
-                    .filter_map(|&index| args.get(index as usize)),
-            );
+    fn formula(&self, shape: &Shape, wanted: Trait, formulas: &[Formula]) -> Formula {
+        if let Shape::Param(index) = *shape {
+            let mut needed = Params::default();
+            needed.insert(index);
+            return Some(needed);
         }
-        Some(needed)
+        if !has(shape, wanted) {
+            return None;
+        }
+        match shape {
+            Shape::Struct(id, _) if catalogue::opaque(*id) => Some(Params::default()),
+            Shape::Callable(..) | Shape::Closure(..) | Shape::Task(_) | Shape::Chan(_) => {
+                Some(Params::default())
+            }
+            Shape::Struct(_, args) | Shape::Enum(_, args) => {
+                let needed = formulas[self.declaration(shape)?]?;
+                let args = (0..).zip(args).filter(|&(index, _)| needed.contains(index));
+                all(args.map(|(_, &arg)| arg), formulas)
+            }
+            _ => all(shape.components(), formulas),
+        }
     }
+}
+
+fn all(types: impl IntoIterator<Item = TypeId>, formulas: &[Formula]) -> Formula {
+    types
+        .into_iter()
+        .try_fold(Params::default(), |needed, ty| {
+            Some(needed.with(formulas[ty.0 as usize]?))
+        })
 }
 
 /// Whether a shape itself, its parts aside, allows the trait. Both engines show every value but a
@@ -171,19 +203,18 @@ fn has(shape: &Shape, wanted: Trait) -> bool {
     }
 }
 
-/// A body or, after them all, a conformance: the traits it asks of its type parameters, and each
-/// node that names it with those parameters bound.
+/// A body or, after them all, a conformance: the traits it asks of its type parameters, those its
+/// namers have yet to answer, and each node that names it with those parameters bound.
 #[derive(Default)]
 struct Node {
-    asked: BTreeSet<(u32, Trait)>,
+    asked: [Params; 4],
+    unanswered: [Params; 4],
     named: Vec<(usize, CodeLocation, Binding)>,
 }
 
 struct Solver<'program> {
-    types: &'program Types,
-    world: &'program RunWorld,
-    formulas: BTreeMap<Trait, Formulas>,
-    solved: HashMap<(TypeId, Trait), Formula>,
+    graph: Graph<'program>,
+    formulas: BTreeMap<Trait, Vec<Formula>>,
     nodes: Vec<Node>,
     pending: BTreeSet<usize>,
 }
@@ -195,19 +226,17 @@ impl Solver<'_> {
         (ty, wanted): (TypeId, Trait),
         site: CodeLocation,
     ) -> Result<(), InvalidBytecode> {
-        let (types, world) = (self.types, self.world);
-        let formulas = &mut self.formulas;
-        let formula = self.solved.entry((ty, wanted)).or_insert_with(|| {
-            formulas
-                .entry(wanted)
-                .or_insert_with(|| Formulas::of(types, world, wanted))
-                .with(types, ty, wanted, BTreeSet::new())
-        });
-        site.require(formula.is_some(), LACKS)?;
-        let known = &mut self.nodes[node].asked;
-        let before = known.len();
-        known.extend(formula.iter().flatten().map(|&index| (index, wanted)));
-        if known.len() != before {
+        let formulas = self
+            .formulas
+            .entry(wanted)
+            .or_insert_with(|| self.graph.formulas(wanted));
+        let needed = site.present(formulas[ty.0 as usize], LACKS)?;
+        let known = &mut self.nodes[node];
+        let at = wanted as usize;
+        let new = needed.without(known.asked[at]);
+        if new != Params::default() {
+            known.asked[at] = known.asked[at].with(new);
+            known.unanswered[at] = known.unanswered[at].with(new);
             self.pending.insert(node);
         }
         Ok(())
@@ -278,10 +307,8 @@ pub(super) fn verify(
     }
     let types = context.types.borrow();
     let mut solver = Solver {
-        types: &types,
-        world: &program.world,
+        graph: Graph::of(&types, &program.world),
         formulas: BTreeMap::new(),
-        solved: HashMap::new(),
         nodes,
         pending: BTreeSet::new(),
     };
@@ -289,12 +316,14 @@ pub(super) fn verify(
         solver.ask(node, wanted, site)?;
     }
     while let Some(node) = solver.pending.pop_first() {
-        let asked = solver.nodes[node].asked.clone();
+        let unanswered = std::mem::take(&mut solver.nodes[node].unanswered);
         let named = std::mem::take(&mut solver.nodes[node].named);
         for (namer, site, binding) in &named {
-            for &(index, wanted) in &asked {
-                if let Some(ty) = binding.get(index) {
-                    solver.ask(*namer, (ty, wanted), *site)?;
+            for (index, ty) in binding.iter() {
+                for wanted in [Trait::Eq, Trait::Ord, Trait::Hash, Trait::Show] {
+                    if unanswered[wanted as usize].contains(index) {
+                        solver.ask(*namer, (ty, wanted), *site)?;
+                    }
                 }
             }
         }

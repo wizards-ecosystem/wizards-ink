@@ -226,8 +226,13 @@ impl BodyVerifier<'_> {
             captures.len() == body.captures.len(),
             "a closure capture list agrees with its body's declared arity",
         )?;
+        let mut shared = HashSet::new();
         for (&capture, declaration) in captures.iter().zip(&body.captures) {
             self.capture_source(capture, *declaration)?;
+            if let CaptureSrc::Shared(root) = capture {
+                self.site
+                    .require(shared.insert(root), "a closure shares a cell under one name")?;
+            }
         }
         Ok(())
     }
@@ -266,6 +271,16 @@ impl BodyVerifier<'_> {
             "a closure capture source agrees with its declared storage",
         )?;
         self.root(root)
+    }
+
+    /// A snapshot is shared by every run of its closure.
+    fn written(&self, root: Root) -> Result<(), InvalidBytecode> {
+        self.root(root)?;
+        self.site.require(
+            !matches!(root, Root::Capture(index)
+                if self.body.captures[index as usize].storage == CaptureStorage::Snapshot),
+            "a write or an inout place never names a snapshot",
+        )
     }
 
     fn root(&self, root: Root) -> Result<(), InvalidBytecode> {
@@ -717,7 +732,7 @@ impl BodyVerifier<'_> {
                 )?;
             }
             Op::Store(Place { root, path: 0 }, local_operand!(src, Mode::Copy | Mode::Move)) => {
-                self.root(root)?;
+                self.written(root)?;
                 self.reg(src)?;
             }
             Op::Assign(dst, local_operand!(src, Mode::Copy | Mode::Move))
@@ -800,12 +815,12 @@ impl BodyVerifier<'_> {
                 self.path(path)?;
             }
             Op::WritePath(Place { root, path }, local_operand!(src, Mode::Copy | Mode::Move)) => {
-                self.root(root)?;
+                self.written(root)?;
                 self.reg(src)?;
                 self.path(path)?;
             }
             Op::TupleWrite(root, path, src, source_path, _) => {
-                self.root(root)?;
+                self.written(root)?;
                 self.reg(src)?;
                 self.path(path)?;
                 self.site.require(
@@ -1046,7 +1061,7 @@ impl BodyVerifier<'_> {
             matches!(writeback.source.mode, Mode::Copy | Mode::Move),
             "an inout seating operand transfers a copied or moved value",
         )?;
-        self.root(writeback.source.place.root)?;
+        self.written(writeback.source.place.root)?;
         self.path(writeback.source.place.path)?;
         self.scope_plan(
             writeback.return_plan,

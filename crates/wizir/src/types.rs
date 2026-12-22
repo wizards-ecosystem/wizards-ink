@@ -5,8 +5,9 @@
 
 pub mod catalogue;
 
-use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap};
+use std::cell::{Cell, RefCell};
+use std::collections::btree_map::Entry;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::code::{
     Access, Base, Binding, Body, BodyId, Callee, CaptureDecl, CaptureSrc, ConformanceDecl,
@@ -14,6 +15,7 @@ use crate::code::{
     Proj, Reg, Rep, ResultRule, Root, Shape, Tables, Type, TypeId, Types, Typing,
 };
 use crate::ids::{EnumId, StructId};
+use crate::image::{MAX_VERIFIER_FACTS, TOO_MANY_FACTS};
 use crate::numeric::IntKind;
 use crate::prelude::FAULT;
 use crate::run_world::{RunStruct, RunWorld};
@@ -39,6 +41,7 @@ pub struct Context<'program> {
     /// The program's types and every type derived from them.
     pub types: RefCell<Types>,
     builtins: RefCell<HashMap<u32, Signature>>,
+    facts: Cell<usize>,
 }
 
 /// Each body's type parameter count and capture declarations.
@@ -86,11 +89,21 @@ impl Program {
             closures: closures(&self.bodies),
             types: RefCell::new(self.types.clone()),
             builtins: RefCell::new(HashMap::new()),
+            facts: Cell::default(),
         }
     }
 }
 
 impl<'program> Context<'program> {
+    /// Counts `facts` more the verifier keeps.
+    pub(crate) fn keep(&self, facts: usize) -> Result<(), &'static str> {
+        self.facts.set(self.facts.get().saturating_add(facts));
+        if self.facts.get() > MAX_VERIFIER_FACTS {
+            return Err(TOO_MANY_FACTS);
+        }
+        Ok(())
+    }
+
     /// A context over parts of a program whose bodies change while it is in use.
     #[expect(
         clippy::too_many_arguments,
@@ -124,6 +137,7 @@ impl<'program> Context<'program> {
             closures: closures(bodies),
             types: RefCell::new(types.clone()),
             builtins: RefCell::new(HashMap::new()),
+            facts: Cell::default(),
         }
     }
 
@@ -204,6 +218,7 @@ pub fn infer(context: &Context<'_>, body: &Body) -> Inferred {
         context,
         body,
         uses: None,
+        pc: Cell::default(),
     };
     if length > 0 {
         if points[0] {
@@ -263,12 +278,12 @@ pub struct Walked {
     pub typing: Typing,
     /// Per instruction, whether its result needed its annotation.
     pub annotated: Vec<bool>,
-    /// Each generic code a strict walk saw an instruction name, and what its type parameters are.
-    pub(crate) uses: Vec<(usize, Generic, Binding)>,
+    /// Each generic code a strict walk saw named, with its type parameters bound, and where first.
+    pub(crate) uses: BTreeMap<(Generic, Binding), usize>,
 }
 
 /// Code whose type parameters an instruction binds.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub(crate) enum Generic {
     Body(BodyId),
     Builtin(u32),
@@ -302,8 +317,8 @@ pub fn walk(
         context,
         body,
         uses: strict.then(RefCell::default),
+        pc: Cell::default(),
     };
-    let mut uses = Vec::new();
     let mut state = vec![Type::Void; registers];
     let mut bottom = false;
     let mut set: Vec<Reg> = Vec::new();
@@ -347,6 +362,7 @@ pub fn walk(
             continue;
         }
         check(Event::Before(pc, &state)).map_err(refuse)?;
+        walker.pc.set(pc);
         let (written, annotated) = match walker.step(pc, &mut state) {
             Ok(step) => step,
             Err(invariant) if strict => return Err(refuse(invariant)),
@@ -356,13 +372,6 @@ pub fn walk(
             return Err(refuse(
                 "an annotation instantiates only a result its operands leave unbound",
             ));
-        }
-        if let Some(seen) = &walker.uses {
-            uses.extend(
-                seen.borrow_mut()
-                    .drain(..)
-                    .map(|(generic, binding)| (pc, generic, binding)),
-            );
         }
         record.typing.results[pc] = written.map(|(_, ty)| ty);
         record.typing.result_reps[pc] = written
@@ -388,7 +397,7 @@ pub fn walk(
     Ok(Walked {
         typing: record.typing,
         annotated: record.annotated,
-        uses,
+        uses: walker.uses.map(RefCell::into_inner).unwrap_or_default(),
     })
 }
 
@@ -517,7 +526,8 @@ pub fn project(
 struct Walker<'walk, 'program> {
     context: &'walk Context<'program>,
     body: &'walk Body,
-    uses: Option<RefCell<Vec<(Generic, Binding)>>>,
+    uses: Option<RefCell<BTreeMap<(Generic, Binding), usize>>>,
+    pc: Cell<usize>,
 }
 
 impl Walker<'_, '_> {
@@ -666,10 +676,16 @@ impl Walker<'_, '_> {
         self.context.types.borrow_mut().widen(ty)
     }
 
-    fn uses(&self, generic: Generic, binding: &Binding) {
-        if let Some(uses) = &self.uses {
-            uses.borrow_mut().push((generic, binding.clone()));
+    fn uses(&self, generic: Generic, binding: &Binding) -> Result<(), &'static str> {
+        let types = binding.iter().count();
+        if let Some(uses) = &self.uses
+            && types > 0
+            && let Entry::Vacant(first) = uses.borrow_mut().entry((generic, binding.clone()))
+        {
+            first.insert(self.pc.get());
+            self.context.keep(types)?;
         }
+        Ok(())
     }
 
     /// The result `template` at `binding`, its free variables given by the annotation.
@@ -753,7 +769,7 @@ impl Walker<'_, '_> {
                 let template = context.intern(Shape::Callable(signature.params, signature.result));
                 let mut binding = Binding::default();
                 let value = self.result(template, &mut binding, annotation, taken)?;
-                self.uses(Generic::Builtin(id.0), &binding);
+                self.uses(Generic::Builtin(id.0), &binding)?;
                 owned(value)
             }
             ResultRule::Constructor(id) => {
@@ -763,7 +779,7 @@ impl Walker<'_, '_> {
                 let template = context.intern(Shape::Callable(info.field_types.clone(), instance));
                 let mut binding = Binding::default();
                 let value = self.result(template, &mut binding, annotation, taken)?;
-                self.uses(Generic::Struct(id), &binding);
+                self.uses(Generic::Struct(id), &binding)?;
                 owned(value)
             }
             ResultRule::Variant(id, variant) => {
@@ -807,7 +823,7 @@ impl Walker<'_, '_> {
                 let made = self.closure(body, captures, state)?;
                 if self.body.generics > 0 {
                     let own = context.params(self.body.generics);
-                    self.uses(Generic::Body(body), &Binding::of(&own));
+                    self.uses(Generic::Body(body), &Binding::of(&own))?;
                 }
                 Ok(made)
             }
@@ -887,7 +903,7 @@ impl Walker<'_, '_> {
                 let mut binding = Binding::default();
                 let value =
                     self.result(self.body_result(body)?, &mut binding, annotation, taken)?;
-                self.uses(Generic::Body(body), &binding);
+                self.uses(Generic::Body(body), &binding)?;
                 owned(value)
             }
             ResultRule::Call(callee) => {
@@ -1034,7 +1050,7 @@ impl Walker<'_, '_> {
         let template = self.context.intern(Shape::Callable(params, result));
         let mut binding = Binding::default();
         let value = self.result(template, &mut binding, annotation, taken)?;
-        self.uses(Generic::Body(body), &binding);
+        self.uses(Generic::Body(body), &binding)?;
         Ok(value)
     }
 
@@ -1197,7 +1213,7 @@ impl Walker<'_, '_> {
             }
         }
         drop(types);
-        self.uses(Generic::Conformance(conformance), &binding);
+        self.uses(Generic::Conformance(conformance), &binding)?;
         Ok(Some(Type::Owned(ty)))
     }
 
@@ -1369,7 +1385,7 @@ impl Walker<'_, '_> {
         };
         self.instantiate_call(&params, &arguments, &mut binding)?;
         let result = self.result(result, &mut binding, annotation, taken)?;
-        self.uses(generic, &binding);
+        self.uses(generic, &binding)?;
         Ok(result)
     }
 

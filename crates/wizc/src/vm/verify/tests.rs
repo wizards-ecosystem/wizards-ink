@@ -1802,11 +1802,7 @@ fn outcome_differs(source: &str, change: &Change, outcome: &Outcome) -> Option<S
         (_, Ok(_)) => return Some("accepted".to_string()),
         (_, Err(error)) => return Some(format!("{error:?}")),
     };
-    let vm = ran(|driver, profile| {
-        let program = decoded.as_ref().expect("an accepted image");
-        let launch = wizexec::authority::Launch::unflagged_for(program);
-        crate::vm::run_compiled_main(program, &launch, driver, profile)
-    });
+    let vm = on_vm(decoded.as_ref().expect("an accepted image"));
     let as_expected = match expected {
         Outcome::Traps(message) => vm.1.as_ref().is_some_and(|end| end.contains(*message)),
         Outcome::Prints(printed) => vm.1.is_none() && vm.0 == *printed,
@@ -1817,21 +1813,146 @@ fn outcome_differs(source: &str, change: &Change, outcome: &Outcome) -> Option<S
     }
     #[cfg(not(target_family = "wasm"))]
     {
-        let native = ran(|driver, profile| {
-            let program = mutated(crate::vm::seeds::compile_mono_source(source))
-                .expect("an accepted monomorphized image");
-            let record = wizexec::authority::record::LaunchRecord {
-                launch: wizexec::authority::Launch::unflagged_for(&program),
-                profile,
-            };
-            let loaded = wizgen::load(&program, &record).expect("native code");
-            loaded.run(driver)
-        });
+        let native = on_native(
+            &mutated(crate::vm::seeds::compile_mono_source(source))
+                .expect("an accepted monomorphized image"),
+        );
         if native != vm {
             return Some(format!("the VM {vm:?}, native code {native:?}"));
         }
     }
     None
+}
+
+/// Every place and capture body `index` names, with the mode it is read by.
+#[cfg(not(target_family = "wasm"))]
+fn operands(program: &mut Program, index: usize) -> Vec<(&mut Root, Option<&mut Mode>)> {
+    let body = &mut program.bodies[index];
+    let mut calls = std::collections::HashSet::new();
+    let mut closures = std::collections::HashSet::new();
+    let mut found: Vec<(&mut Root, Option<&mut Mode>)> = Vec::new();
+    for op in &mut body.code {
+        match op {
+            Op::Load(_, source) | Op::Decompose(_, source, _) => {
+                found.push((&mut source.place.root, Some(&mut source.mode)));
+            }
+            Op::Store(place, source) | Op::WritePath(place, source) => {
+                found.push((&mut place.root, None));
+                found.push((&mut source.place.root, Some(&mut source.mode)));
+            }
+            Op::TupleWrite(root, ..) | Op::CheckPlace(root, _) => found.push((root, None)),
+            Op::Call(.., writebacks) => {
+                calls.insert(*writebacks as usize);
+            }
+            Op::Closure(_, _, captures) => {
+                closures.insert(*captures as usize);
+            }
+            _ => {}
+        }
+    }
+    for (at, writebacks) in program.writebacks.iter_mut().enumerate() {
+        if calls.contains(&at) {
+            for writeback in writebacks {
+                let source = &mut writeback.source;
+                found.push((&mut source.place.root, Some(&mut source.mode)));
+            }
+        }
+    }
+    for (at, captures) in program.captures.iter_mut().enumerate() {
+        if closures.contains(&at) {
+            for capture in captures {
+                found.push(match capture {
+                    CaptureSrc::Shared(root) | CaptureSrc::Boxed(root) => (root, None),
+                    CaptureSrc::Snapshot(source) => {
+                        (&mut source.place.root, Some(&mut source.mode))
+                    }
+                });
+            }
+        }
+    }
+    found
+}
+
+/// Each place a body names is given each other root and mode in turn: the verifier refuses the
+/// image, or the VM and native code run it alike.
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn an_image_with_one_place_changed_is_refused_or_runs_alike() {
+    let sources = [
+        // A lent closure's two inout places, in cells it shares.
+        "fn both(a: inout List<Int>, b: inout Int) {\n a.push(4)\n b = 9\n}\n\
+         fn run(f: fn()) {\n f()\n}\n\
+         fn main() uses io {\n var xs = [1]\n var ys = [2]\n\
+         run(fn() { both(&xs, &ys[0]) })\n print(\"{xs} {ys}\")\n}\n",
+        // A kept closure run twice, which changes its own copy of a snapshot.
+        "fn grow(xs: inout List<Int>) {\n xs.push(4)\n}\n\
+         fn main() uses io {\n let xs = [1]\n\
+         let size = fn() -> Int {\n var own = xs\n own[0] = 3\n grow(&own)\n own = [own.len()]\n own[0]\n }\n\
+         let sizes = [size(), size()]\n print(\"{xs} {sizes}\")\n}\n",
+    ];
+    let mut failures = Vec::new();
+    for source in sources {
+        let mut program = crate::vm::seeds::compile_mono_source(source);
+        let written: Vec<usize> = (0..program.bodies.len())
+            .filter(|&index| program.bodies[index].module == ModuleId(0))
+            .collect();
+        for index in written {
+            let body = &program.bodies[index];
+            let roots: Vec<Root> = (0..body.registers)
+                .map(Root::Local)
+                .chain((0..body.captures.len() as u32).map(Root::Capture))
+                .collect();
+            for at in 0..operands(&mut program, index).len() {
+                let (root, mode) = operands(&mut program, index).swap_remove(at);
+                let original = (*root, mode.map(|mode| *mode));
+                let modes = match original.1 {
+                    Some(_) => vec![Some(Mode::Copy), Some(Mode::Move), Some(Mode::Borrow)],
+                    None => vec![None],
+                };
+                let set = |program: &mut Program, to: (Root, Option<Mode>)| {
+                    let (root, mode) = operands(program, index).swap_remove(at);
+                    *root = to.0;
+                    if let (Some(mode), Some(to)) = (mode, to.1) {
+                        *mode = to;
+                    }
+                };
+                for &root in &roots {
+                    for &mode in &modes {
+                        set(&mut program, (root, mode));
+                        if let Ok(bytes) = wizir::image::encode(&program)
+                            && let Ok(changed) = wizir::image::decode(&bytes)
+                        {
+                            let place = format!("{} place {at} as {root:?} {mode:?}", program.bodies[index].name);
+                            eprintln!("runs {place}");
+                            let (vm, native) = (on_vm(&changed), on_native(&changed));
+                            if vm != native {
+                                failures.push(format!("{place}: the VM {vm:?}, native code {native:?}"));
+                            }
+                        }
+                    }
+                }
+                set(&mut program, original);
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+fn on_vm(program: &Program) -> (String, Option<String>) {
+    let launch = wizexec::authority::Launch::unflagged_for(program);
+    ran(|driver, profile| crate::vm::run_compiled_main(program, &launch, driver, profile))
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn on_native(program: &Program) -> (String, Option<String>) {
+    ran(|driver, profile| {
+        let record = wizexec::authority::record::LaunchRecord {
+            launch: wizexec::authority::Launch::unflagged_for(program),
+            profile,
+        };
+        let loaded = wizgen::load(program, &record).expect("native code");
+        loaded.run(driver)
+    })
 }
 
 fn ran(

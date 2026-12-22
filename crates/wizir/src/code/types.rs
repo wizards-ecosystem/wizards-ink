@@ -224,7 +224,7 @@ pub const MAX_TYPE_DEPTH: u32 = 128;
 
 /// What a template's variables stand for: the callee's or declaration's type parameters, each
 /// bound at most once.
-#[derive(Clone, Default, Debug)]
+#[derive(Clone, Default, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub struct Binding(Vec<(u32, TypeId)>);
 
 impl Binding {
@@ -238,6 +238,10 @@ impl Binding {
             .iter()
             .find(|(bound, _)| *bound == index)
             .map(|&(_, ty)| ty)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (u32, TypeId)> + '_ {
+        self.0.iter().copied()
     }
 
     /// Binds `index`, joining an uninhabited occurrence with a later inhabited one.

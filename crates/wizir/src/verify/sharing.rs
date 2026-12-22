@@ -1,9 +1,11 @@
 //! A closure that shares its maker's cells runs only while a call its maker makes does, and no call
 //! runs one that reaches a place the call writes back: native code holds that place's address.
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use crate::code::{Access, Mode, Place, local_operand};
+use crate::image::{MAX_VERIFIER_FACTS, TOO_MANY_FACTS};
 
 use super::ownership::overlaps;
 use super::{
@@ -26,22 +28,19 @@ struct Use {
 struct Uses(Vec<Vec<Use>>);
 
 impl Uses {
-    fn of(program: &Program) -> Self {
-        Self(
-            program
-                .bodies
-                .iter()
-                .map(|body| {
-                    let mut uses: Vec<Use> = body.captures.iter().map(|_| Use::default()).collect();
-                    if !uses.is_empty() {
-                        for &op in &body.code {
-                            named(program, op, &mut uses);
-                        }
-                    }
-                    uses
-                })
-                .collect(),
-        )
+    fn of(program: &Program, facts: &Facts) -> Result<Self, InvalidBytecode> {
+        let mut bodies = Vec::with_capacity(program.bodies.len());
+        for (index, body) in program.bodies.iter().enumerate() {
+            let site = CodeLocation::in_body(index);
+            let mut uses: Vec<Use> = body.captures.iter().map(|_| Use::default()).collect();
+            if !uses.is_empty() {
+                for (pc, &op) in body.code.iter().enumerate() {
+                    named(program, op, &mut uses, |new| facts.keep(new, site.at(pc)))?;
+                }
+            }
+            bodies.push(uses);
+        }
+        Ok(Self(bodies))
     }
 
     /// Whether some use of the capture, by its body or a closure that shares it, satisfies `test`.
@@ -65,60 +64,93 @@ impl Uses {
     }
 }
 
-fn named(program: &Program, op: Op, uses: &mut [Use]) {
+fn named(
+    program: &Program,
+    op: Op,
+    uses: &mut [Use],
+    keep: impl Fn(bool) -> Result<(), InvalidBytecode>,
+) -> Result<(), InvalidBytecode> {
     let mut name = |Place { root, path }: Place, written: bool, shared: Option<(BodyId, u32)>| {
         if let Root::Capture(index) = root {
             let used = &mut uses[index as usize];
-            if let Some(capture) = shared {
-                used.shared.insert(capture);
-            } else {
-                used.paths.insert(path);
-                used.written |= written;
-            }
+            used.written |= written;
+            return keep(match shared {
+                Some(capture) => used.shared.insert(capture),
+                None => used.paths.insert(path),
+            });
         }
+        Ok(())
     };
     match op {
         Op::Load(_, source) | Op::Decompose(_, source, _) => {
-            name(source.place, source.mode == Mode::Move, None);
+            name(source.place, source.mode == Mode::Move, None)?;
         }
-        Op::Store(target, _) | Op::WritePath(target, _) => name(target, true, None),
-        Op::TupleWrite(root, path, ..) => name(Place { root, path }, true, None),
-        Op::CheckPlace(root, path) => name(Place { root, path }, false, None),
+        Op::Store(target, _) | Op::WritePath(target, _) => name(target, true, None)?,
+        Op::TupleWrite(root, path, ..) => name(Place { root, path }, true, None)?,
+        Op::CheckPlace(root, path) => name(Place { root, path }, false, None)?,
         Op::Call(.., writebacks) => {
             for writeback in &program.writebacks[writebacks as usize] {
-                name(writeback.source.place, true, None);
+                name(writeback.source.place, true, None)?;
             }
         }
         Op::Closure(_, target, captures) => {
             for (index, capture) in (0..).zip(&program.captures[captures as usize]) {
                 match *capture {
                     CaptureSrc::Shared(root) => {
-                        name(Place { root, path: 0 }, false, Some((target, index)));
+                        name(Place { root, path: 0 }, false, Some((target, index)))?;
                     }
-                    CaptureSrc::Boxed(root) => name(Place { root, path: 0 }, false, None),
-                    CaptureSrc::Snapshot(source) => name(source.place, false, None),
+                    CaptureSrc::Boxed(root) => name(Place { root, path: 0 }, false, None)?,
+                    CaptureSrc::Snapshot(source) => name(source.place, false, None)?,
                 }
             }
         }
         _ => {}
     }
+    Ok(())
 }
 
-/// The sharing closures a register may hold, by the instruction that made each, and whether a cell
-/// one shares may have ended.
-#[derive(Clone, Default, PartialEq, Eq)]
+/// The instruction that made a sharing closure.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Maker {
+    /// The body's caller made it.
+    Caller,
+    Closure(usize),
+    /// Paths that meet made different ones, so nothing may use it.
+    Several,
+}
+
+/// The sharing closure a register may hold, and whether a cell it shares may have ended.
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct Held {
-    made: BTreeSet<usize>,
+    maker: Maker,
     ended: bool,
 }
 
+impl Held {
+    fn usable(self) -> bool {
+        !self.ended && self.maker != Maker::Several
+    }
+}
+
 type State = BTreeMap<Reg, Held>;
+
+/// How much the pass keeps, over the whole program.
+#[derive(Default)]
+struct Facts(Cell<usize>);
+
+impl Facts {
+    fn keep(&self, new: bool, site: CodeLocation) -> Result<(), InvalidBytecode> {
+        self.0.set(self.0.get() + usize::from(new));
+        site.require(self.0.get() <= MAX_VERIFIER_FACTS, TOO_MANY_FACTS)
+    }
+}
 
 /// A body whose own closures are followed, or one given sharing closures as `parameters`.
 struct Flow<'program> {
     program: &'program Program,
     body: BodyId,
     uses: &'program Uses,
+    facts: &'program Facts,
     parameters: Option<&'program BTreeSet<Reg>>,
     /// The parameters of other bodies that take a sharing closure.
     passed: BTreeSet<(BodyId, Reg)>,
@@ -126,7 +158,7 @@ struct Flow<'program> {
 
 pub(super) fn verify(program: &Program) -> Result<(), InvalidBytecode> {
     let mut makers = Vec::new();
-    let mut boxed = Vec::new();
+    let mut boxed = BTreeMap::new();
     for (index, body) in program.bodies.iter().enumerate() {
         let mut makes = false;
         for (pc, &op) in body.code.iter().enumerate() {
@@ -135,7 +167,9 @@ pub(super) fn verify(program: &Program) -> Result<(), InvalidBytecode> {
                     match source {
                         CaptureSrc::Shared(_) => makes = true,
                         CaptureSrc::Boxed(_) => {
-                            boxed.push((CodeLocation::in_body(index).at(pc), (target, capture)));
+                            boxed
+                                .entry((target, capture))
+                                .or_insert(CodeLocation::in_body(index).at(pc));
                         }
                         CaptureSrc::Snapshot(_) => {}
                     }
@@ -149,9 +183,10 @@ pub(super) fn verify(program: &Program) -> Result<(), InvalidBytecode> {
     if makers.is_empty() && boxed.is_empty() {
         return Ok(());
     }
-    let uses = Uses::of(program);
+    let facts = Facts::default();
+    let uses = Uses::of(program, &facts)?;
     let mut unwritten = HashSet::new();
-    for (site, capture) in boxed {
+    for (capture, site) in boxed {
         site.require(
             !uses.any(capture, &mut unwritten, |used| used.written),
             COPIED,
@@ -163,6 +198,7 @@ pub(super) fn verify(program: &Program) -> Result<(), InvalidBytecode> {
             program,
             body,
             uses: &uses,
+            facts: &facts,
             parameters: None,
             passed: BTreeSet::new(),
         };
@@ -176,6 +212,7 @@ pub(super) fn verify(program: &Program) -> Result<(), InvalidBytecode> {
             program,
             body,
             uses: &uses,
+            facts: &facts,
             parameters: Some(parameters),
             passed: BTreeSet::new(),
         }
@@ -192,7 +229,10 @@ impl Flow<'_> {
             .parameters
             .into_iter()
             .flatten()
-            .map(|&reg| (reg, Held::default()))
+            .map(|&reg| {
+                let maker = Maker::Caller;
+                (reg, Held { maker, ended: false })
+            })
             .collect();
         site.require(entry.keys().all(|&reg| !self.is_cell(reg)), CONFINED)?;
         if body.code.is_empty() {
@@ -215,8 +255,11 @@ impl Flow<'_> {
                     continue;
                 };
                 let changed = match &mut incoming[next] {
-                    Some(known) => join(known, &state),
+                    Some(known) => join(known, &state, |new| self.facts.keep(new, site))?,
                     slot => {
+                        for _ in &state {
+                            self.facts.keep(true, site)?;
+                        }
                         *slot = Some(state.clone());
                         true
                     }
@@ -255,7 +298,7 @@ impl Flow<'_> {
             ) => {
                 if let Some(held) = state.get(&src) {
                     site.require(!self.is_cell(dst), CONFINED)?;
-                    defined = Some((dst, held.clone()));
+                    defined = Some((dst, *held));
                 }
             }
             Op::Call(_, callee, start, count, writebacks) => {
@@ -269,10 +312,10 @@ impl Flow<'_> {
                         .any(|drop| drop.slot == reg)
                 };
                 for held in state.values_mut() {
-                    held.ended |= held.made.iter().any(|&pc| {
-                        self.shares(pc)
-                            .any(|(root, _)| matches!(root, Root::Local(reg) if ends(reg)))
-                    });
+                    held.ended |= matches!(held.maker, Maker::Closure(pc)
+                        if self.shares(pc).any(|(root, _)| {
+                            matches!(root, Root::Local(reg) if ends(reg))
+                        }));
                 }
             }
             _ => {
@@ -298,7 +341,7 @@ impl Flow<'_> {
             defined = Some((
                 dst,
                 Held {
-                    made: BTreeSet::from([pc]),
+                    maker: Maker::Closure(pc),
                     ended: false,
                 },
             ));
@@ -333,7 +376,7 @@ impl Flow<'_> {
     ) -> Result<(), InvalidBytecode> {
         let writebacks = &self.program.writebacks[writebacks as usize];
         if let Callee::Value(reg) = callee {
-            site.require(state.get(&reg).is_none_or(|held| !held.ended), CONFINED)?;
+            site.require(state.get(&reg).is_none_or(|held| held.usable()), CONFINED)?;
         }
         for writeback in writebacks {
             site.require(
@@ -341,45 +384,68 @@ impl Flow<'_> {
                 CONFINED,
             )?;
         }
-        let target = self.program.callee_body(callee);
+        let targets = self.targets(callee);
         for (&reg, held) in state.range(start..start + count) {
             let param = reg - start;
             if writebacks.iter().any(|writeback| writeback.param == param) {
                 continue;
             }
-            site.require(!held.ended && self.parameters.is_none(), CONFINED)?;
-            self.passed.insert((site.present(target, CONFINED)?, param));
+            let Maker::Closure(made) = held.maker else {
+                return site.require(false, CONFINED);
+            };
+            site.require(!held.ended, CONFINED)?;
+            let targets = site.present(targets.as_deref(), CONFINED)?;
+            self.passed.extend(targets.iter().map(|&target| (target, param)));
             for writeback in writebacks {
                 let place = writeback.source.place;
                 let written = &self.program.paths[place.path as usize];
-                let reached = held.made.iter().any(|&pc| {
-                    self.shares(pc).any(|(root, capture)| {
-                        root == place.root
-                            && self.uses.any(capture, &mut HashSet::new(), |used| {
-                                used.paths.iter().any(|&path| {
-                                    overlaps(&self.program.paths[path as usize], written)
-                                })
-                            })
-                    })
+                let reached = self.shares(made).any(|(root, capture)| {
+                    root == place.root
+                        && self.uses.any(capture, &mut HashSet::new(), |used| {
+                            used.paths
+                                .iter()
+                                .any(|&path| overlaps(&self.program.paths[path as usize], written))
+                        })
                 });
                 site.require(!reached, REACHED)?;
             }
         }
         Ok(())
     }
+
+    /// Every body the call may enter, or `None` for a callee whose code is not known.
+    fn targets(&self, callee: Callee) -> Option<Vec<BodyId>> {
+        match callee {
+            Callee::Bound(_, index) => self.program.bound_calls[index as usize]
+                .arms
+                .iter()
+                .map(|&arm| self.program.callee_body(Callee::Dictionary(arm)))
+                .collect(),
+            _ => Some(vec![self.program.callee_body(callee)?]),
+        }
+    }
 }
 
-fn join(known: &mut State, other: &State) -> bool {
+fn join(
+    known: &mut State,
+    other: &State,
+    keep: impl Fn(bool) -> Result<(), InvalidBytecode>,
+) -> Result<bool, InvalidBytecode> {
     let mut changed = false;
-    for (&reg, held) in other {
-        let ours = known.entry(reg).or_insert_with(|| {
-            changed = true;
-            Held::default()
-        });
-        let before = ours.made.len();
-        ours.made.extend(&held.made);
-        changed |= ours.made.len() != before || (held.ended && !ours.ended);
-        ours.ended |= held.ended;
+    for (&reg, &held) in other {
+        let new = !known.contains_key(&reg);
+        keep(new)?;
+        let ours = known.entry(reg).or_insert(held);
+        let joined = Held {
+            maker: if ours.maker == held.maker {
+                held.maker
+            } else {
+                Maker::Several
+            },
+            ended: ours.ended || held.ended,
+        };
+        changed |= new || joined != *ours;
+        *ours = joined;
     }
-    changed
+    Ok(changed)
 }
