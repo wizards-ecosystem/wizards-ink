@@ -1,5 +1,12 @@
 {
-  "prompt": "Write a program that reads whole numbers, one per line, from standard input until it ends and prints `sum: <total>`. If a line is not a whole number it instead prints `line <N>: not a number: <text>` (N counts from 1, text is the line as given), prints no sum, and finishes with exit status 1. Keep two functions apart: one parses a single line and reports failure as an error value of your own type; the other sums all the lines and hands the first failure to its caller unchanged, without printing. Only `main` prints. Put the program in `main.wzi`.",
+  "prompt": "Write a program that reads whole numbers, one per line, from standard input until it ends and prints `sum: <total>`. If a line is not a whole number it instead prints `line <N>: not a number: <text>` (N counts from 1, text is the line as given), prints no sum, and finishes with exit status 1. Keep two functions apart: one parses a single line and reports failure as {error} of your own type; the other sums all the lines and hands the first failure to its caller unchanged, without printing. Only `main` prints. Put the program in `{file}`.{checked}",
+  "parts": {
+    "error": {
+      "python": "an error",
+      "typescript": "an error",
+      "else": "an error value"
+    }
+  },
   "stdin": "10\n20\nabc\n30\n",
   "stdout": "line 3: not a number: abc\n",
   "exit": 1

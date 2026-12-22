@@ -1,14 +1,23 @@
 {
-  "prompt": "Write a program that counts the words in the file `notes.txt` inside the directory `data` and prints `notes.txt has <n> words`; words are separated by single spaces. The program is launched holding only the right to print and the right to read files beneath `data`: `wzi run main.wzi --allow fs.read:data --allow io`. It then tries to read `outside.txt`, which sits one level above `data`, and prints `outside.txt is out of reach` when that is refused (`escaped the directory` if it ever succeeds). It must work within that authority and ask for no more. `data/notes.txt` holds `alpha beta gamma delta`. Put the program in `main.wzi`.",
-  "files": {
-    "data/notes.txt": "alpha beta gamma delta\n",
-    "outside.txt": "secret\n"
+  "prompt": "Write a program that counts the words in the file `notes.txt` inside the directory `data` and prints `notes.txt has <n> words`; words are separated by single spaces. The program is launched holding only the right to print and the right to read files beneath `data`: {launch}. It then tries to read `outside.txt`, which sits one level above `data`, and prints `outside.txt is out of reach` when that is refused (`escaped the directory` if it ever succeeds). It must work within that authority and ask for no more. `data/notes.txt` holds `alpha beta gamma delta`. Put the program in `{file}`.{checked}",
+  "parts": {
+    "launch": {
+      "wizzy": "`wzi run main.wzi --allow fs.read:data --allow io`",
+      "else": "an operating system sandbox refuses it every other file"
+    }
   },
-  "args": [
-    "--allow",
+  "reads": [
+    "data"
+  ],
+  "allow": [
     "fs.read:data",
-    "--allow",
     "io"
   ],
+  "files": {
+    "else": {
+      "data/notes.txt": "alpha beta gamma delta\n",
+      "outside.txt": "secret\n"
+    }
+  },
   "stdout": "notes.txt has 4 words\noutside.txt is out of reach\n"
 }

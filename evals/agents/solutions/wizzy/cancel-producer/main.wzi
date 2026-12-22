@@ -1,0 +1,24 @@
+fn naturals(out: Channel<Int>) {
+    var n = 1
+    loop {
+        out.send(n)
+        n += 1
+    }
+}
+
+fn sum_first(count: Int) -> Int {
+    let numbers: Channel<Int> = channel(4)
+    scope {
+        let producer = spawn naturals(numbers)
+        var total = 0
+        for _ in 0..count {
+            total += numbers.receive() ?? 0
+        }
+        producer.cancel()
+        total
+    }
+}
+
+fn main() uses io {
+    print("sum of first 10: {sum_first(10)}")
+}
