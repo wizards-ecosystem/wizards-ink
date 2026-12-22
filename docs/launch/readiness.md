@@ -96,7 +96,7 @@ to its current ADR or reaffirmation, which is the evidence for the first box.
   The `backend_differential` fuzz target it also names left the tree on 2026-12-12. The Gate 1
   record lists this reading for the owner. A small-step Core reference returned on 2026-11-21: the oracle in
   `crates/wizcore` runs Core's rules and the corpus requires the VM's output from every program
-  inside its coverage. That checks the sequential, cleanup and concurrent rules independently, on at least 375
+  inside its coverage. That checks the sequential, cleanup and concurrent rules independently, on at least 472
   corpus `run` programs, the floor the oracle's full sweep holds, and on every distinct PCT schedule of at least 48 concurrent programs; native code stays checked by the VM-versus-native differential and the
   engine-settings sweep, and this reading widens as the oracle's coverage does
   ([ADR-0224](../decisions/0224-a-core-machine-is-the-oracle-the-engines-are-checked-against.md)).

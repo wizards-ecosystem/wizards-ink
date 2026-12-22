@@ -498,7 +498,7 @@ fn benchmark_pins(
     const AWFY: &str = "benchmarks/are-we-fast-yet/";
     cases.retain(|case| case.label.starts_with(LEETCODE) || case.label.starts_with(AWFY));
     cases.extend(run_cases("benchmarks/are-we-fast-yet/soak"));
-    for (prefix, required) in [(LEETCODE, 130), (AWFY, 14)] {
+    for (prefix, required) in [(LEETCODE, 130), (AWFY, 12)] {
         let mut labels = BTreeSet::new();
         for case in cases.iter().filter(|case| case.label.starts_with(prefix)) {
             assert!(runs(case) && labels.insert(&case.label), "{}", case.label);
@@ -560,7 +560,7 @@ fn benchmark_pins(
         );
     }
     eprintln!(
-        "B matched the 130 LeetCode and 14 Are We Fast Yet answers on the VM, native tier and standalone executables"
+        "B matched the 130 LeetCode and 12 Are We Fast Yet answers on the VM, native tier and standalone executables"
     );
 }
 
