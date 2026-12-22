@@ -1,4 +1,7 @@
 import declare
+import foreign
+import generated
+import generated.Wrapper
 import names.NameClass
 import outline
 import outline.ItemKind
@@ -122,6 +125,7 @@ pub fn collect(snapshot: Snapshot) -> List<Occurrence> {
         )
         imports(unit, &found)
         declarations(unit, outlined.outline.items, &found)
+        wrappers(unit, outlined.outline, &found)
         for body in snapshot.analysis.program.modules[index].bodies {
             if !view.generated(syntax, body.root) {
                 bindings(unit, body, &found)
@@ -272,6 +276,138 @@ fn declarations(unit: Unit, items: outline.Items, found: inout List<Occurrence>)
             _ => {}
         }
     }
+}
+
+/// A foreign declaration's name is its constant's, a member's its wrapper's, and a member
+/// parameter's its own.
+fn wrappers(unit: Unit, outlined: outline.Outline, found: inout List<Occurrence>) {
+    let s = unit.syntax
+    let items = outlined.items
+    for index in items.nodes.len()..items.kinds.len() {
+        let built = outline.generated_at(outlined, index) ?? continue
+        let word = Word(text: built.name, start: built.start, end: built.end)
+        if let generated.Form.Value(_) = built.form {
+            let id = unit.constants[(owner(unit), built.start)] ?? continue
+            mark(unit, &found, Constant(id), word, true, Plain, Snake)
+            continue
+        }
+        let (item, at, method) = match built.wrapper {
+            Some(Wrapper.NativeFunction(item, at, _, _, _)) => (item, at, 0)
+            Some(Wrapper.ComponentFunction(item, at, method, _, _)) => (item, at, method)
+            _ => continue
+        }
+        let id = unit.functions[(owner(unit), index)] ?? continue
+        mark(unit, &found, function(unit, id), word, true, Plain, Snake)
+        let member = foreign.read(s, items.nodes[item]).members[at]
+        let written = foreign.params(
+            s,
+            if method == 0 { member.node } else { member.methods[method - 1].node },
+        )
+        // A component's own functions take its instance before what they write.
+        let before = unit.world.fns[id].signature.params.len() - written.len()
+        for param in 0..written.len() {
+            let name = foreign.param_word(s, written[param]) ?? continue
+            let slot = before + param
+            let bound = Identity.Binding(unit.index, typed.Owner.OfFunction(id), -1, slot)
+            mark(unit, &found, bound, name, true, Plain, Binder)
+        }
+    }
+}
+
+/// Why a name the compiler built, or built others after, cannot be renamed where it stands.
+pub fn refusal(
+    snapshot: Snapshot,
+    occurrences: List<Occurrence>,
+    id: Identity,
+) -> String? {
+    let found = snapshot.analysis.program.world
+    match id {
+        Type(def) | Field(def, _, _) => {
+            let named = found.defs[def]
+            let index = named.module - found.hosts
+            if index < 0 || !is_built(snapshot, index, named) {
+                return None
+            }
+            Some(
+                "`{named.name}` is named by the compiler after a foreign declaration: rename the declaration",
+            )
+        }
+        Function(function) => {
+            let made = found.fns[function]
+            let index = made.module - found.hosts
+            if index < 0 {
+                return None
+            }
+            let outlined = snapshot.modules[index].outlined
+            let built = outline.generated_at(outlined.outline, made.item) ?? return None
+            let item = match built.wrapper ?? return None {
+                Wrapper.NativeFunction(_, _, _, _, _) => return None
+                Wrapper.ComponentFunction(_, _, _, _, _) =>
+                    return Some(
+                        "`{made.name}` is a name the component's artifact exports, so its declaration keeps it",
+                    )
+                Wrapper.Instantiate(item, _, _) |
+                    Wrapper.ComponentClose(item, _, _) |
+                    Wrapper.NativeClose(item, _, _) => item
+            }
+            let declared = outlined.outline.items.names[item]
+            Some(
+                "`{made.name}` is built by the compiler for `{declared}`: rename the declaration",
+            )
+        }
+        Constant(constant) => {
+            let value = found.consts[constant]
+            let index = value.module - found.hosts
+            if index < 0 {
+                return None
+            }
+            let kind = tag(snapshot, index, value.name) ?? return None
+            for at in occurrences {
+                if let Type(def) = at.id {
+                    let named = found.defs[def]
+                    if !at.declaration && named.module == value.module
+                        && (named.name == kind || named.name == "{kind}Instance")
+                        && is_built(snapshot, index, named) {
+                        return Some(
+                            "the program names `{named.name}`, which is named after `{value.name}`: renaming the declaration alone would leave it naming nothing",
+                        )
+                    }
+                }
+            }
+            None
+        }
+        _ => None
+    }
+}
+
+fn is_built(snapshot: Snapshot, index: Int, def: world.Def) -> Bool {
+    snapshot
+        .modules[index]
+        .outlined
+        .outline
+        .generated
+        .items
+        .any(
+            fn(built) {
+                built.name == def.name && built.start == def.name_start
+                    && match built.form {
+                        generated.Form.Structure(fields: _, linear: _) => true
+                        _ => false
+                    }
+            },
+        )
+}
+
+/// The type a foreign declaration's value is a tag of.
+fn tag(snapshot: Snapshot, index: Int, name: String) -> String? {
+    for built in snapshot.modules[index].outlined.outline.generated.items {
+        if let generated.Form.Value(kind) = built.form {
+            if built.name == name {
+                return Some(kind)
+            }
+        }
+    }
+    None
 }
 
 fn fields(unit: Unit, node: NodeId, id: Int, found: inout List<Occurrence>) {

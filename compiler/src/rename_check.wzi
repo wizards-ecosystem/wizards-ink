@@ -13,6 +13,9 @@ import view
 import world
 import world.World
 
+pub let reads_differently =
+    "rename-collision: the rename would change what an existing reference means; the project was left unchanged"
+
 pub fn verify(before: Snapshot, after: Snapshot) -> Result<(), String> {
     let known = error_counts(before)
     let found = error_counts(after)
@@ -22,9 +25,7 @@ pub fn verify(before: Snapshot, after: Snapshot) -> Result<(), String> {
         }
     }
     if !equivalent(before, after) {
-        return Err(
-            "rename-collision: the rename would change what an existing reference means; the project was left unchanged",
-        )
+        return Err(reads_differently)
     }
     Ok(())
 }
@@ -103,7 +104,10 @@ fn equivalent(before: Snapshot, after: Snapshot) -> Bool {
 
 fn summary(found: Summary) -> Summary {
     let capture = found.capture.map(fn(reason) { crossing.Refused(..reason, name: "") })
-    Summary(..found, capture)
+    let evidence = found
+        .evidence
+        .map(fn((unit, start, end, reached, _)) { (unit, start, end, reached, "") })
+    Summary(..found, capture, evidence)
 }
 
 fn same_world(left: World, right: World) -> Bool {

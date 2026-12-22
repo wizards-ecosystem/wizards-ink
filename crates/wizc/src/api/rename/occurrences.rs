@@ -213,6 +213,14 @@ impl Session {
         def: &ast::ForeignDef,
         occurrences: &mut Occurrences,
     ) -> Result<(), CompilerError> {
+        for member in def.members.iter() {
+            budget.work(1)?;
+            for written in std::iter::once(member).chain(&member.methods) {
+                if let Some(uses) = &written.uses {
+                    self.collect_uses(budget, index, uses, occurrences)?;
+                }
+            }
+        }
         let module = &self.modules[index].lowered.module;
         budget.work(u64_len(budget, module.wrappers.len())?)?;
         let Some(wrapper) = module

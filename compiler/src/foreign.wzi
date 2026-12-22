@@ -1230,7 +1230,7 @@ pub fn param_name(s: Syntax, param: NodeId) -> String? {
     }
 }
 
-fn param_word(s: Syntax, param: NodeId) -> view.Word? {
+pub fn param_word(s: Syntax, param: NodeId) -> view.Word? {
     for child in s.tree.children(param) {
         if s.tree.kind(child) == PathPat {
             let words = tree

@@ -496,7 +496,6 @@ fn same_fns(
 ) -> Result<bool, CompilerError> {
     same_zipped(budget, before, after, |budget, before, after| {
         Ok(same_scalar(budget, before.module, after.module)?
-            && same_scalar(budget, before.site, after.site)?
             && same_scalar(budget, before.generics, after.generics)?
             && same_trait_bounds(budget, &before.bounds, &after.bounds)?
             && same_params(budget, &before.params, &after.params)?

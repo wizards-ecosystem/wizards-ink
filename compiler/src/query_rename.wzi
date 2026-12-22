@@ -173,6 +173,9 @@ pub fn at(
     let (id, class) =
         selection(occurrences, cursor)
             ?? return Err("not-renamable: there is no renamable name at that position")
+    if let Some(reason) = rename_index.refusal(snapshot, occurrences, id) {
+        return Err("not-renamable: {reason}")
+    }
     if !names.is_canonical(name, class)
         || token.keywords().contains_key(name.encode_utf8()) {
         return Err(
@@ -483,7 +486,7 @@ fn same_entry_order(snapshot: Snapshot) -> Result<(), String> {
                             )
                     },
                 ) {
-            return Err("rename-collision: the file rename would change the program entry")
+            return Err(rename_check.reads_differently)
         }
     }
     Ok(())
