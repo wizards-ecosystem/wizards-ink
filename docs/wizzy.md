@@ -210,7 +210,7 @@ is none; `a?.f()` calls through an `Option` and gives `None` when
 `a` is `None`, and `unwrap`, `is_some`, `is_none`, `is_ok`, `is_err`, `map` and, on a
 `Result`, `unwrap_or` complete the set:
 
-[examples/v0.1/options.wzi](../examples/v0.1/options.wzi#find_user)
+[examples/v0.1/options.wzi](../examples/v0.1/options.wzi#User,display_name)
 
 `main` may return `Result<(), E>`: an `Err` prints the error's `Show` text and a newline to
 standard error, such as `Missing("x.txt")` for an enum, and exits with code 1. `env.args()`
@@ -262,8 +262,19 @@ sorted, and `uses fs` stands for every effect under `fs`.
 
 You rarely write a clause: `wzi fix` writes and corrects them for the functions of the
 root package. A function type's clause, its row, is written by hand:
-`fn() -> Bool uses time`. A function returning a function writes the result's row first
-and its own clause after it.
+`fn() -> Bool uses time`. The clause belongs to the nearest function type on its left, so
+in `fn greeter() -> fn(String) uses io`, calling `greeter` exercises nothing and calling what it
+returns exercises `io`. When the outer function has effects of its own, its clause comes
+second: `fn greeter() -> fn(String) uses io uses fs.read`.
+
+`wzi effects` prints under each function the line where each effect enters it. Waiting is
+not an effect and no signature shows it, so the same command prints a `suspend:` line for a
+function that can wait: on `join`, `send`, `receive` or a sleep, where a scope that started
+a task ends, or through any function it calls. Calling a stored function value counts as
+able to wait, because the function it holds is not known there. A function's first line can end
+in `+ whatever step does`, for a function parameter it calls, or `+ whatever cleanup of T does`,
+for a type parameter it may close. It can then wait whenever what the caller gives it can, and no
+`suspend:` line says so.
 
 ## Capabilities and `main(caps: Caps)`
 
@@ -314,8 +325,8 @@ reach, and it is not a sandbox.
 
 ## Resources and cleanup
 
-A `resource` is a struct the world holds once: a file, a socket, a ledger. Using it by
-value moves it, and a later use is `use-after-move`. Lend it with `inout` (`&ledger`) or
+A `resource` is a struct the world holds once: a file, a socket, a notebook. Using it by
+value moves it, and a later use is `use-after-move`. Lend it with `inout` (`&notebook`) or
 to a `read` parameter. Its module declares exactly one `fn close(r: T)`, which takes the
 value apart with its constructor pattern. A function that takes a resource `inout`
 declares the effects of its `close`: if that function panics it never writes the value
@@ -332,9 +343,19 @@ function returns; a `read` or `inout` parameter is the caller's. Whatever is sti
 cleaned up newest first, which for a resource is an implicit `close`. The same cleanup runs on
 every exit: `return`, a failing `try`, `break`, `continue`, a panic or cancellation.
 `let _ = value` cleans a value up on the spot. A temporary goes with what consumes it: passed to
-a function, it is released when that call returns; iterated by `for`, when the loop ends.
+a function, it is released when that call returns; iterated by `for`, when the loop ends. Within
+one value the last part goes first: the last field of a struct, the last element of a list. A
+resource taken apart with its constructor pattern is finished, so no `close` follows.
 
-[examples/v0.2/resources.wzi](../examples/v0.2/resources.wzi#combine)
+[examples/site/cleanup.wzi](../examples/site/cleanup.wzi)
+
+It prints:
+
+[examples/site/expected/cleanup.stdout](../examples/site/expected/cleanup.stdout)
+
+Hover, and `wzi query hover`, say of a name that holds a resource who closes it and when. They
+say nothing of a name inside a closure, a `spawn` or a `supervise` body, or of a value whose type
+parameter or task leaves the answer open.
 
 `fs.File`, `net.Socket`, `net.Listener`, `process.Child` and `process.Pipe` are resources;
 `fs.read_text` and `fs.write_text` open and close in one call.
@@ -343,8 +364,8 @@ a function, it is released when that call returns; iterated by `for`, when the l
 
 `spawn expr` starts `expr` on a new green task and returns a `Task<T>`; `task.join()`
 waits for its value. `spawn` is legal only inside a `scope` in the same function, and
-leaving the scope waits for every task it started. There is no `async` or `await`: any
-function may wait, and nothing is marked.
+leaving the scope waits for every task it started, joined or not, before the next statement
+runs. There is no `async` or `await`: any function may wait, and nothing is marked.
 
 [examples/site/concurrency.wzi](../examples/site/concurrency.wzi)
 
@@ -356,13 +377,13 @@ Tasks talk through a `Channel<T>` from `channel(capacity)`: `send`, `receive` (a
 channel panics, so the producer closes the channel after its last `send`, and the consumer
 reads with `while let` until `None`:
 
-[crates/wizc/tests/programs/concurrency/a_bounded_producer_closes_its_channel_and_the_consumer_drains_it.wzi](../crates/wizc/tests/programs/concurrency/a_bounded_producer_closes_its_channel_and_the_consumer_drains_it.wzi)
+[examples/site/channel.wzi](../examples/site/channel.wzi)
 
-It prints `sum of first 10: 55`.
+It prints `[3, 2, 1]`.
 
 The scope's owner stops a task it no longer needs with `t.cancel()`. The task unwinds at its
 next checkpoint, cleaning up as on any exit, and the scope swallows the cancellation; nothing
-can catch it. A `Task` is never copied and never enters another task, so its owner joins it or
+can catch it. Loops pass checkpoints too, so even `loop {}` is stopped. A `Task` is never copied and never enters another task, so its owner joins it or
 cancels it, once. `close` belongs to the sender, and a send on a closed channel panics: a
 consumer that has read enough cancels the producer instead. A timeout races the work against a
 `time.sleep_ms` timer in one channel and cancels both.
@@ -514,9 +535,23 @@ program in the corpus, and each "write" line comes from
 | [line](../crates/wizc/tests/programs/faucet/loop_labels-01.wzi#no-loop-labels) | error[no-loop-labels]: Wizzy has no loop labels: `break` and `continue` apply to the nearest loop, and leaving an outer loop is a `return` from a function that holds the loops | [line](../examples/site/idioms.wzi#no-loop-labels) |
 | [line](../crates/wizc/tests/programs/resilience/a_rejected_named_function_keeps_its_scope-02.wzi#local-named-function), inside a body | error[local-named-function]: named functions are declared at module scope; a local function value uses `let name = fn(...) { ... }` | [line](../examples/site/idioms.wzi#local-named-function) |
 | [line](../crates/wizc/tests/programs/refusals/a_function_without_uses_reaches_no_effect.wzi#missing-effect), calling `fs.exists` | error[missing-effect]: `cached` uses fs.read but its signature does not say so | [line](../examples/v0.2/effects.wzi#cached), or run `wzi fix` |
-| [line](../crates/wizc/tests/programs/refusals/a_resource_is_closed_once.wzi#use-after-move), a second time | error[use-after-move]: this linear value was already moved | Lend it instead: [line](../examples/site/resources.wzi#record) |
+| [line](../crates/wizc/tests/programs/refusals/a_resource_is_closed_once.wzi#use-after-move), a second time | error[use-after-move]: this linear value was already moved | Lend it instead: [line](../examples/site/resources.wzi#write) |
 | [line](../crates/wizc/tests/programs/core/overlapping_inout_places_are_refused.wzi#exclusivity) | error[exclusivity]: `xs` is passed inout twice with overlapping paths: two inout paths must be statically disjoint fields | [line](../examples/site/idioms.wzi#exclusivity) |
 | [line](../crates/wizc/tests/programs/capabilities/an_authority_free_closure_carries_a_capability_it_cannot_use.wzi#capability-crossing), with `work: fn() -> Int` | error[capability-crossing]: this function value holds `caps`, a capability, but a function type with no `uses` holds none: delegate it first and hand over the value, as `let handed = delegate(caps)`, pass `caps` in as a parameter, or write the authority it is for into the type with `uses` | [line](../examples/site/idioms.wzi#capability-crossing) |
 | [line](../crates/wizc/tests/programs/refusals/spawn_needs_a_scope.wzi#spawn-outside-scope) | error[spawn-outside-scope]: `spawn` needs an enclosing `scope` | [line](../examples/site/idioms.wzi#spawn-outside-scope) |
 | [line](../crates/wizc/tests/programs/refusals/an_escaping_closure_cannot_write_its_capture.wzi#escaping-capture) | error[escaping-capture]: `n` is captured by value in an escaping closure | [line](../examples/site/idioms.wzi#escaping-capture) |
 | [line](../crates/wizc/tests/programs/refusals/a_variant_does_not_take_a_conversion_name.wzi#reserved-variant-name), a variant | error[reserved-variant-name]: variant `TokenKind.Int` would take `Int(...)` from the built-in `Int` | Any name that is not a conversion, such as `Number(String)` |
+
+Other habits compile and mean something else here:
+
+| Code | What it does |
+| --- | --- |
+| `let _ = file` | Closes the file now. Name the binding to hold it to the end of the block |
+| `let pair = Pair(first: a, second: b)`, or `[a, b]` | At the end of the block closes `b`, then `a` |
+| `match file { File(name) => ... }` | Ends the resource. Its `close` does not run as well |
+| `fn stamp(parcel: inout Parcel) uses io` | Closes the parcel if it panics, which is why it needs the effects of `close`. The caller gets the parcel back only when the call returns |
+| `fn upload(file: File) uses io` | Takes the file and closes it when it returns. Write `read File` to look without taking |
+| `panic("bad")` with files open | Closes them on the way out, and cancels the sibling tasks, which close theirs |
+| `loop {}` in a task | Is still cancelled when a sibling panics or its owner cancels it |
+| `scope { let _ = spawn work() }` | Waits for `work` at the closing brace |
+| `jobs.send(1)` | Needs no effect. Sending a resource needs the effects of its `close`, which runs if the send fails |

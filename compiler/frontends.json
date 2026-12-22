@@ -272,7 +272,7 @@
 },
 {
   "name": "effects sources",
-  "files": {"sources.wzi": "resource Pass {\n    holder: String\n}\n\nfn close(pass: Pass) uses io {\n    match pass {\n        Pass(holder) => print(\"{holder} hands back the pass\")\n    }\n}\n\nfn twice(step: fn(Int)) {\n    step(1)\n    step(2)\n}\n\nfn loud() -> fn(Int) uses io {\n    fn(n) { print(\"step {n}\") }\n}\n\nfn stamp(pass: inout Pass) uses io {\n    pass.holder = \"{pass.holder}!\"\n}\n\nfn hand(desk: Channel<Pass>, holder: String) uses io {\n    desk.send(Pass(holder))\n}\n\npub enum ClockError {\n    Failed(Int64)\n}\n\npub fn from_code(code: Int64) -> ClockError { ClockError.Failed(code) }\n\nbinding clock from \"libclock\" {\n    abi c\n    trust trusted-native\n    affinity any\n    twin none\n    error ClockError\n\n    fn ticks() -> Int64 uses io\n        symbol \"clock_ticks\"\n        returns value\n        callbacks none\n        reentrancy none\n}\n\nstruct Hook {\n    run: fn() uses io\n}\n\nfn hush() {}\n\nfn shout() uses io { print(\"shout\") }\n\nfn choose(c: Bool, hook: Hook) uses io {\n    (hook.run)()\n    (if c { shout } else { hush })()\n}\n\nfn rotate(step: fn() uses io) uses io {\n    var current = step\n    for _ in 0..2 {\n        current()\n        current = fn() { print(\"turn\") }\n    }\n}\n\nfn joined(c: Bool, step: fn() uses io) uses io {\n    twice(if c { fn(n) { print(\"one {n}\") } } else { loud() })\n    let f = if c { fn() { print(\"two\") } } else { step }\n    f()\n}\n\nfn total(n: Int) -> Int {\n    var sum = 0\n    for i in 0..n { sum += i }\n    sum\n}\n\nfn quiet() {\n    let idle: fn() uses io = hush\n    idle()\n    let still: fn() uses io = fn() {}\n    still()\n}\n\nfn main() uses io {\n    twice(loud())\n    quiet()\n    var pass = Pass(holder: \"ana\")\n    stamp(&pass)\n    let desk: Channel<Pass> = channel(1)\n    hand(desk, \"bo\")\n    choose(true, Hook(run: shout))\n    rotate(shout)\n    joined(false, shout)\n    let _ = clock.ticks()\n}\n"},
+  "files": {"sources.wzi": "resource Pass {\n    holder: String\n}\n\nfn close(pass: Pass) uses io {\n    match pass {\n        Pass(holder) => print(\"{holder} hands back the pass\")\n    }\n}\n\nfn twice(step: fn(Int)) {\n    step(1)\n    step(2)\n}\n\nfn loud() -> fn(Int) uses io {\n    fn(n) { print(\"step {n}\") }\n}\n\nfn stamp(pass: inout Pass) uses io {\n    pass.holder = \"{pass.holder}!\"\n}\n\nfn hand(desk: Channel<Pass>, holder: String) uses io {\n    desk.send(Pass(holder))\n}\n\npub enum ClockError {\n    Failed(Int64)\n}\n\npub fn from_code(code: Int64) -> ClockError { ClockError.Failed(code) }\n\nbinding clock from \"libclock\" {\n    abi c\n    trust trusted-native\n    affinity any\n    twin none\n    error ClockError\n\n    fn ticks() -> Int64 uses io\n        symbol \"clock_ticks\"\n        returns value\n        callbacks none\n        reentrancy none\n}\n\nstruct Hook {\n    run: fn() uses io\n}\n\nfn hush() {}\n\nfn shout() uses io { print(\"shout\") }\n\nfn choose(c: Bool, hook: Hook) uses io {\n    (hook.run)()\n    (if c { shout } else { hush })()\n}\n\nfn rotate(step: fn() uses io) uses io {\n    var current = step\n    for _ in 0..2 {\n        current()\n        current = fn() { print(\"turn\") }\n    }\n}\n\nfn joined(c: Bool, step: fn() uses io) uses io {\n    twice(if c { fn(n) { print(\"one {n}\") } } else { loud() })\n    let f = if c { fn() { print(\"two\") } } else { step }\n    f()\n}\n\nfn queue(desk: Channel<Int>, n: Int) {\n    desk.send(n)\n}\n\nfn crew(desk: Channel<Int>) {\n    let more = fn(n: Int) { desk.send(n) }\n    scope {\n        let _ = spawn queue(desk, 1)\n        scope {}\n        let _ = spawn more(2)\n    }\n    let _ = supervise { desk.receive() }\n    more(3)\n}\n\nfn total(n: Int) -> Int {\n    var sum = 0\n    for i in 0..n { sum += i }\n    sum\n}\n\nfn quiet() {\n    let idle: fn() uses io = hush\n    idle()\n    let still: fn() uses io = fn() {}\n    still()\n}\n\nfn main() uses io {\n    twice(loud())\n    quiet()\n    var pass = Pass(holder: \"ana\")\n    stamp(&pass)\n    let desk: Channel<Pass> = channel(1)\n    hand(desk, \"bo\")\n    choose(true, Hook(run: shout))\n    rotate(shout)\n    joined(false, shout)\n    let _ = clock.ticks()\n}\n"},
   "args": ["effects", "{dir}/sources.wzi"]
 },
 {
@@ -895,6 +895,50 @@
     {"send": {"method": "edit", "params": {"file": "{dir}/shared/tests/terms.wzi", "source": "fn duplicate() {}\n"}, "id": "refuse-duplicate"}},
     {"send": {"method": "open", "params": {"file": "{dir}/shared/src/terms.wzi"}, "id": "from-project"}},
     {"send": {"method": "shutdown", "id": 10}}
+  ]
+},
+{
+  "name": "hover says who closes a resource",
+  "args": ["serve"],
+  "files": {"lease.wzi": "/// A lease on a room.\nresource Lease {\n    holder: String\n}\n\nstruct Pair {\n    left: Lease\n    right: Lease\n}\n\nstruct Desk {\n    clerk: Task<Lease>\n}\n\nfn close(lease: Lease) uses io {\n    let Lease(holder) = lease\n    print(\"released {holder}\")\n}\n\nfn holders(leases: read List<Lease>) -> Int { leases.len() }\n\nfn rename(lease: inout Lease) uses io {\n    lease.holder = \"bo\"\n}\n\nfn store(leases: List<Lease>) -> Int uses io { leases.len() }\n\nfn ignore(_: Int, lease: Lease) uses io {\n    print(lease.holder)\n}\n\nfn keep<resource T, U>(kept: T, plain: U) -> T {\n    let _ = plain\n    kept\n}\n\nfn find(holder: String) -> Result<Lease, String> { Ok(Lease(holder)) }\n\nfn main() uses io {\n    let one = Lease(holder: \"ana\")\n    let many = [Lease(holder: \"cy\"), Lease(holder: \"di\")]\n    let count = holders(many)\n    let _ = count\n    let _ = one\n    let Pair(left, right) = Pair(left: Lease(holder: \"l\"), right: Lease(holder: \"r\"))\n    let (spare, number) = (Lease(holder: \"s\"), 4)\n    if let Ok(held) = find(\"ed\") {\n        print(held.holder)\n    }\n    match find(\"fay\") {\n        Ok(_) => print(\"found\")\n        Err(why) => print(why)\n    }\n    scope {\n        let task = spawn find(\"gil\")\n        let desk = Desk(clerk: spawn Lease(holder: \"hal\"))\n        let _ = spawn find(\"ivy\")\n        let _ = desk\n    }\n    let show = fn(n: Int) {\n        let inner = Lease(holder: \"{n}\")\n        print(inner.holder)\n    }\n    show(number)\n    let _ = supervise {\n        let guarded = Lease(holder: \"jo\")\n        print(guarded.holder)\n    }\n    print(\"{left.holder} {right.holder} {spare.holder}\")\n}\n"},
+  "steps": [
+    {"send": {"method": "open", "params": {"file": "{dir}/lease.wzi"}, "id": "open"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/lease.wzi", "line": 14, "column": 9}, "id": "own close, declared"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/lease.wzi", "line": 15, "column": 24}, "id": "own close, used"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/lease.wzi", "line": 15, "column": 8}, "id": "resource constructor"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/lease.wzi", "line": 15, "column": 14}, "id": "plain field"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/lease.wzi", "line": 19, "column": 11}, "id": "read, declared"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/lease.wzi", "line": 19, "column": 46}, "id": "read, used"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/lease.wzi", "line": 21, "column": 10}, "id": "inout, declared"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/lease.wzi", "line": 22, "column": 4}, "id": "inout, used"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/lease.wzi", "line": 25, "column": 9}, "id": "by value list, declared"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/lease.wzi", "line": 25, "column": 47}, "id": "by value list, used"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/lease.wzi", "line": 27, "column": 10}, "id": "parameter not taken"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/lease.wzi", "line": 27, "column": 18}, "id": "by value, declared"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/lease.wzi", "line": 28, "column": 10}, "id": "by value, used"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/lease.wzi", "line": 31, "column": 23}, "id": "resource type parameter, declared"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/lease.wzi", "line": 33, "column": 4}, "id": "resource type parameter, used"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/lease.wzi", "line": 39, "column": 8}, "id": "binding"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/lease.wzi", "line": 40, "column": 8}, "id": "list"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/lease.wzi", "line": 41, "column": 24}, "id": "list, lent"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/lease.wzi", "line": 42, "column": 8}, "id": "copied discard"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/lease.wzi", "line": 43, "column": 8}, "id": "discard"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/lease.wzi", "line": 43, "column": 12}, "id": "moved"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/lease.wzi", "line": 44, "column": 8}, "id": "struct constructor"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/lease.wzi", "line": 44, "column": 13}, "id": "taken from a struct"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/lease.wzi", "line": 45, "column": 8}, "id": "tuple pattern"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/lease.wzi", "line": 45, "column": 9}, "id": "taken from a tuple"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/lease.wzi", "line": 46, "column": 11}, "id": "variant"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/lease.wzi", "line": 46, "column": 14}, "id": "taken from a variant"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/lease.wzi", "line": 50, "column": 11}, "id": "discarded payload"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/lease.wzi", "line": 54, "column": 12}, "id": "task"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/lease.wzi", "line": 55, "column": 12}, "id": "struct holding a task"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/lease.wzi", "line": 56, "column": 12}, "id": "task not kept"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/lease.wzi", "line": 57, "column": 12}, "id": "discarded struct holding a task"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/lease.wzi", "line": 60, "column": 12}, "id": "in a closure, declared"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/lease.wzi", "line": 61, "column": 14}, "id": "in a closure, used"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/lease.wzi", "line": 65, "column": 12}, "id": "in a supervised body"}},
+    {"send": {"method": "shutdown", "id": "end"}}
   ]
 },
 {
