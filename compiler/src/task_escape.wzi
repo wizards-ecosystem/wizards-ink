@@ -437,8 +437,11 @@ fn statement(w: inout Walk, node: NodeId) {
             push_or_nothing(&w, parts.get(parts.len() - 1))
         }
         AssignStmt => {
-            let target = parts.get(0) ?? return
-            let value = parts.get(1) ?? return
+            if parts.len() < 2 {
+                return
+            }
+            let target = view.unwrapped(w.s, parts[0])
+            let value = view.unwrapped(w.s, parts[1])
             w.steps.push(Discard)
             w.steps.push(Expr(target))
             if !pairs(&w, target, value) {
@@ -496,14 +499,19 @@ fn statement(w: inout Walk, node: NodeId) {
     }
 }
 
+/// A tuple's elements without the parentheses around each.
+fn bare_children(w: Walk, tuple: NodeId) -> List<NodeId> {
+    view.children(w.s, tuple).map(fn(element) { view.unwrapped(w.s, element) })
+}
+
 /// Whether `target` and `value` are tuples of one length, whose elements are now assigned in
 /// pairs.
 fn pairs(w: inout Walk, target: NodeId, value: NodeId) -> Bool {
     if view.kind(w.s, target) != TupleExpr || view.kind(w.s, value) != TupleExpr {
         return false
     }
-    let targets = view.children(w.s, target)
-    let values = view.children(w.s, value)
+    let targets = bare_children(w, target)
+    let values = bare_children(w, value)
     if targets.len() != values.len() {
         return false
     }
@@ -518,7 +526,7 @@ fn pairs(w: inout Walk, target: NodeId, value: NodeId) -> Bool {
 /// the region's scope.
 fn assign(w: inout Walk, target: NodeId, at: NodeId, region: Int) {
     if view.kind(w.s, target) == TupleExpr {
-        let targets = view.children(w.s, target)
+        let targets = bare_children(w, target)
         for back in 0..targets.len() {
             let element = targets[targets.len() - 1 - back]
             w.steps.push(Assign(element, element))

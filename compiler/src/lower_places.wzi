@@ -475,8 +475,9 @@ fn projections(
 }
 
 fn assign(l: inout Lowering, node: NodeId) -> Value? {
-    let target = lower.first_child(l, node) ?? return lower.stop(&l, "an assignment")
-    let value = lower.next_sibling(l, target) ?? return lower.stop(&l, "an assignment")
+    let written = lower.first_child(l, node) ?? return lower.stop(&l, "an assignment")
+    let value = lower.next_sibling(l, written) ?? return lower.stop(&l, "an assignment")
+    let target = view.unwrapped(l.s, written)
     let op = operator(l, node)
     if view.kind(l.s, target) == TupleExpr {
         return tuple_assign(&l, node, target, value)
@@ -537,11 +538,7 @@ fn release_residue(
     ty: TypeId,
     at: wirm.Span,
 ) {
-    var place = target
-    while view.kind(l.s, place) == ParenExpr {
-        place = lower.first_child(l, place) ?? return
-    }
-    if copyable(&l, ty) || !l.residues[l.typed.module - l.world.hosts].contains(place) {
+    if copyable(&l, ty) || !l.residues[l.typed.module - l.world.hosts].contains(target) {
         return
     }
     if let Local(slot) = into.root {
@@ -679,7 +676,8 @@ fn tuple_assign(
 fn leaves_of(l: Lowering, target: NodeId) -> List<(NodeId, List<Int>)> {
     var found = List<(NodeId, List<Int>)>()
     var pending = [(target, List<Int>())]
-    while let Some((node, parts)) = pending.pop() {
+    while let Some((written, parts)) = pending.pop() {
+        let node = view.unwrapped(l.s, written)
         if view.kind(l.s, node) != TupleExpr {
             found.push((node, parts))
             continue

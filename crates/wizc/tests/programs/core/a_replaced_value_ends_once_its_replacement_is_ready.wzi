@@ -35,7 +35,7 @@ fn main() uses io {
     close(b.l)
     close(s.box.l)
     var n = 0
-    (b, (s.box, n)) = (fresh("e"), (fresh("f"), 1))
+    ((b, ((s.box, n)))) = (fresh("e"), (fresh("f"), 1))
     print("replaced both {n}")
     close(b.l)
     close(s.box.l)
