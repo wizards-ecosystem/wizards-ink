@@ -209,7 +209,8 @@ fn closures(s: Syntax, value: NodeId) -> List<NodeId> {
 fn reached(w: inout Walk, closure: NodeId, held: List<Access>) -> List<Reached> {
     var roots = List<Int>()
     var hits = List<Reached>()
-    let runs_during_call = view.kind(w.s, closure) == ClosureExpr && !escapes(w.body, closure)
+    let runs_during_call =
+        view.kind(w.s, closure) == ClosureExpr && !escapes(w.body, closure)
     var pending = [(closure, false)]
     while let Some((node, copied)) = pending.pop() {
         var parts = view.children(w.s, node)

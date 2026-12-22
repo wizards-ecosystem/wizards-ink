@@ -14,7 +14,8 @@ fn both(a: inout List<Int>, f: fn(), g: fn()) {
 fn main() uses io {
     var p = Pair(left: [1], right: [2])
     var kept = fn() -> Int { 0 }
-    both( //~ ERROR exclusivity
+    both(
+        //~ ERROR exclusivity
         &p.left,
         fn() {
             let size = fn() -> Int { p.right.len() }
@@ -22,14 +23,16 @@ fn main() uses io {
         },
         fn() {},
     )
-    both( //~ ERROR exclusivity
+    both(
+        //~ ERROR exclusivity
         &p.left,
         fn() {
             kept = fn() -> Int { p.right.len() }
         },
         fn() { p.right.push(5) },
     )
-    both( //~ ERROR exclusivity
+    both(
+        //~ ERROR exclusivity
         &p.left,
         fn() {
             scope {

@@ -11,7 +11,7 @@ fn both(a: inout List<Int>, f: fn(), g: fn()) {
     a.push(9)
 }
 
-fn keep(a: inout List<Int>, f: fn() -> Int) -> fn() -> Int {
+fn keep(a: inout List<Int>, f: fn() -> Int uses io) -> fn() -> Int uses io {
     a.push(7)
     f
 }
