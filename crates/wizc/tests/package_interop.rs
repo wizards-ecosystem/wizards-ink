@@ -483,6 +483,15 @@ fn an_effect_the_declaration_omits_is_stopped_by_the_language_check() {
         assert_ne!(source, narrowed);
         std::fs::write(&main, narrowed).unwrap();
         package::prepare(&request(), &Project::ambient(&world.app).unwrap()).unwrap();
+        if let Some(checked) = image_source::check(&world.app) {
+            let shown = String::from_utf8(checked.stdout).unwrap();
+            assert_eq!(checked.status.code(), Some(1), "{shown}");
+            assert!(
+                shown.contains("[missing-effect]") && shown.contains("fs"),
+                "{shown}"
+            );
+            return;
+        }
         let session = Session::open_project(&world.app).unwrap();
         assert!(
             diagnostics(&session)

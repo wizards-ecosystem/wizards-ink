@@ -8,7 +8,7 @@
 use std::ffi::OsStr;
 use std::fmt::Display;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 use wizir::code::Program;
@@ -22,6 +22,16 @@ pub(crate) fn of_project(root: &Path) -> Option<Result<Vec<u8>, String>> {
     emitted(["project-image".as_ref(), root.as_os_str()], "")
 }
 
+/// What `wzi check` reports for the project at `root`; `None` when stage 0 is the compiler under test.
+pub(crate) fn check(root: &Path) -> Option<Output> {
+    let compiler = compiler()?;
+    let checked = Command::new(&compiler)
+        .current_dir(root)
+        .arg("check")
+        .output();
+    Some(checked.unwrap_or_else(|error| panic!("cannot run {}: {error}", compiler.display())))
+}
+
 /// The program `image` holds once verified, or stage 0's when it is the compiler under test.
 pub(crate) fn program<E: Display>(
     image: Option<Result<Vec<u8>, String>>,
@@ -33,11 +43,14 @@ pub(crate) fn program<E: Display>(
     }
 }
 
-fn emitted(args: [&OsStr; 2], source: &str) -> Option<Result<Vec<u8>, String>> {
+fn compiler() -> Option<PathBuf> {
     let toolchain = std::env::var_os("WIZZY_FRONTEND")?;
-    let compiler = Path::new(&toolchain)
-        .join("bin")
-        .join(format!("wzi{}", std::env::consts::EXE_SUFFIX));
+    let name = format!("wzi{}", std::env::consts::EXE_SUFFIX);
+    Some(Path::new(&toolchain).join("bin").join(name))
+}
+
+fn emitted(args: [&OsStr; 2], source: &str) -> Option<Result<Vec<u8>, String>> {
+    let compiler = compiler()?;
     Some(match run(&compiler, args, source) {
         Ok(output) if output.status.success() && output.stderr.is_empty() => Ok(output.stdout),
         Ok(output) => Err(format!(
