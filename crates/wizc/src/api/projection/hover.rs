@@ -1,4 +1,7 @@
+use std::collections::HashSet;
+
 use crate::api::{CallableFacts, Hover, Location};
+use crate::ast::{ExprKind, PatKind, StmtKind};
 use crate::check::types::{InterfaceId, Ty, WithParams};
 use crate::check::world::RequirementNames;
 use crate::check::{CallTarget, NameRes, PatRes};
@@ -7,11 +10,18 @@ use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
     admit_aggregate_owner, copy_prepaid_text, format_prepaid_text,
 };
-use wizir::ids::ExprId;
-use wizir::ids::{EnumId, FnId, StructId};
+use wizir::ids::{Close, EnumId, ExprId, FnId, StructId};
 use wizir::span::Span;
 
 use super::{Projection, admit_ty_container_owner, retire_scalar_collection, retire_ty};
+
+const OWNED_RESOURCE: &str = "Owns a resource. Unless it is moved or taken apart first, it is closed at the end of its block, and on every other exit, a panic or a cancellation included.";
+const OWNED_PARTS: &str = "Owns the resources inside it. Those not moved or taken apart first are closed at the end of its block, the last one first, and on every other exit, a panic or a cancellation included.";
+const BORROWED: &str = "Borrows what it holds. The caller gets it back when this function returns. If a panic or a cancellation ends this function instead, the caller does not: the resources are closed on the way out.";
+const READ: &str = "Reads what the caller keeps and closes.";
+const DISCARDED: &str = "A resource taken here is closed here, not at the end of the block.";
+const CLOSING: &str = "The resource this `close` ends. It is taken apart here, and nothing closes it again, not even if this function panics.";
+const TASK: &str = "A task. If no `join` takes its result, the scope closes the resources in it once every task it started has finished.";
 
 impl Projection<'_, '_> {
     pub(super) fn hover_at(
@@ -186,8 +196,19 @@ impl Projection<'_, '_> {
                             self.openable(info.module, info.name_span)?,
                         )
                     }
-                    _ => (
-                        copy_prepaid_text(meter, "binding")?,
+                    Some(PatRes::Binding(slot)) => {
+                        let taken = module.pat(pattern);
+                        let discards = matches!(taken.kind, PatKind::Wildcard(_));
+                        let docs = self.ownership(index, taken.span, *slot, ty, discards)?;
+                        let what = if discards { "discard" } else { "binding" };
+                        (
+                            copy_prepaid_text(meter, what)?,
+                            copy_prepaid_text(meter, docs)?,
+                            Some(self.locate(index, taken.span)?),
+                        )
+                    }
+                    None => (
+                        copy_prepaid_text(meter, "pattern")?,
                         String::new(),
                         Some(self.locate(index, module.pat(pattern).span)?),
                     ),
@@ -263,6 +284,97 @@ impl Projection<'_, '_> {
         })
     }
 
+    /// Who closes what the name or `_` at `named` holds, where the types settle it; nothing inside a closure or a refused nested function, whose slots are their own.
+    fn ownership(
+        &self,
+        index: usize,
+        named: Span,
+        slot: u32,
+        ty: &Ty,
+        discards: bool,
+    ) -> Result<&'static str, CompilerError> {
+        let world = &self.view.checked.world;
+        let module = &self.view.modules[index].lowered.module;
+        let around = |span: Span| span.start <= named.start && named.end <= span.end;
+        for expr in &module.exprs {
+            self.meter().work(1)?;
+            let within = match &expr.kind {
+                // One without parameters may be a `supervise` body, whose policy is outside it.
+                ExprKind::Closure { params, body, .. } if params.is_empty() => {
+                    around(module.expr(*body).span)
+                }
+                ExprKind::Closure { .. } => around(expr.span),
+                ExprKind::Block(block) => {
+                    self.meter().work(block.statements.len() as u64)?;
+                    block.statements.iter().any(|statement| {
+                        matches!(statement.kind, StmtKind::RejectedFunction(_))
+                            && around(statement.span)
+                    })
+                }
+                _ => false,
+            };
+            if within {
+                return Ok("");
+            }
+        }
+        if let Ty::Task(result) = ty {
+            return Ok(if self.closed_by_block(result)? {
+                TASK
+            } else {
+                ""
+            });
+        }
+        let resource = world.resource_of(ty);
+        if resource.is_none() && !self.closed_by_block(ty)? {
+            return Ok("");
+        }
+        let owner = self.fn_at(index, named.start)?;
+        let parameter = owner.and_then(|id| world.fn_info(id).params.get(slot as usize));
+        Ok(match (parameter, resource) {
+            (Some(_), _) if discards => "",
+            (None, _) if discards => DISCARDED,
+            (Some(parameter), _) if parameter.inout => BORROWED,
+            (Some(parameter), _) if parameter.read => READ,
+            (Some(_), Some(id)) if world.struct_info(id).close == owner.map(Close::Fn) => CLOSING,
+            (_, Some(_)) => OWNED_RESOURCE,
+            _ => OWNED_PARTS,
+        })
+    }
+
+    /// Whether `ty` holds a resource and each one it holds is closed with it: a task's result is closed by its scope, and what a type parameter holds is not known here.
+    fn closed_by_block(&self, ty: &Ty) -> Result<bool, CompilerError> {
+        let meter = self.meter();
+        let world = &self.view.checked.world;
+        if !world.holds_resource_with_bounds_in(meter, ty, &[])? {
+            return Ok(false);
+        }
+        let mut seen = HashSet::new();
+        let mut pending = vec![(ty, true)];
+        while let Some((ty, written)) = pending.pop() {
+            meter.work(1)?;
+            let parts: Vec<&Ty> = match ty {
+                Ty::Task(_) => return Ok(false),
+                Ty::Param(_) if written => return Ok(false),
+                Ty::Struct(id, _) if world.struct_info(*id).resource => continue,
+                Ty::Struct(id, _) if seen.insert((true, id.0)) => {
+                    let fields = &world.struct_info(*id).fields;
+                    fields.iter().map(|(_, field)| field).collect()
+                }
+                Ty::Enum(id, _) if seen.insert((false, id.0)) => {
+                    let variants = &world.enum_info(*id).variants;
+                    variants.iter().flat_map(|(_, payload)| payload).collect()
+                }
+                _ => Vec::new(),
+            };
+            meter.work(parts.len() as u64)?;
+            pending.extend(parts.into_iter().map(|part| (part, false)));
+            if !matches!(ty, Ty::Fn(..) | Ty::Chan(_)) {
+                pending.extend(ty.children().map(|part| (part, written)));
+            }
+        }
+        Ok(true)
+    }
+
     fn expression_summary(
         &mut self,
         index: usize,
@@ -289,11 +401,19 @@ impl Projection<'_, '_> {
                 Some(self.builtin_facts(*id)?),
                 String::new(),
             ),
-            Some(NameRes::Local(_)) => (
-                copy_prepaid_text(meter, "binding")?,
-                self.expression_callable(index, expression, offset)?,
-                String::new(),
-            ),
+            Some(NameRes::Local(slot)) => {
+                meter.lookup(4)?;
+                let named = self.view.modules[index].lowered.module.expr(expression);
+                let docs = match tables.expr_tys.get(&expression) {
+                    Some(ty) => self.ownership(index, named.span, *slot, ty, false)?,
+                    None => "",
+                };
+                (
+                    copy_prepaid_text(meter, "binding")?,
+                    self.expression_callable(index, expression, offset)?,
+                    copy_prepaid_text(meter, docs)?,
+                )
+            }
             Some(NameRes::Capture(_)) => (
                 copy_prepaid_text(meter, "capture")?,
                 self.expression_callable(index, expression, offset)?,

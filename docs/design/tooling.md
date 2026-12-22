@@ -165,7 +165,7 @@ meanings.
 | `behavior` | Derived facts such as `state`, `suspend` and `terminate`, separate from authority |
 | `unknown` | The summary is incomplete; reported inference and behavior are known lower bounds |
 | `origins` | Nominal authority origins and their capture provenance |
-| `sources` | Where each effect enters the callable's own text, each `{effect, kind, name, reason, via, line}`: a `call` of `name`, an `argument` passed to `name`, which calls it, the `close` of resource `name` because the callable `owned` it, `borrowed` it `inout` and would close it on a panic, or made a `handoff` to the call `via`, the `contract` of the `binding` or `component` member it wraps, or a `retained` function value it returns, stores or passes on; one entry per distinct source at its first line, with the effect as it entered, where `inferred` is canonical (`fs` covers `fs.read`); `ambient` is a declaration and has no source, and a callable of another package has no `sources` ([ADR-0243](../decisions/0243-wzi-effects-says-where-each-effect-enters-a-function.md)) |
+| `sources` | Where each effect enters the callable's own text, each `{effect, kind, name, reason, via, line}`: a `call` of `name`, an `argument` passed to `name`, which calls it, the `close` of resource `name` because the callable `owned` it, `borrowed` it `inout` and would close it on a panic, or made a `handoff` to the call `via`, the `contract` of the `binding` or `component` member it wraps, the end of a `scope` that started a task, a `supervise` that waits for its body, or a `retained` function value it returns, stores or passes on; a source of possible suspension has `behavior: "suspend"` in place of `effect`; one entry per distinct source at its first line, with the effect as it entered, where `inferred` is canonical (`fs` covers `fs.read`); `ambient` is a declaration and has no source, and a callable of another package has no `sources` ([ADR-0243](../decisions/0243-wzi-effects-says-where-each-effect-enters-a-function.md)) |
 | `forwards` | Parameters whose authority the callable forwards |
 | `cleanup_forwards` | Type parameters whose structural cleanup the callable may run |
 | `evidence` | The foreign reaches of the callable, each `{class, via}`: the set of [ADR-0197](../decisions/0197-evidence-is-a-set-a-wrapper-cannot-shrink.md), joined through calls; an empty array means `checked` |
@@ -844,16 +844,16 @@ compiler itself, permanently and publicly, because compiling on the user's machi
 distributes. The table below says where to see what each channel has published.
 
 crates.io has one global namespace, first-come and permanent, and claiming a name requires
-publishing something, which is why the names were claimed before any release. The ten names the release publishes were claimed as `0.0.0`
+publishing something, which is why the names were claimed before any release. The eleven names the release publishes were claimed as `0.0.0`
 placeholders: `wzi` and `wizc` on 2026-08-29, `wizrt` and `wizrun` on 2026-09-06, and `wizir`,
-`wizexec`, `wizcomp`, `wizgen`, `wizvm` and `wizwasm` on 2026-12-22. A placeholder carries no
+`wizexec`, `wizcomp`, `wizgen`, `wizvm`, `wizwasm` and `wizhost` on 2026-12-22. A placeholder carries no
 implementation. Trusted Publishing below needs a hand-published first version of every crate
-regardless, so these ten publications are that bootstrap and not a separate errand.
+regardless, so these eleven publications are that bootstrap and not a separate errand.
 
 | Channel | State |
 | --- | --- |
 | GitHub Releases | Archives of the compiler written in Wizzy for x86-64 Linux, gnu and musl ([ADR-0244](../decisions/0244-the-first-preview-offers-x86-64-linux-only.md)), built on `v*` tags by `.github/workflows/release.yml`. The [releases page](https://github.com/wizards-ecosystem/wizards-ink/releases) lists what a tag has published. |
-| crates.io | `cargo install wzi` builds the toolchain from source. The release job publishes ten crates, including the standalone `wizrun` runner, compiler libraries and runtime, in the order below. **Gated on the first release**: a `0.0.0` version is a placeholder, and [the crate page](https://crates.io/crates/wzi) shows the current version. |
+| crates.io | `cargo install wzi` builds the toolchain from source. The release job publishes eleven crates, including the standalone `wizrun` runner, compiler libraries and runtime, in the order below. **Gated on the first release**: a `0.0.0` version is a placeholder, and [the crate page](https://crates.io/crates/wzi) shows the current version. |
 | Script installer | Deferred. It is not worth owning before the first tagged release proves the archives are right. |
 | System package managers | Post-preview (G-118): project-maintained Homebrew tap, WinGet and Scoop manifests, and a Nix package consume the exact GitHub Release archive and SHA-256. They are distribution channels, not alternate builds or binary sources. |
 
@@ -864,7 +864,7 @@ candidate, the first version a project can name in a toolchain pin. A published 
 never be renumbered or withdrawn, so nothing is published until its gate is declared held.
 
 The [release workflow](../../.github/workflows/release.yml) publishes `wizrt`, `wizir`,
-`wizexec`, `wizcomp`, `wizgen`, `wizvm`, `wizc`, `wizwasm`, `wizrun`, then `wzi`.
+`wizexec`, `wizcomp`, `wizgen`, `wizvm`, `wizwasm`, `wizhost`, `wizc`, `wizrun`, then `wzi`.
 It runs `cargo package -p wzi --locked` immediately before the last publish.
 
 The registry resolves path dependencies by their versions, which are written literally in

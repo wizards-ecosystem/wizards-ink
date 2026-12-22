@@ -3,9 +3,9 @@ use std::fs;
 use std::path::Path;
 
 use wizc::package::{
-    Dependency, LOCK_FILE, Lock, LockSource, LockedPackage, PACKAGE_FILE, Requirement,
-    parse_package_file,
+    Dependency, LOCK_FILE, Lock, LockSource, LockedPackage, Requirement, parse_package_file,
 };
+use wizexec::package::PACKAGE_FILE;
 
 use super::Changes;
 

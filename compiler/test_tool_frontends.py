@@ -165,9 +165,35 @@ def prepare(steps, directory, reference, environment):
             raise SystemExit(f"a setup step {step['args']} failed: {result.stderr.decode(errors='replace')}")
 
 
+# Stands in for wizfiles: the first commit it is asked for waits until the steps given have run.
+OVERTAKER = """#!{python}
+import json, pathlib, subprocess, sys
+request = sys.stdin.buffer.read()
+steps = pathlib.Path(__file__).with_name("overtaking.json")
+if sys.argv[1:] == ["registry"] and steps.exists() and json.loads(request.split(b"\\n", 1)[0])["action"] == "commit":
+    for step in json.loads(steps.read_text(encoding="utf-8")):
+        subprocess.run(step["args"], cwd=step["cwd"], check=True, stdout=subprocess.DEVNULL)
+    steps.unlink()
+sys.exit(subprocess.run([str(pathlib.Path(__file__).with_name("wizfiles-real")), *sys.argv[1:]], input=request).returncode)
+"""
+
+
+def overtaking_toolchain(toolchain, copy, steps, reference):
+    shutil.copytree(toolchain, copy)
+    host = copy / "bin" / "wizfiles"
+    host.rename(host.with_name("wizfiles-real"))
+    host.write_text(OVERTAKER.replace("{python}", sys.executable), encoding="utf-8")
+    host.chmod(0o755)
+    commands = [{"cwd": step["cwd"], "args": [str(Path(reference).resolve()), *step["args"]]} for step in steps]
+    host.with_name("overtaking.json").write_text(json.dumps(commands), encoding="utf-8")
+    return host.with_name("overtaking.json")
+
+
 def replay(case, directory, executable, names, environment, framed, reference, *, reference_run=False):
     lay_out(directory, fill(case.get("files", {}), names))
     prepare(fill(case.get("before", []), names), directory, reference, environment)
+    if reference_run:
+        prepare(fill(case.get("overtaken", []), names), directory, reference, environment)
     env = {**environment, **fill(case.get("env", {}), names)}
     cwd = fill(case.get("cwd", str(COMPILER)), names)
     if "steps" in case:
@@ -196,6 +222,8 @@ def main():
     if not isinstance(cases, list) or not all(isinstance(case, dict) for case in cases):
         raise SystemExit("frontends.json must contain a list of sessions")
     cases = [case for case in cases if compiled is not None or not case.get("compiled")]
+    if os.name == "nt":  # a script cannot stand in for wizfiles.exe
+        cases = [case for case in cases if "overtaken" not in case]
     if arguments.transcripts is not None:
         cases = [case for case in cases if case["name"] in TRANSCRIPTS]
         if len(cases) != len(TRANSCRIPTS):
@@ -227,7 +255,14 @@ def main():
             framed = (args or [""])[0] == "lsp"
             oracle = [reference, *fill(case.get("reference") or args, names)]
             expected = replay(case, directory, oracle, names, dict(os.environ), framed, reference, reference_run=True)
+            pending = None
+            if "overtaken" in case:
+                own = directory.with_name("toolchain")
+                pending = overtaking_toolchain(toolchain, own, fill(case["overtaken"], names), executable)
+                names = {**names, "toolchain": str(own)}
             actual = replay(case, directory, [*launcher, *fill(mine, names)], names, dict(os.environ), framed, reference)
+            if pending is not None and pending.exists():
+                return "the publish was never overtaken\n"
             if arguments.transcripts is not None and actual == expected:
                 received = json.loads(expected.replace(str(directory), "{dir}"))
                 replies = received["messages"] if "messages" in received else [json.loads(received["stdout"])]

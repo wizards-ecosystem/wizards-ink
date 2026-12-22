@@ -96,12 +96,22 @@ pub enum SourceKind {
     Contract,
     /// Held by a function value the function returns, stores or passes on.
     Retained,
+    /// The end of a scope that started a task, which waits for its tasks.
+    Scope,
+    /// A supervised body, which runs as a task the function waits for.
+    Supervise,
 }
 
-/// Where an effect enters a function, at a byte offset of the function's own module.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum Entering {
+    Effect(EffectId),
+    Suspend,
+}
+
+/// Where an effect or a suspension enters a function, at a byte offset of the function's own module.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub struct EffectSource {
-    pub effect: EffectId,
+    pub entering: Entering,
     pub kind: SourceKind,
     pub at: u32,
 }
@@ -134,10 +144,13 @@ impl EffectSource {
                 },
             ),
             SourceKind::Contract => SourceKind::Contract,
-            SourceKind::Retained => SourceKind::Retained,
+            kind @ (SourceKind::Retained | SourceKind::Scope | SourceKind::Supervise) => kind,
         };
         Ok(Self {
-            effect: rebind.effect(self.effect)?,
+            entering: match self.entering {
+                Entering::Effect(effect) => Entering::Effect(rebind.effect(effect)?),
+                Entering::Suspend => Entering::Suspend,
+            },
             kind,
             at: offset(self.at)?,
         })
@@ -168,6 +181,10 @@ pub struct FnEffects {
 }
 
 impl FnEffects {
+    pub(super) fn suspends(&self) -> bool {
+        self.facets.contains(BehaviorFacet::Suspend)
+    }
+
     /// Allocates nothing, directly or through any call, with no unresolved code.
     pub fn is_fip(&self) -> bool {
         !self.unknown && !self.facets.contains(BehaviorFacet::Allocate)

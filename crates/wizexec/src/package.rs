@@ -1,4 +1,6 @@
-use wizexec::sha256::sha256_hex;
+use crate::sha256::sha256_hex;
+
+pub const PACKAGE_FILE: &str = "wzi.toml";
 
 pub fn is_digest(text: &str) -> bool {
     text.len() == 64
@@ -25,7 +27,7 @@ const DEVICE_NAMES: [&str; 22] = [
 ];
 
 /// Why `name` is not a file name every supported host accepts.
-pub(super) fn portable(name: &str) -> Result<(), String> {
+pub fn portable(name: &str) -> Result<(), String> {
     if let Some(bad) = name
         .chars()
         .find(|c| c.is_control() || r#"\:<>"|?*"#.contains(*c))
@@ -43,6 +45,51 @@ pub(super) fn portable(name: &str) -> Result<(), String> {
         return Err(format!("`{stem}` is a reserved device name on Windows"));
     }
     Ok(())
+}
+
+pub const MAX_LIST: usize = 64;
+pub const MAX_NAME_BYTES: usize = 64;
+
+pub fn is_variable(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars
+        .next()
+        .is_some_and(|first| first == '_' || first.is_ascii_alphabetic())
+        && chars.all(|c| c == '_' || c.is_ascii_alphanumeric())
+        && name.len() <= MAX_NAME_BYTES
+}
+
+pub fn is_tool(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= MAX_NAME_BYTES
+        && !name.starts_with('.')
+        && name
+            .chars()
+            .all(|c| c == '_' || c == '-' || c == '.' || c.is_ascii_alphanumeric())
+}
+
+pub fn path_problem(path: &str, glob: bool) -> Option<String> {
+    if path.is_empty() || path.len() > 512 {
+        return Some("it is empty or longer than 512 bytes".to_string());
+    }
+    let parts: Vec<&str> = path.split('/').collect();
+    for (at, part) in parts.iter().enumerate() {
+        if matches!(*part, "" | "." | "..") {
+            return Some(format!(
+                "`{part}` is not a name; write a relative path of names"
+            ));
+        }
+        if part.contains('*') && !(glob && at + 1 == parts.len()) {
+            return Some("`*` is allowed only in the last name of an input pattern".to_string());
+        }
+        if let Err(why) = portable(&part.replace('*', "x")) {
+            return Some(format!("`{part}`: {why}"));
+        }
+    }
+    if parts[0].eq_ignore_ascii_case(".wzi") {
+        return Some("`.wzi` belongs to the toolchain".to_string());
+    }
+    None
 }
 
 #[cfg(test)]

@@ -85,7 +85,7 @@ impl World {
         self.resolve_resource_cleanups_with(&Controlled(budget), module_id, diagnostics, storage)
     }
 
-    pub(in crate::check) fn holds_resource_with_bounds_in(
+    pub(crate) fn holds_resource_with_bounds_in(
         &self,
         budget: &dyn Budget,
         ty: &Ty,

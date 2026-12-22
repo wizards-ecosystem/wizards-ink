@@ -10,11 +10,11 @@ use wizc::compiler_control::{CompilerAnswer, CompilerError, CompilerProfile, Com
 use wizc::package::Description;
 use wizc::project;
 
-use super::console::{WriteFailure, outln};
 use super::{
     Failure, Format, compiler, console, exit_code, fail, fail_request, open_session,
     open_session_with_request, package, report_diagnostics,
 };
+use wizhost::console::{WriteFailure, outln};
 
 const CAPABILITY_ROW: &str = "      ";
 const TRANSITION_ROW: &str = "  ";
@@ -231,10 +231,10 @@ fn print_effect_tree(rows: &[FnEffects]) -> Result<(), WriteFailure> {
         outln!("  {}: inferred: {}", row.function, inferred_summary(row))?;
         for sources in row
             .sources
-            .chunk_by(|left, right| left.effect == right.effect)
+            .chunk_by(|left, right| left.entering == right.entering)
         {
             let said: Vec<String> = sources.iter().map(ToString::to_string).collect();
-            outln!("    {}: {}", sources[0].effect, said.join("; "))?;
+            outln!("    {}: {}", sources[0].entering, said.join("; "))?;
         }
     }
     if rows.is_empty() {

@@ -7,14 +7,14 @@ use std::process::ExitCode;
 
 use wizc::diagnostics::Severity;
 use wizc::level::Level;
-use wizc::package::PACKAGE_FILE;
 use wizc::project::{ModuleData, imports_resolve, load_project};
 use wizexec::io::io_reason;
+use wizexec::package::PACKAGE_FILE;
 
 use self::manifest::Manifest;
 use super::{Input, Reduction, Stop, Test, ddmin, minimize, refuse, report};
-use crate::console::eoutln;
-use crate::transaction::scaffold::{self, ClaimedPath};
+use wizhost::console::eoutln;
+use wizhost::transaction::scaffold::{self, ClaimedPath};
 
 type Changes = BTreeMap<String, Option<String>>;
 

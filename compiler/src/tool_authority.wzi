@@ -193,7 +193,7 @@ fn human_effects(rows: List<EffectRow>) -> String {
                 None => true
             }
             if last {
-                lines.push("    {authority}: {said.join("; ")}")
+                lines.push("    {authority ?? "suspend"}: {said.join("; ")}")
                 said = []
             }
         }

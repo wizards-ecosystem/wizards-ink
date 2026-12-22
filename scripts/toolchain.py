@@ -82,12 +82,12 @@ def musl_compiler_env(target: str, host: str) -> dict[str, str]:
     return {**env, dashed: compiler}
 
 
-def toolchain_file(executable: Path) -> str:
-    def ask(*args: str) -> str:
-        return subprocess.run([str(executable), *args], check=True, capture_output=True, text=True).stdout
+def toolchain_file(named: Path, report: tuple[str | Path, ...]) -> str:
+    def ask(*command: str | Path) -> str:
+        return subprocess.run(command, check=True, capture_output=True, text=True).stdout
 
-    release = ask("--version").split()[1]
-    levels = json.loads(ask("levels", "--json"))
+    release = ask(named, "--version").split()[1]
+    levels = json.loads(ask(*report))
     stated = {"release": release, "target": platform.system().lower(), "current": levels["current"]}
     if levels["previous"] is not None:
         stated["previous"] = levels["previous"]
@@ -108,12 +108,12 @@ def standard_sources(root: Path) -> tuple[Path, ...]:
     )
 
 
-def stage_library(library: Path, executable: Path) -> None:
+def stage_library(library: Path, named: Path, report: tuple[str | Path, ...] | None = None) -> None:
     standard = library / "std"
     standard.mkdir(parents=True)
     for path in standard_sources(ROOT):
         shutil.copy2(path, standard)
-    (library / "toolchain.toml").write_text(toolchain_file(executable), encoding="utf-8")
+    (library / "toolchain.toml").write_text(toolchain_file(named, report or (named, "levels", "--json")), encoding="utf-8")
 
 
 def check_standard(compiler: Path, toolchain: Path | None = None) -> None:
@@ -173,12 +173,10 @@ def stage(
             sys.exit(f"stage Windows with the pinned {target} Rust host toolchain and rust-mingw component "
                      f"(missing {', '.join(missing)})")
     staged_binaries = ["wizrun", "wizfiles"]
-    binaries = ["-p", "wzi", "-p", "wizrun", "--features", "wzi/image-host"]
-    if bootstrap_compiler is not None:
-        for binary in ("wizhost", *staged_binaries):
-            binaries.extend(("--bin", binary))
-    else:
+    binaries = ["-p", "wizhost", "-p", "wizrun"]
+    if bootstrap_compiler is None:
         staged_binaries.append("wzi")
+        binaries.extend(("-p", "wzi"))
     if rehearsal_level:
         binaries.extend(("--features", "wzi/rehearsal-level"))
     metadata = json.loads(subprocess.check_output(
@@ -255,7 +253,7 @@ def stage(
             shutil.copy2(item, files)
         shutil.copytree(ROOT / "crates" / "wzi" / "skill", wizzy / "skill")
         if bootstrap_compiler is not None:
-            stage_library(wizzy, stage_root / IMAGE_HOST)
+            stage_library(wizzy, stage_root / IMAGE_HOST, (bootstrap_compiler, "internal", "levels"))
             check_standard(bootstrap_compiler, stage_root)
         else:
             seed = stage_root / "bin" / f"wzi{EXE}"

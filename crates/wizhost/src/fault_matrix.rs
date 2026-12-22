@@ -1,6 +1,8 @@
-pub(super) mod bounds;
+mod bounds;
+mod runs;
 
 pub use bounds::{AggregatePhase, AggregateReason, AggregateRefusal, AggregateUsage};
+pub use runs::{ObservedTestOutcome, TestMatrix, run_tests_observed};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -503,19 +505,13 @@ impl CaseOutcome {
 
 pub fn run(
     program: &wizir::code::Program,
-    checked: &crate::check::Checked,
-    units: &[crate::interp::ModuleUnit<'_>],
     request: MatrixRequest<'_>,
 ) -> Result<MatrixOutcome, String> {
     let mut ledger = bounds::Ledger::new(request.options)?;
-    crate::interp::validate_execution(checked, units).map_err(|error| error.to_string())?;
-    if !super::belongs_to(program, checked) {
-        return Err(wizexec::interp::ExecutionError::ProgramMismatch.to_string());
-    }
     run_with_ledger(program, request, &mut ledger, None)
 }
 
-pub(super) fn run_with_ledger(
+fn run_with_ledger(
     subject: &wizir::code::Program,
     request: MatrixRequest<'_>,
     ledger: &mut bounds::Ledger,
@@ -723,7 +719,7 @@ fn admit_world(
     let extra = bounds::extra(world)?;
     let outer = test_name
         .map_or(Some(0), |name| {
-            (std::mem::size_of::<super::TestMatrix>() - std::mem::size_of::<MatrixReport>())
+            (std::mem::size_of::<TestMatrix>() - std::mem::size_of::<MatrixReport>())
                 .checked_add(name.len())
         })
         .ok_or(AggregateReason::ReportBytes)?;

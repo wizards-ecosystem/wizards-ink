@@ -1844,6 +1844,10 @@ fn definition(
         for (ty, _) in params {
             let _ = new_slot(&c, ty)
         }
+        // An unspecialised body takes its dictionaries in the registers after its parameters.
+        for _ in c.witnesses {
+            let _ = new_slot(&c, c.world.types.unit())
+        }
         var defaults = List<(NodeId, TypeId)>()
         for at in 0..written.len() {
             if let Some((ty, passing)) = params.get(at) {

@@ -22,7 +22,7 @@ use crate::interp::{ModuleUnit, render_panic};
 use crate::project::{self, ModuleData};
 use crate::syntax::token::{Token, TokenKind};
 use crate::vm;
-use wizexec::authority::{Allowance, AllowanceError, AuditDriver, AuditLog, Launch, Withheld};
+use wizexec::authority::{Allowance, AllowanceError, AuditDriver, AuditLog, Launch};
 use wizexec::execution::ExecutionProfile;
 use wizexec::interp::{ExecutionError, Panic};
 use wizir::code::Body as CompiledBody;
@@ -295,7 +295,12 @@ impl Repl {
             Err(error) => return finish_repl_modules(request, modules, Err(error)),
         };
         if let Err(refusal) = Launch::derive(&program, &self.allowance) {
-            let refused = prepare_allowance_text(request, &refusal.withheld)
+            let refused = request
+                .answer()
+                .and_then(|mut answer| {
+                    answer.push_str(&refusal.withheld.explain_session())?;
+                    answer.finish()
+                })
                 .map_err(CompileError::from)
                 .and_then(|text| Err(Rejection::bare(text).into()));
             return finish_repl_modules(request, modules, refused);
@@ -1376,77 +1381,6 @@ fn render_repl_diagnostics<'diagnostics>(
         })
     });
     source.retire().and(rendered)
-}
-
-pub fn session_allowance_text(withheld: &Withheld) -> Result<String, CompilerError> {
-    let request = CompilerRequest::new(CompilerProfile::default());
-    prepare_allowance_text(&request, withheld)
-}
-
-fn prepare_allowance_text(
-    request: &CompilerRequest,
-    withheld: &Withheld,
-) -> Result<String, CompilerError> {
-    let mut answer = request.answer()?;
-    if !withheld.effects.is_empty() {
-        answer.push_str("error: this entry uses ")?;
-        for (index, effect) in withheld.effects.iter().enumerate() {
-            if index != 0 {
-                answer.push_str(", ")?;
-            }
-            answer.push_str(effect)?;
-        }
-        answer.push_str(
-            ", which the session was not allowed
-  = help: start the session with ",
-        )?;
-        for (index, effect) in withheld.effects.iter().enumerate() {
-            if index != 0 {
-                answer.push_str(" ")?;
-            }
-            answer.push_str("--allow ")?;
-            answer.push_str(effect)?;
-        }
-        answer.push_str(" to grant it")?;
-    }
-    for (index, used) in withheld.ambient.iter().enumerate() {
-        if index != 0 || !withheld.effects.is_empty() {
-            answer.push_str(
-                "
-",
-            )?;
-        }
-        answer.push_str("error: this entry uses ")?;
-        answer.push_str(&used.effect)?;
-        answer.push_str(" ambiently, and `--allow ")?;
-        answer.push_str(&used.grant)?;
-        answer.push_str(
-            "` bounds only a capability
-  = help: pass a capability to the code that needs ",
-        )?;
-        answer.push_str(&used.effect)?;
-        answer.push_str(", or allow `")?;
-        answer.push_str(&used.effect)?;
-        answer.push_str("` without a target")?;
-    }
-    for (index, reach) in withheld.native.iter().enumerate() {
-        if index != 0 || !withheld.effects.is_empty() || !withheld.ambient.is_empty() {
-            answer.push_str("\n")?;
-        }
-        answer.push_str("error: this entry uses the ")?;
-        answer.push_str(reach.class.name())?;
-        answer.push_str(" binding `")?;
-        answer.push_str(&reach.binding)?;
-        answer.push_str("`, ")?;
-        answer.push_str(reach.hazard())?;
-        answer.push_str(
-            ", and the session was not allowed it
-  = help: a session holds no lock, so no binding loads in it: run the program with `wzi run --allow native:",
-        )?;
-        answer.push_str(&reach.binding)?;
-        answer.push_str("`")?;
-    }
-    answer.finish()
 }
 
 fn prepare_closure_declarations(

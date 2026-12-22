@@ -95,7 +95,7 @@ fn plan_migration(
             });
         }
     };
-    let manifest = root.join(wizc::package::PACKAGE_FILE);
+    let manifest = root.join(wizexec::package::PACKAGE_FILE);
     let original = std::fs::read(&manifest)
         .and_then(wizexec::io::utf8)
         .map_err(|error| Failure::Message {
