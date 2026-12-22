@@ -204,13 +204,14 @@ the graph: a native package ships its binding as source and never its library.
 ## Sign releases and pin the registry
 
 A signature says who published a release. A registry has a key, each package has a publisher, and the
-registry's signed `owners.toml` says which publisher answers for which versions. Make a seed with any
+registry's signed `owners.toml` says which publisher answers for which versions. A release published without
+a key stays unsigned, so publish `mathx` again from its own directory into a new registry. Make a seed with any
 `wzi key`, which writes `ed25519-seed:` and the base64 of 32 random bytes to a file that must not exist, owner-only on Unix, and prints the public key:
 
 ```sh
 wzi key publisher.key
 wzi key registry.key
-wzi publish --registry ../registry --key publisher.key --registry-key registry.key
+wzi publish --registry ../signed-registry --key publisher.key --registry-key registry.key
 ```
 
 ```text
@@ -223,7 +224,7 @@ change to a file in the repository:
 
 ```toml
 [registries]
-main = { path = "../registry", key = "ed25519:..." }
+main = { path = "../signed-registry", key = "ed25519:..." }
 ```
 
 With the key pinned, every release that registry serves must be signed by the publisher its owner list names,
@@ -255,7 +256,7 @@ the registry holds, or is one edit from one when both have at least four letters
 
 `wzi capabilities --json` reports a `dependencies` section that names every package in the
 build and an `identity`, one digest over the toolchain, your files, the lock, and the dependencies'
-files:
+files. An excerpt:
 
 ```json
 "dependencies": {
