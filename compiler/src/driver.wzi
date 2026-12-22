@@ -15,8 +15,9 @@ import language
 import linear
 import loader
 import loader.Module
-import lower_world.Unlowered
 import manifest
+import meter
+import meter.Meter
 import names
 import report
 import resolve
@@ -85,8 +86,8 @@ pub fn shown_diagnostics(
     all
 }
 
-/// A project mode's arguments: the project's root, the standard sources, and the release and the
-/// comma-separated levels of the toolchain that launched this compiler.
+/// A project mode's arguments: the project's root, the standard sources, and what the toolchain
+/// file says of the toolchain that launched this compiler.
 pub struct Project {
     root: String
     standard: String
@@ -202,11 +203,13 @@ pub fn declared_units(
     program: Program,
     source: language.Language,
 ) -> Declaration {
+    var spent = meter.unlimited()
     declare_with_imports(
         modules,
         program,
         source,
         Map<resolve.ModuleKey, resolve.Resolution>(),
+        &spent,
     )
 }
 
@@ -215,6 +218,7 @@ pub fn declare_with_imports(
     program: Program,
     source: language.Language,
     retained: Map<resolve.ModuleKey, resolve.Resolution>,
+    spent: inout Meter,
 ) -> Declaration {
     var units = List<Unit>()
     var resolutions = List<resolve.Resolution>()
@@ -234,7 +238,10 @@ pub fn declare_with_imports(
             ),
         )
     }
-    let (declared, checked_units) = declare.declare(units, source.world, source.prelude)
+    var base = source.world
+    base.types.meter = spent
+    let (declared, checked_units) = declare.declare(units, base, source.prelude)
+    spent = declared.world.types.meter
     Declaration(modules, units: checked_units, resolutions, declared)
 }
 
@@ -270,40 +277,27 @@ pub struct Analysis {
     held: holds.Holds
     effects: effects.Analysis
     issues: List<List<report.Diagnostic>>
-    pending: String?
 }
 
-/// Dumps and images accept the same program. Only a dump needs the rendered types.
+/// Dumps and images accept the same program. Only a dump needs the rendered types. What a stopped
+/// meter leaves is unfinished.
 pub fn analyze(
     d: Declaration,
     selection: entry.Selection,
     source: language.Language,
     dump_count: Int,
     demand: bodies.Demand,
-) -> Result<Analysis, Unlowered> {
-    let result = try analyze_partial(d, selection, source, dump_count, demand)
-    if let Some(what) = result.pending {
-        return Err(NotYet(what))
-    }
-    Ok(result)
-}
-
-/// Collects every established diagnostic even when a pass cannot finish a module.
-pub fn analyze_partial(
-    d: Declaration,
-    selection: entry.Selection,
-    source: language.Language,
-    dump_count: Int,
-    demand: bodies.Demand,
-) -> Result<Analysis, Unlowered> {
+    spent: inout Meter,
+) -> Result<Analysis, String> {
     var found = d.declared.world
+    found.types.meter = spent
     if let Err(why) = language.read(source, &found) {
-        return Err(Broken("language.toml:{why}"))
+        return Err("language.toml:{why}")
     }
     holds.builtin_closes(&found)
     let owned = match bodies.owned(found) {
         Ok(owned) => owned
-        Err(why) => return Err(Broken("defect {why}"))
+        Err(why) => return Err("defect {why}")
     }
     let ordered = constants.order(found, d.units)
     let solved = d.declared.solved
@@ -317,6 +311,7 @@ pub fn analyze_partial(
         ordered.order.order,
         demand,
     )
+    try proceed(program, &spent)
     let entry_unit = entry.module_of(d.units, selection)
     let refused = entry.validate(&program.world, owned, solved, hosts + entry_unit)
     var settled = refused
@@ -327,7 +322,12 @@ pub fn analyze_partial(
     // refused.
     var escaped = List<List<report.Diagnostic>>()
     var cleanup = List<Map<Int, List<linear.Frame>>>()
-    let shapes = crossing.solve(program.world, solved.storage.readers)
+    let shapes = crossing.solve(
+        program.world,
+        solved.storage.readers,
+        &program.world.types.meter,
+    )
+    try proceed(program, &spent)
     let checking = sound(d, program) && settled.all(fn(diagnostic) { diagnostic.warning })
     for index in 0..d.units.len() {
         let module = program.modules[index]
@@ -344,6 +344,7 @@ pub fn analyze_partial(
             hosts + index,
             module.bodies,
         )
+        try proceed(program, &spent)
         cleanup.push(walked.cleanup)
         var refusals = walked.diagnostics
         refusals.extend(
@@ -353,10 +354,21 @@ pub fn analyze_partial(
                 syntax,
                 hosts + index,
                 module.bodies,
+                &program.world.types.meter,
             ),
         )
-        refusals.extend(crossing.tasks(program.world, shapes, syntax, module.bodies))
+        try proceed(program, &spent)
+        refusals.extend(
+            crossing.tasks(
+                program.world,
+                shapes,
+                syntax,
+                module.bodies,
+                &program.world.types.meter,
+            ),
+        )
         escaped.push(refusals)
+        try proceed(program, &spent)
     }
     let reporting =
         checking
@@ -371,7 +383,10 @@ pub fn analyze_partial(
         shapes,
         solved.storage,
         reporting,
+        &program.world.types.meter,
     )
+    try proceed(program, &spent)
+    program.world.types.meter = meter.unlimited()
     var issues = List<List<report.Diagnostic>>()
     for index in 0..d.units.len() {
         let checked = program.modules[index]
@@ -400,9 +415,14 @@ pub fn analyze_partial(
             held: effected.held,
             effects: effected.analysis,
             issues,
-            pending: None,
         ),
     )
+}
+
+/// No pass reads what a stopped one left.
+fn proceed(program: bodies.Program, spent: inout Meter) -> Result<(), String> {
+    spent = program.world.types.meter
+    if spent.stopped.is_some() { Err("the analysis stopped") } else { Ok(()) }
 }
 
 /// Whether no module has a known error, so later passes may report their diagnostics.

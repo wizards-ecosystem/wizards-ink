@@ -160,11 +160,7 @@ pub fn compile(
         Ok(checked) => checked
         Err(why) => return Err(refuse(why))
     }
-    let rows = match tool_sarif.checked_rows(checked) {
-        Ok(rows) => rows
-        Err(why) => return Err(refuse(why))
-    }
-    for row in rows {
+    for row in tool_sarif.checked_rows(checked) {
         if !row.issue.warning {
             return Err(refuse(row.issue.message))
         }

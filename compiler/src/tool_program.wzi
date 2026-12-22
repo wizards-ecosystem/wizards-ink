@@ -3,7 +3,6 @@ import std.io
 import std.json
 import diagnostics
 import loader
-import lower_world.Unlowered
 import manifest
 import program_image
 import query_inputs
@@ -59,13 +58,7 @@ pub fn open(
 }
 
 fn accept(checked: Snapshot, machine: Bool) -> Bool uses io {
-    let rows = match tool_sarif.checked_rows(checked) {
-        Ok(rows) => rows
-        Err(why) => {
-            tool_cli.fail(machine, "not-yet", why)
-            return false
-        }
-    }
+    let rows = tool_sarif.checked_rows(checked)
     let clean = rows.all(fn(row) { row.issue.warning })
     if !machine {
         for row in rows {
@@ -110,7 +103,6 @@ pub fn lower(
         purpose,
     ) {
         Ok(program) => Ok(program)
-        Err(Broken(why)) => Err("defect {why}")
-        Err(NotYet(what)) => Err("not-yet {what}")
+        Err(why) => Err("defect {why}")
     }
 }

@@ -1,5 +1,6 @@
 // A structural property, solved once per nominal declaration as a formula over its parameters.
 
+import meter.Meter
 import types.Row
 import types.Type
 import types.TypeId
@@ -58,9 +59,10 @@ pub fn solve(
     readers: List<List<Int>>,
     leaves: List<Bool?>,
     kind: Kind,
+    meter: inout Meter,
 ) -> List<Reach> {
     var reaches = leaves.map(fn(leaf) { Reach(ground: leaf ?? false, params: []) })
-    settle(found, readers, leaves, kind, &reaches)
+    settle(found, readers, leaves, kind, &reaches, &meter)
     if kind == Unbounded {
         // A recursive representation may have any depth. Keep the parameter formulas settled.
         for index in 0..leaves.len() {
@@ -68,7 +70,7 @@ pub fn solve(
                 reaches[index].ground = true
             }
         }
-        settle(found, readers, leaves, kind, &reaches)
+        settle(found, readers, leaves, kind, &reaches, &meter)
     }
     reaches
 }
@@ -79,6 +81,7 @@ fn settle(
     leaves: List<Bool?>,
     kind: Kind,
     reaches: inout List<Reach>,
+    meter: inout Meter,
 ) {
     var pending = List<Int>()
     var queued = leaves.map(fn(leaf) { leaf.is_none() })
@@ -89,7 +92,11 @@ fn settle(
     }
     while let Some(index) = pending.pop() {
         queued[index] = false
-        let next = reach(found, reaches, world.parts(found.defs[index]), kind)
+        let parts = world.parts(found.defs[index])
+        if !meter.charge(1 + parts.len(), 32) {
+            return
+        }
+        let next = reach(found, reaches, parts, kind)
         if next == reaches[index] {
             continue
         }
@@ -151,7 +158,12 @@ pub fn reach(
     Reach(ground, params: params.to_list().sorted())
 }
 
-pub fn unbounded(found: World, readers: List<List<Int>>, module: Int) -> List<Reach> {
+pub fn unbounded(
+    found: World,
+    readers: List<List<Int>>,
+    module: Int,
+    meter: inout Meter,
+) -> List<Reach> {
     let leaves = found
         .defs
         .map(
@@ -159,5 +171,5 @@ pub fn unbounded(found: World, readers: List<List<Int>>, module: Int) -> List<Re
                 if def.sealed && def.module != module { Some(false) } else { None }
             },
         )
-    solve(found, readers, leaves, Unbounded)
+    solve(found, readers, leaves, Unbounded, &meter)
 }

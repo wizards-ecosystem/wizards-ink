@@ -460,6 +460,6 @@ fn a_failure_at_any_host_operation_leaves_no_cleanup_of_the_narrowed_package_unf
     );
     let app = parent.join("narrowed");
     copy_tree(&Path::new(INTEROP).join("narrowed"), &app);
-    sweep(&app, 11);
+    sweep(&app, 10);
     let _ = std::fs::remove_dir_all(&parent);
 }
