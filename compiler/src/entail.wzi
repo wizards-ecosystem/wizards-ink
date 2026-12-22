@@ -1,6 +1,7 @@
 // Whether a type meets an interface: through the asking generic's own bounds, or through the
 // one conformance for its head, whose own bounds its arguments must meet in turn.
 
+import infer
 import surface
 import traits
 import types.Type
@@ -12,7 +13,7 @@ import world.World
 pub enum Entailment {
     Holds
     Missing
-    /// The type already failed; nothing is reported.
+    /// The type is not known, or already failed; nothing is reported.
     Unknown
 }
 
@@ -59,7 +60,7 @@ pub fn entails(
             return Unknown
         }
         match found.types.kind(subject) {
-            Failed => {
+            Failed | Unsolved(_) => {
                 unknown = true
             }
             Generic(param) => {
@@ -72,7 +73,7 @@ pub fn entails(
                         },
                     )
                 if !met {
-                    if wanted_args.any(fn(arg) { found.types.kind(arg) == Failed }) {
+                    if unsettled(&found, wanted_args) {
                         unknown = true
                     } else {
                         missing = true
@@ -93,10 +94,8 @@ pub fn entails(
                         }
                     }
                     None => {
-                        if found.types.kind(subject) == Failed
-                            || wanted_args.any(
-                                fn(arg) { found.types.kind(arg) == Failed },
-                            ) {
+                        if unsettled(&found, [subject])
+                            || unsettled(&found, wanted_args) {
                             unknown = true
                         } else {
                             missing = true
@@ -107,6 +106,21 @@ pub fn entails(
         }
     }
     if unknown { Unknown } else if missing { Missing } else { Holds }
+}
+
+/// Whether a type holds a part that failed or is not known, which an earlier error explains.
+pub fn unsettled(found: inout World, held: List<TypeId>) -> Bool {
+    var pending = held
+    while let Some(next) = pending.pop() {
+        if !found.types.meter.charge(1, 0) {
+            return true
+        }
+        match found.types.kind(next) {
+            Failed | Unsolved(_) => return true
+            _ => infer.push_parts(found.types, next, &pending)
+        }
+    }
+    false
 }
 
 /// A type's arguments as its head's conformance reads them.

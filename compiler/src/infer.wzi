@@ -318,7 +318,7 @@ pub fn settle_uninhabited(infer: inout Infer, types: inout Types, ty: TypeId) {
     }
 }
 
-fn push_parts(types: Types, ty: TypeId, pending: inout List<TypeId>) {
+pub fn push_parts(types: Types, ty: TypeId, pending: inout List<TypeId>) {
     match types.kind(ty) {
         Tuple(parts) | Container(_, parts) | Nominal(_, parts) =>
             pending.extend(types.items(parts))

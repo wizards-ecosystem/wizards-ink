@@ -5328,6 +5328,9 @@ fn conformance_text(c: Checker, id: Int) -> String {
 
 /// `missing-conversion`: the error a `try` passes out has no conformance to the body's error type.
 fn missing_conversion(c: inout Checker, node: NodeId, found: TypeId, wanted: TypeId) {
+    if entail.unsettled(&c.world, [found, wanted]) {
+        return
+    }
     let names = types.Names(..c.world.labels, params: c.generics)
     let from = types.display(c.world.types, names, found)
     let to = types.display(c.world.types, names, wanted)
