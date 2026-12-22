@@ -1495,9 +1495,8 @@ impl Walker<'_, '_> {
             }
             Op::Supervise(_, _, Some(policy)) => {
                 let limit = match self.shape(Self::value(state, policy)?) {
-                    Shape::Struct(id, _) => {
-                        accessible_struct(self.context.world, id).filter(|info| info.close.is_none())
-                    }
+                    Shape::Struct(id, _) => accessible_struct(self.context.world, id)
+                        .filter(|info| info.close.is_none()),
                     _ => None,
                 };
                 let types = self.context.types.borrow();

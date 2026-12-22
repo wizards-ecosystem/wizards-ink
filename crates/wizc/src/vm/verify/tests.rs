@@ -3,8 +3,8 @@ use wizir::verify::{InvalidBytecode, verify};
 use wizir::builtin::Builtin;
 use wizir::code::{
     Body, BodyId, Callee, CaptureSrc, CleanupDrop, CleanupPlan, FailureProbe, FailureProbePhase,
-    FailureSiteKind, Frame, Mode, Op, Operand, OwnershipClass, ParamMode, Place, PlanKind, Program, Proj,
-    Reg, Root, Shape, Type, TypeId, Types, Typing, local_operand, local_place,
+    FailureSiteKind, Frame, Mode, Op, Operand, OwnershipClass, ParamMode, Place, PlanKind, Program,
+    Proj, Reg, Root, Shape, Type, TypeId, Types, Typing, local_operand, local_place,
 };
 use wizir::ids::{BuiltinId, Close, FnId, ModuleId};
 use wizir::image::{Field, ImageError, Site};
@@ -1007,7 +1007,10 @@ fn scalar_vacancy(program: &mut Program) {
     let main = index_of(program, "main");
     let body = &program.bodies[main];
     let indexed = |place: Place| {
-        matches!(program.paths[place.path as usize].last(), Some(Proj::Index(_)))
+        matches!(
+            program.paths[place.path as usize].last(),
+            Some(Proj::Index(_))
+        )
     };
     let at = body
         .code
@@ -1608,7 +1611,10 @@ fn every_route_to_a_mistyped_register_is_refused() {
             "two inout places of one call, one inside the other",
             TWO_PLACES,
             Changes(|program| {
-                let pair = program.writebacks.iter_mut().find(|places| places.len() == 2);
+                let pair = program
+                    .writebacks
+                    .iter_mut()
+                    .find(|places| places.len() == 2);
                 let pair = pair.expect("the call's places");
                 pair[1].source.place.root = pair[0].source.place.root;
             }),
@@ -1623,7 +1629,10 @@ fn every_route_to_a_mistyped_register_is_refused() {
                 let element = places
                     .map(|writeback| &mut writeback.source.place)
                     .find(|place| {
-                        matches!(program.paths[place.path as usize].last(), Some(Proj::Index(_)))
+                        matches!(
+                            program.paths[place.path as usize].last(),
+                            Some(Proj::Index(_))
+                        )
                     })
                     .expect("the element's place");
                 element.root = Root::Local(cell);
@@ -1634,7 +1643,9 @@ fn every_route_to_a_mistyped_register_is_refused() {
             "a closure that shares a cell passed to a function that keeps it",
             TWICE_SHARED,
             Changes(|program| call_instead(program, "twice", "keep")),
-            Refused("a closure that shares a cell is only called, or passed to a function that only calls it, while the cell lives"),
+            Refused(
+                "a closure that shares a cell is only called, or passed to a function that only calls it, while the cell lives",
+            ),
         ),
         (
             "a closure that writes its own copy of a cell",
@@ -1668,7 +1679,12 @@ fn every_route_to_a_mistyped_register_is_refused() {
                 let holder = |info: &wizir::run_world::RunStruct| info.name.ends_with("Holder");
                 let holder = program.world.structs.iter().position(holder);
                 let id = wizir::ids::StructId(holder.expect("the struct") as u32);
-                program.world.domains.as_mut().expect("the prelude's domains").arena = id;
+                program
+                    .world
+                    .domains
+                    .as_mut()
+                    .expect("the prelude's domains")
+                    .arena = id;
             }),
             Malformed("the image's domains are the prelude's Arena and Graph"),
         ),
@@ -1810,10 +1826,8 @@ fn ran(
     ) -> wizexec::interp::RunOutcome,
 ) -> (String, Option<String>) {
     let profile = wizexec::execution::ExecutionProfile::default();
-    let mut driver = wizexec::runtime::SimulationDriver::with_profile(
-        crate::interp::eval::TEST_SEED,
-        profile,
-    );
+    let mut driver =
+        wizexec::runtime::SimulationDriver::with_profile(crate::interp::eval::TEST_SEED, profile);
     let outcome = run(&mut driver, profile);
     (
         driver.stdout_text(),

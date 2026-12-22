@@ -14,11 +14,11 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 use crate::code::{
-    Access, Body, BodyId, Callee, CaptureDecl, CaptureSrc, CaptureStorage, CleanupPlan, FailureMetadata,
-    FailureProbe, FailureProbePhase as Phase, FailureSite, FailureSiteKind as Kind, Mode, Op,
-    Operand, OwnershipClass, ParamDecl, ParamMode, Place, PlanKind, Program, Proj, Reg, Root, Types, Typing,
-    Writeback, binary, can_raise_host_error, can_reach_resource_limit, cleanup_boundaries,
-    is_panic_boundary, local_operand, operand, unary,
+    Access, Body, BodyId, Callee, CaptureDecl, CaptureSrc, CaptureStorage, CleanupPlan,
+    FailureMetadata, FailureProbe, FailureProbePhase as Phase, FailureSite,
+    FailureSiteKind as Kind, Mode, Op, Operand, OwnershipClass, ParamDecl, ParamMode, Place,
+    PlanKind, Program, Proj, Reg, Root, Types, Typing, Writeback, binary, can_raise_host_error,
+    can_reach_resource_limit, cleanup_boundaries, is_panic_boundary, local_operand, operand, unary,
 };
 use crate::ids::{Close, FnId, MainAbi, ModuleId};
 use crate::types::{branch_target, falls_through};
@@ -581,17 +581,17 @@ impl BodyVerifier<'_> {
         };
         let empties = match op {
             Op::Load(_, source) | Op::Decompose(_, source, _) => empties(source),
-            Op::Closure(_, _, captures) => {
-                self.program.captures[captures as usize]
-                    .iter()
-                    .any(|&capture| matches!(capture, CaptureSrc::Snapshot(source) if empties(source)))
-            }
+            Op::Closure(_, _, captures) => self.program.captures[captures as usize]
+                .iter()
+                .any(|&capture| matches!(capture, CaptureSrc::Snapshot(source) if empties(source))),
             _ if self.body.cells.is_empty() => false,
             _ => op
                 .effects(self.program.tables())
                 .accesses
                 .iter()
-                .any(|&(reg, access)| matches!(access, Access::Take(_)) && shared(Root::Local(reg))),
+                .any(|&(reg, access)| {
+                    matches!(access, Access::Take(_)) && shared(Root::Local(reg))
+                }),
         };
         self.site
             .require(!empties, "a move never takes a whole shared cell")
@@ -986,9 +986,9 @@ impl BodyVerifier<'_> {
             .collect();
         places.sort_unstable();
         self.site.require(
-            places.windows(2).all(|pair| {
-                pair[0].0 != pair[1].0 || !ownership::overlaps(pair[0].1, pair[1].1)
-            }),
+            places
+                .windows(2)
+                .all(|pair| pair[0].0 != pair[1].0 || !ownership::overlaps(pair[0].1, pair[1].1)),
             APART,
         )?;
         let settled = |step: &Proj| match *step {

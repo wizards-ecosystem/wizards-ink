@@ -203,7 +203,9 @@ impl Flow<'_> {
         incoming[0] = Some(entry);
         let mut pending = BTreeSet::from([0]);
         while let Some(block) = pending.pop_first() {
-            let mut state = incoming[block].clone().expect("a queued block is reachable");
+            let mut state = incoming[block]
+                .clone()
+                .expect("a queued block is reachable");
             let end = starts[block + 1];
             for pc in starts[block]..end {
                 self.step(pc, &mut state, site.at(pc))?;
@@ -267,10 +269,10 @@ impl Flow<'_> {
                         .any(|drop| drop.slot == reg)
                 };
                 for held in state.values_mut() {
-                    held.ended |= held
-                        .made
-                        .iter()
-                        .any(|&pc| self.shares(pc).any(|(root, _)| matches!(root, Root::Local(reg) if ends(reg))));
+                    held.ended |= held.made.iter().any(|&pc| {
+                        self.shares(pc)
+                            .any(|(root, _)| matches!(root, Root::Local(reg) if ends(reg)))
+                    });
                 }
             }
             _ => {
@@ -354,9 +356,9 @@ impl Flow<'_> {
                     self.shares(pc).any(|(root, capture)| {
                         root == place.root
                             && self.uses.any(capture, &mut HashSet::new(), |used| {
-                                used.paths
-                                    .iter()
-                                    .any(|&path| overlaps(&self.program.paths[path as usize], written))
+                                used.paths.iter().any(|&path| {
+                                    overlaps(&self.program.paths[path as usize], written)
+                                })
                             })
                     })
                 });

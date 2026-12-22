@@ -213,8 +213,14 @@ mod declared {
                     .borrow_mut()
                     .entry((builtin, body.module.0, operands.lead))
                     .or_insert_with(|| {
-                        self.member(&mut types, &program.world, kind, body.module.0, operands.lead)
-                            .map(Rc::new)
+                        self.member(
+                            &mut types,
+                            &program.world,
+                            kind,
+                            body.module.0,
+                            operands.lead,
+                        )
+                        .map(Rc::new)
                     })
                     .clone();
                 let site = site.at(pc);

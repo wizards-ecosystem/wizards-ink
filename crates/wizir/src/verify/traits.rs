@@ -119,13 +119,7 @@ impl Formulas {
     }
 
     /// `needed` and the parameters `ty` needs to have the trait.
-    fn with(
-        &self,
-        types: &Types,
-        ty: TypeId,
-        wanted: Trait,
-        mut needed: BTreeSet<u32>,
-    ) -> Formula {
+    fn with(&self, types: &Types, ty: TypeId, wanted: Trait, mut needed: BTreeSet<u32>) -> Formula {
         let mut pending = vec![ty];
         let mut seen = HashSet::new();
         while let Some(ty) = pending.pop() {
