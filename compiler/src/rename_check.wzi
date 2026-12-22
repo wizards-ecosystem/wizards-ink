@@ -106,7 +106,7 @@ fn summary(found: Summary) -> Summary {
     let capture = found.capture.map(fn(reason) { crossing.Refused(..reason, name: "") })
     let evidence = found
         .evidence
-        .map(fn((unit, start, end, reached, _)) { (unit, start, end, reached, "") })
+        .map(fn((class, module, item, place, _)) { (class, module, item, place, "") })
     Summary(..found, capture, evidence)
 }
 
