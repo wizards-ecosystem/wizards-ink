@@ -1,22 +1,43 @@
 // check-fail
-resource Loud { name: String }
+resource Loud {
+    name: String
+}
 
-fn close(it: Loud) uses io { match it { Loud(name) => print("closed {name}") } }
+fn close(it: Loud) uses io {
+    match it {
+        Loud(name) => print("closed {name}")
+    }
+}
 
-resource Soft { inner: Loud, n: Int }
+resource Soft {
+    inner: Loud
+    n: Int
+}
 
 fn close(it: Soft) uses io {
     loop {
         match it {
-            Soft(inner: _, n) if ({
-                for i in 0..n { if i == 3 { break } }
-                if n > 1 { return } //~ ERROR resource-close-escape
-                if n > 0 { break } //~ ERROR resource-close-escape
-                false
-            }) => return
+            Soft(inner: _, n) if (
+                {
+                    for i in 0..n {
+                        if i == 3 {
+                            break
+                        }
+                    }
+                    if n > 1 {
+                        return //~ ERROR resource-close-escape
+                    }
+                    if n > 0 {
+                        break //~ ERROR resource-close-escape
+                    }
+                    false
+                }
+            ) => return
             Soft(inner: _, n: _) => return
         }
     }
 }
 
-fn main() uses io { let s = Soft(inner: Loud("in"), n: 2) }
+fn main() uses io {
+    let s = Soft(inner: Loud("in"), n: 2)
+}

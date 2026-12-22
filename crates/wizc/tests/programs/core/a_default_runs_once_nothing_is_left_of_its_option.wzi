@@ -1,14 +1,26 @@
 // run
 // rules: R-CLEAN
-resource Loud { name: String }
+resource Loud {
+    name: String
+}
 
-fn close(it: Loud) uses io { match it { Loud(name) => print("closed {name}") } }
+fn close(it: Loud) uses io {
+    match it {
+        Loud(name) => print("closed {name}")
+    }
+}
 
-fn make() -> Loud { Loud("made") }
+fn make() -> Loud {
+    Loud("made")
+}
 
-fn pick(o: Loud?) -> Loud { o ?? make() }
+fn pick(o: Loud?) -> Loud {
+    o ?? make()
+}
 
-fn first(o: Loud?, p: Loud?) -> Loud { o ?? p ?? make() }
+fn first(o: Loud?, p: Loud?) -> Loud {
+    o ?? p ?? make()
+}
 
 fn main() uses io {
     let a = pick(None)
