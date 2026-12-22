@@ -45,7 +45,7 @@ pub fn lower_world(
     for at in 0..found.hosts {
         names.push(found.modules[at].name)
     }
-    names.extend(modules.map(module_name))
+    names.extend(modules.map(fn(module) { resolve.qualified(module.key) }))
     program.modules = names
     program.locations = modules.map(
         fn(module) {
@@ -89,15 +89,6 @@ pub fn nominal(program: wirm.Program, found: World, def: Int) -> wirm.Rep {
     }
 }
 
-/// A module's name as the image's module table writes it: the prelude by its own mark.
-fn module_name(module: Module) -> String {
-    if module.key == resolve.ModuleKey(package: "std", name: "prelude") {
-        "<prelude>"
-    } else {
-        resolve.qualified(module.key)
-    }
-}
-
 /// The path a failure names a module by: a standard one by its name, a project's from the project
 /// directory, and one outside it by its name.
 fn shown(module: Module, root: String?) -> String {
@@ -110,7 +101,7 @@ fn shown(module: Module, root: String?) -> String {
     }
     let prefix = if directory.ends_with("/") { directory } else { "{directory}/" }
     if !module.path.starts_with(prefix) {
-        return module_name(module)
+        return resolve.qualified(module.key)
     }
     module
         .path

@@ -17,7 +17,7 @@ use wizir::span::Span;
 
 use super::build::push;
 
-const TEST_ROOT: &str = "%test_root";
+pub(crate) const TEST_ROOT: &str = "%test_root";
 use super::{Lowerer, is_type_kind, walk};
 
 impl Lowerer<'_, '_, '_> {
@@ -328,7 +328,7 @@ impl Lowerer<'_, '_, '_> {
         }
         let after = Span::new(span.end, span.end);
         let mut body = self.lower_expr_opt(self.node_of(node, N::Block)?, after)?;
-        let mut params = self.params_of(node)?;
+        let params = self.params_of(node)?;
         let caps = |ty: TypeId| {
             matches!(
                 &self.module.ty(ty).kind,
@@ -346,34 +346,41 @@ impl Lowerer<'_, '_, '_> {
                 span,
                 format_args!("a test takes one parameter, `name: Caps`"),
             )?;
-            params.clear();
         }
-        if let Some(param) = params.pop() {
+        let mut statements = Vec::new();
+        let mut statement_capacity = 0;
+        for param in params {
             // The capability reaches the body with no text of its own, so no position in the file is inside the call.
             let written = self.module.pat(param.pat).span;
             let unwritten = Span::new(written.start, written.start);
-            let whole = self.module.expr(body).span;
-            let root = self.alloc_expr(ExprKind::Name(TEST_ROOT.to_string()), unwritten)?;
-            let value = self.alloc_expr(
+            // A refused parameter is a name whose type nothing says.
+            let value = if refused {
+                ExprKind::Missing(Vec::new())
+            } else {
                 ExprKind::Call {
-                    callee: root,
+                    callee: self.alloc_expr(ExprKind::Name(TEST_ROOT.to_string()), unwritten)?,
                     type_args: Vec::new(),
                     args: Vec::new(),
-                },
-                unwritten,
-            )?;
+                }
+            };
+            let value = self.alloc_expr(value, unwritten)?;
             let bind = Stmt {
                 kind: StmtKind::Let {
                     mutable: false,
                     target: param.pat,
-                    ty: Some(param.ty),
+                    ty: (!refused).then_some(param.ty),
                     value,
                 },
                 span: written,
             };
+            self.meter.nodes(1)?;
+            push(self.meter, &mut statements, &mut statement_capacity, bind)?;
+        }
+        if !statements.is_empty() {
+            let whole = self.module.expr(body).span;
             body = self.alloc_expr(
                 ExprKind::Block(Block {
-                    statements: vec![bind],
+                    statements,
                     tail: Some(body),
                 }),
                 whole,

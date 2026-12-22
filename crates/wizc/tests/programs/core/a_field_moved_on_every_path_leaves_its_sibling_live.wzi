@@ -35,6 +35,20 @@ fn arms(p: Pair, which: Int) uses io {
     close(p.b)
 }
 
+struct Job {
+    ledger: Ledger
+    run: fn(Int) -> Int
+}
+
+fn job(name: String) -> Job uses io {
+    Job(ledger: Ledger(name), run: fn(n) { n + 1 })
+}
+
+fn function_field(j: Job) uses io {
+    close(j.ledger)
+    print("ran {j.run(1)}")
+}
+
 fn main() uses io {
     branches(pair("then"), true)
     branches(pair("else"), false)
@@ -49,4 +63,5 @@ fn main() uses io {
         }
         close(p.b)
     }
+    function_field(job("job"))
 }

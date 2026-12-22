@@ -1,0 +1,26 @@
+// run
+struct Scaled {
+    base: Int
+    by: fn(Int) -> Int
+}
+
+fn by(scaled: Scaled, text: String) -> Int {
+    scaled.base + text.len()
+}
+
+fn get(xs: List<Int>, at: Uint8) -> Int? {
+    Some(xs.len() + Int(at))
+}
+
+fn main() uses io {
+    let scaled = Scaled(base: 1, by: fn(n: Int) -> Int { n * 7 })
+    print("{scaled.by(1)} {scaled.by("ab")}")
+
+    let xs = [4, 5]
+    print("{xs.get(3) ?? 0} {xs.get(300) ?? 0} {xs.get(-1) ?? 0}")
+
+    let least: Int8 = -(5)
+    let half: Float32 = -(1.5)
+    let flags: Uint8 = 1 << 3
+    print("{least} {half} {flags}")
+}

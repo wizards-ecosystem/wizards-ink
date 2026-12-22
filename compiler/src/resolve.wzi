@@ -19,8 +19,15 @@ pub struct ModuleKey {
     name: String
 }
 
+/// A module's full name; the prelude, which no import can name, goes by its own mark.
 pub fn qualified(key: ModuleKey) -> String {
-    if key.package == "" { key.name } else { "{key.package}.{key.name}" }
+    if key == ModuleKey(package: "std", name: "prelude") {
+        "<prelude>"
+    } else if key.package == "" {
+        key.name
+    } else {
+        "{key.package}.{key.name}"
+    }
 }
 
 /// What one import binds.

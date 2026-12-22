@@ -81,7 +81,7 @@ pub fn at(snapshot: Snapshot, cursor: Cursor) -> List<Symbol> {
     for (name, _) in found.modules[module].imports {
         symbols.push(named(name, "module"))
     }
-    ordered(symbols)
+    ordered(found, symbols)
 }
 
 pub fn module_types(snapshot: Snapshot, module: Int, public: Bool) -> List<Symbol> {
@@ -148,7 +148,7 @@ pub fn module_values(
     }
     for id in 0..found.builtins.len() {
         let definition = found.builtins[id]
-        if definition.module == module && visible(definition.name) {
+        if definition.module == module && world.nameable(definition) {
             symbols.push(builtin(found, id))
         }
     }
@@ -298,6 +298,7 @@ pub fn bindings(snapshot: Snapshot, cursor: Cursor) -> List<Symbol> {
     let syntax = snapshot.modules[cursor.index].outlined.syntax
     let tree = parents(syntax)
     let found = snapshot.analysis.program
+    var pool = found.world.types
     let source = snapshot.units[cursor.index]
     var live = List<(Int, Symbol)>()
     for body in found.modules[cursor.index].bodies {
@@ -315,7 +316,8 @@ pub fn bindings(snapshot: Snapshot, cursor: Cursor) -> List<Symbol> {
                     continue
                 }
                 let word = view.first_word(syntax, node) ?? continue
-                let ty = body.types[row] ?? continue
+                // A refused pattern types none of its parts, but still binds their names.
+                let ty = body.types[row] ?? pool.failed()
                 if !visible(word.text) || word.text == "_" {
                     continue
                 }
@@ -456,7 +458,8 @@ pub fn named(name: String, kind: String) -> Symbol {
     )
 }
 
-pub fn ordered(symbols: List<Symbol>) -> List<Symbol> {
+/// Each name once: the first module to declare one hides it in those after it.
+pub fn ordered(found: World, symbols: List<Symbol>) -> List<Symbol> {
     var seen = Map<(String, String), Int>()
     var output = List<Symbol>()
     for symbol in symbols {
@@ -471,11 +474,14 @@ pub fn ordered(symbols: List<Symbol>) -> List<Symbol> {
         match (kept.meaning, symbol.meaning) {
             (
                 Meaning.Function(id) | Meaning.Overloads(id, false),
-                Meaning.Function(_),
-            ) => {
+                Meaning.Function(other),
+            ) if found.fns[id].module == found.fns[other].module => {
                 output[at] = Symbol(..kept, meaning: Meaning.Overloads(id, false))
             }
-            (Meaning.Builtin(id) | Meaning.Overloads(id, true), Meaning.Builtin(_)) => {
+            (
+                Meaning.Builtin(id) | Meaning.Overloads(id, true),
+                Meaning.Builtin(other),
+            ) if found.builtins[id].module == found.builtins[other].module => {
                 output[at] = Symbol(
                     ..kept,
                     meaning: Meaning.Overloads(id, true),

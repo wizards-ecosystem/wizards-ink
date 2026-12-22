@@ -205,7 +205,12 @@ impl<'budget> Walk<'budget> {
         })?;
         let usage = match self.receiver_passing(expr)? {
             ReceiverPassing::CallableField => {
-                self.read_callable_field(expr, base, name, optional)?;
+                work.push(|| Frame::CallableField {
+                    expr,
+                    base,
+                    name,
+                    optional,
+                })?;
                 self.callable_receiver_use(base)?
             }
             ReceiverPassing::Inout => {
@@ -226,7 +231,7 @@ impl<'budget> Walk<'budget> {
         Ok(())
     }
 
-    fn read_callable_field(
+    pub(super) fn read_callable_field(
         &mut self,
         expr: ExprId,
         base: ExprId,

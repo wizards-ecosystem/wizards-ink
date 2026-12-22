@@ -269,6 +269,16 @@ impl ProgramView<'_> {
             let Some(access) = member_access_with_request(request, head, &lexed)? else {
                 return Ok(None);
             };
+            // The first half of a `..` and the point of a number are no member's dot.
+            let rest = &source[offset as usize..];
+            let receiver = &source[access.receiver_start as usize..access.receiver_end as usize];
+            let number = rest.starts_with(|next: char| next.is_ascii_digit())
+                && receiver
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || byte == b'_');
+            if access.operator.end == offset && (rest.starts_with('.') || number) {
+                return finish_member_access(request.control(), access, Ok(None));
+            }
             let site = MemberSite {
                 request,
                 index,
@@ -930,7 +940,7 @@ fn member_operator_end(
             _ => break,
         }
     }
-    if !trailing_trivia && index > 0 && lexed.tokens[index - 1].kind == TokenKind::Ident {
+    if !trailing_trivia && index > 0 && lexed.tokens[index - 1].kind.is_word() {
         index = skip_member_trivia(meter, lexed, index - 1)?;
     }
     Ok(Some(index))

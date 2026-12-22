@@ -57,7 +57,8 @@ does not hide labels, defaults, or shorthand in two values with the same functio
 
 A generic call may supply every type argument explicitly as
 `callee<T1, ..., Tn>(arguments...)`. It supplies all or none, and the following call is
-required; Wizzy has no partially specialized function value.
+required; Wizzy has no partially specialized function value. An empty `<>` is
+`type-arity`.
 
 Parameters may carry **default values**, restricted to compile-time-constant
 expressions. This includes tuple and struct parameter patterns; their default supplies the

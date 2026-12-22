@@ -71,7 +71,13 @@ impl Projection<'_, '_> {
         let mut output = Vec::new();
         let mut output_capacity = 0;
         for (id, _) in &found {
-            push_slot(meter, &mut output, &mut output_capacity, *id)?;
+            // The closure a `spawn` wraps its body in is nobody's expression.
+            let wrapped = output.last().is_some_and(
+                |last| matches!(module.expr(*last).kind, ast::ExprKind::Spawn(body) if body == *id),
+            );
+            if !wrapped {
+                push_slot(meter, &mut output, &mut output_capacity, *id)?;
+            }
         }
         retire_scalar_collection(meter, &found)?;
         meter.poll()?;
@@ -533,6 +539,12 @@ impl Projection<'_, '_> {
         let world = &self.view.checked.world;
         let mut names = HashSet::new();
         let mut names_capacity = 0;
+        let offers_builtin = |definition: &ValueDef| match definition {
+            ValueDef::Builtins(functions) => functions
+                .iter()
+                .any(|id| world.builtin(*id).written.nameable()),
+            _ => false,
+        };
         for (name, definition) in &world.module(module).values {
             meter.work(1)?;
             if !definition.fns().is_empty() {
@@ -549,7 +561,7 @@ impl Projection<'_, '_> {
         {
             for (name, definition) in &world.module(home).values {
                 meter.work(1)?;
-                let mut visible = false;
+                let mut visible = offers_builtin(definition);
                 for id in definition.fns() {
                     meter.work(1)?;
                     if world.fn_info(*id).public {
@@ -568,13 +580,7 @@ impl Projection<'_, '_> {
         }
         for (name, definition) in &world.prelude_values {
             meter.work(1)?;
-            let ValueDef::Builtins(functions) = definition else {
-                continue;
-            };
-            let reachable = functions
-                .iter()
-                .any(|id| !world.builtin(*id).written.wrapper_only);
-            if reachable {
+            if offers_builtin(definition) {
                 insert_text(meter, &mut names, &mut names_capacity, name)?;
             }
         }

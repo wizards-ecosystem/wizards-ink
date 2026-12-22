@@ -77,6 +77,27 @@ impl UfcsCandidates {
         self
     }
 
+    /// A labeled first argument leaves the functions that name their first parameter so, and no
+    /// built-in.
+    pub(in crate::check) fn keep_functions(
+        &mut self,
+        keep: impl Fn(FnId) -> Result<bool, CompilerError>,
+    ) -> Result<(), CompilerError> {
+        self.builtins.clear();
+        self.rejected_builtins.clear();
+        for set in [&mut self.functions, &mut self.rejected_functions] {
+            let mut at = 0;
+            while at < set.len() {
+                if keep(set[at])? {
+                    at += 1;
+                } else {
+                    set.remove(at);
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub(in crate::check) fn finish_in<R: Copy>(
         self,
         budget: &dyn Budget,

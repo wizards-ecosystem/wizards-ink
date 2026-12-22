@@ -203,7 +203,7 @@ impl Walk<'_> {
                         let ty = walk.take()?;
                         checker.unify_at(&ty, &expected, span, "this inout argument")
                     })?;
-                    walk.place(value, true)?;
+                    walk.lent_place(value)?;
                 } else {
                     walk.discard()?;
                     walk.argument(value, Some(expected), nonescaping)?;

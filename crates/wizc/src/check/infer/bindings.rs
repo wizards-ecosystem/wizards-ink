@@ -236,10 +236,18 @@ impl Checker<'_> {
     ) -> CheckResult<()> {
         self.budget.work(1)?;
         if self.shallow(return_type)?.is_unit() {
-            let tail = match &self.ast.expr(body).kind {
+            let tail_of = |block: ExprId| match &self.ast.expr(block).kind {
                 ExprKind::Block(block) => block.tail,
                 _ => None,
             };
+            // A test's parameter is bound in a block of its own around the written one.
+            let tail = tail_of(body).and_then(|tail| {
+                if self.ast.expr(tail).span == self.ast.expr(body).span {
+                    tail_of(tail)
+                } else {
+                    Some(tail)
+                }
+            });
             if let Some(tail) = tail
                 && self.ast.cut_short_in(self.budget, tail)?
             {

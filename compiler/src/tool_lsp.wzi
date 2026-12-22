@@ -933,15 +933,8 @@ fn feature(
                 let possible = try failed(
                     query_holes.at(snapshot, cursor, false, &request),
                 )
-                let names = match tool_json.get(possible, "in_scope") {
-                    Some(names) => names
-                    None =>
-                        query_symbols.json_symbols(
-                            snapshot,
-                            query_symbols.at(snapshot, cursor),
-                        )
-                }
-                (names, fit_ranks(possible))
+                let names = query_symbols.at(snapshot, cursor)
+                (query_symbols.json_symbols(snapshot, names), fit_ranks(possible))
             }
         }
         let list = match symbols {

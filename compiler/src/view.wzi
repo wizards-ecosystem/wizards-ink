@@ -194,7 +194,7 @@ pub fn unwrapped(s: Syntax, node: NodeId) -> NodeId {
     found
 }
 
-/// Where a node is, or for one that wrote nothing what holds it, or the end of the item whose body is missing.
+/// Where a node is, or for one that wrote nothing what holds it, or the end of what lacks its body.
 pub fn place(s: Syntax, node: NodeId) -> (Int, Int) {
     var at = node.index
     while s.spans.starts[at] == s.spans.ends[at] {
@@ -209,7 +209,8 @@ pub fn place(s: Syntax, node: NodeId) -> (Int, Int) {
     }
     let end = s.spans.ends[at]
     match (kind(s, node), kind(s, NodeId(index: at))) {
-        (Block, FnItem | TestItem) if at != node.index => (end, end)
+        (Block, FnItem | TestItem | ForStmt | WhileStmt | IfExpr) if at != node.index =>
+            (end, end)
         _ => (s.spans.starts[at], end)
     }
 }
@@ -224,9 +225,12 @@ pub fn callee(s: Syntax, call: NodeId) -> NodeId? {
 /// A parameter's type; what stands before the `:` is no type, though a missing name there is an error tree.
 pub fn param_type(s: Syntax, param: NodeId) -> NodeId? {
     let after = token_of(s, param, Colon).map(fn(token) { word_at(s, token).end }) ?? 0
-    for part in children(s, param) {
-        if is_type(kind(s, part)) && start(s, part) >= after {
-            return Some(part)
+    let parts = children(s, param)
+    for at in 0..parts.len() {
+        let from = start(s, parts[at])
+        let empty = at > 0 && from == end(s, parts[at])
+        if is_type(kind(s, parts[at])) && (from >= after || empty) {
+            return Some(parts[at])
         }
     }
     None
@@ -241,7 +245,7 @@ pub fn receiver(s: Syntax, call: NodeId) -> NodeId? {
     children(s, callee).get(0)
 }
 
-/// A constant's value: the first expression after its `=`.
+/// A constant's value, or a parameter's default: the first expression after its `=`.
 pub fn constant_value(s: Syntax, node: NodeId) -> NodeId? {
     if generated(s, node) {
         return children(s, node)
@@ -352,6 +356,13 @@ pub fn patterns(s: Syntax, node: NodeId) -> List<NodeId> {
     children(s, node).filter(fn(child) { is_pattern(kind(s, child)) })
 }
 
+/// The holes of a string, rejected ones too.
+pub fn holes(s: Syntax, node: NodeId) -> List<NodeId> {
+    children(s, node).filter(
+        fn(part) { kind(s, part) == StringHole || kind(s, part) == RejectedStringHole },
+    )
+}
+
 pub fn value_after(s: Syntax, node: NodeId, marker: TokenKind) -> NodeId? {
     let from = token_of(s, node, marker).map(fn(at) { s.tokens.starts[at + 1] }) ?? 0
     for child in expressions(s, node) {
@@ -362,14 +373,16 @@ pub fn value_after(s: Syntax, node: NodeId, marker: TokenKind) -> NodeId? {
     None
 }
 
-/// Whether a node leaves out an expression or a pattern its form needs.
+/// Whether a node leaves out an expression, a pattern or a name its form needs.
 pub fn lacks_part(s: Syntax, node: NodeId) -> Bool {
     let written = fn(part) { start(s, part) < end(s, part) }
-    let count = expressions(s, node).filter(written).len()
+    // A missing block was refused where it was due, and reads as an empty one.
+    let count = expressions(s, node)
+        .filter(fn(part) { written(part) || kind(s, part) == Block })
+        .len()
     lacks_expression(s, node) || lacks_pattern(s, node)
         || match kind(s, node) {
             UnaryExpr |
-                FieldExpr |
                 TryExpr |
                 SpawnExpr |
                 ScopeExpr |
@@ -379,10 +392,13 @@ pub fn lacks_part(s: Syntax, node: NodeId) -> Bool {
                 ParenExpr |
                 ExprStmt |
                 LoopStmt => count == 0
+            FieldExpr => count == 0 || words(s, node).len() == 0
             PatArg => !patterns(s, node).any(written)
             BinaryExpr | IndexExpr | RangeExpr => count < 2
             IfExpr => count < if child(s, node, LetCondition).is_some() { 1 } else { 2 }
             ClosureExpr => child(s, node, Block).is_none()
+            // A string pattern with a hole was refused, and matches nothing.
+            LiteralPat => children(s, node).any(fn(string) { holes(s, string).len() > 0 })
             _ => false
         }
 }

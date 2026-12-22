@@ -156,15 +156,6 @@ impl<'budget> Walk<'budget> {
         let conflict = self.move_conflict(slot, path.as_slice())?;
         if let Some((message, at)) = conflict {
             self.move_error(span, at, message)?;
-            if let Some(Ownership::Live { moved }) = self
-                .state
-                .get_mut(self.budget, slot)?
-                .map(|status| &mut status.ownership)
-                && !path.is_empty()
-            {
-                return moved.force(self.budget, path, span);
-            }
-            self.mark_moved(slot, span)?;
             return path.finish(self.budget);
         }
         if path.is_empty() {

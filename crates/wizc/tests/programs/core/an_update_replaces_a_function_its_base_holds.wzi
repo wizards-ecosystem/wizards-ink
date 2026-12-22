@@ -5,6 +5,11 @@ struct Hook {
     times: Int
 }
 
+struct Outer {
+    hook: Hook
+    name: String
+}
+
 fn old() uses io {
     print("old")
 }
@@ -20,6 +25,22 @@ fn replaced(hook: Hook) uses io {
     hook.run()
 }
 
+fn nested(outer: Outer) uses io {
+    outer.hook.run()
+}
+
 fn main() uses io {
-    replaced(Hook(run: old, times: 2))
+    let hook = Hook(run: old, times: 2)
+    replaced(hook)
+    for held in [Hook(..hook, run: new), Hook(..Hook(..hook, run: new), times: 3)] {
+        held.run()
+        print("{held.times}")
+    }
+    let outer = Outer(hook, name: "outer")
+    nested(Outer(..outer, hook: Hook(..outer.hook, run: new)))
+    match Some(Hook(..hook, run: new)) {
+        Some(held) => held.run()
+        None => {}
+    }
+    nested(outer)
 }

@@ -10,7 +10,7 @@ use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
     admit_aggregate_owner, copy_prepaid_text, format_prepaid_text,
 };
-use wizir::ids::{Close, EnumId, ExprId, FnId, StructId};
+use wizir::ids::{BuiltinId, Close, EnumId, ExprId, FnId, StructId};
 use wizir::span::Span;
 
 use super::{Projection, admit_ty_container_owner, retire_scalar_collection, retire_ty};
@@ -35,7 +35,9 @@ impl Projection<'_, '_> {
         let callee = self.callee_at(index, offset)?;
         match callee {
             Some(CallTarget::Fn(id)) => return self.hover_function_call(id).map(Some),
-            Some(CallTarget::StructCtor(id)) => return self.hover_struct_call(id).map(Some),
+            Some(CallTarget::StructCtor(id) | CallTarget::StructUpdate(id)) => {
+                return self.hover_struct_call(id).map(Some);
+            }
             Some(CallTarget::Variant(id, variant)) => {
                 return self.hover_variant_call(id, variant).map(Some);
             }
@@ -48,6 +50,7 @@ impl Projection<'_, '_> {
                     .hover_requirement_call(interface, requirement)
                     .map(Some);
             }
+            Some(CallTarget::Builtin(id)) => return self.hover_builtin_call(id).map(Some),
             _ => {}
         }
         if let Some(hover) = self.hover_pattern(index, offset)? {
@@ -57,7 +60,6 @@ impl Projection<'_, '_> {
             return Ok(None);
         };
         self.hover_expression(index, offset, expression, callee)
-            .map(Some)
     }
 
     #[expect(
@@ -94,6 +96,14 @@ impl Projection<'_, '_> {
         let docs = copy_prepaid_text(meter, &info.docs)?;
         let span = self.openable(info.module, info.name_span)?;
         self.hover_value(what, ty, callable, docs, span)
+    }
+
+    fn hover_builtin_call(&mut self, id: BuiltinId) -> Result<Hover, CompilerError> {
+        let name = &self.view.checked.world.builtin(id).written.name;
+        let what = format_prepaid_text(self.meter(), format_args!("fn {name}"))?;
+        let ty = self.show_target(CallTarget::Builtin(id))?;
+        let callable = Some(self.builtin_facts(id)?);
+        self.hover_value(what, ty, callable, String::new(), None)
     }
 
     fn hover_struct_call(&mut self, id: StructId) -> Result<Hover, CompilerError> {
@@ -228,7 +238,7 @@ impl Projection<'_, '_> {
         offset: u32,
         expression: ExprId,
         callee: Option<CallTarget>,
-    ) -> Result<Hover, CompilerError> {
+    ) -> Result<Option<Hover>, CompilerError> {
         let meter = self.request.control();
         let tables = &self.view.checked.module_tables[index];
         let module = &self.view.modules[index].lowered.module;
@@ -242,7 +252,9 @@ impl Projection<'_, '_> {
             )?;
             let what = copy_prepaid_text(meter, "marked name")?;
             let declaration = Some(self.locate(index, marked.declaration)?);
-            return self.hover_value(what, Some(ty), None, String::new(), declaration);
+            return self
+                .hover_value(what, Some(ty), None, String::new(), declaration)
+                .map(Some);
         }
         let mut ty = None;
         let widening = self.widening(index, offset)?;
@@ -257,9 +269,12 @@ impl Projection<'_, '_> {
         }
         retire_scalar_collection(meter, &widening)?;
         meter.lookup(4)?;
-        let (what, callable, docs) = self.expression_summary(index, offset, expression, callee)?;
+        if ty.is_none() && callee.is_none() && !tables.name_resolutions.contains_key(&expression) {
+            return Ok(None);
+        }
+        let (what, callable, docs) = self.expression_summary(index, offset, expression)?;
         let span = Some(self.locate(index, module.expr(expression).span)?);
-        self.hover_value(what, ty, callable, docs, span)
+        self.hover_value(what, ty, callable, docs, span).map(Some)
     }
 
     fn hover_value(
@@ -376,7 +391,6 @@ impl Projection<'_, '_> {
         index: usize,
         offset: u32,
         expression: ExprId,
-        callee: Option<CallTarget>,
     ) -> Result<(String, Option<CallableFacts>, String), CompilerError> {
         let meter = self.request.control();
         let tables = &self.view.checked.module_tables[index];
@@ -455,10 +469,7 @@ impl Projection<'_, '_> {
             }
             _ => (
                 copy_prepaid_text(meter, "expression")?,
-                match callee {
-                    Some(CallTarget::Builtin(id)) => Some(self.builtin_facts(id)?),
-                    _ => self.expression_callable(index, expression, offset)?,
-                },
+                self.expression_callable(index, expression, offset)?,
                 String::new(),
             ),
         })

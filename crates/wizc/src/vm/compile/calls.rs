@@ -163,17 +163,12 @@ impl<'checked> Compiler<'checked> {
         if receiver_hold != CleanupHold::None {
             self.frame_mut().holds_channels |= receiver_hold == CleanupHold::Lexical;
         }
-        self.after_read(base, move |this, mut callee| {
-            let receiver = callee;
-            let mut none_jump = None;
-            if optional {
-                none_jump = Some(this.jump_unless_some(callee, at));
-                callee = this.borrow_payload(base, callee, at);
-            }
-            let field = this.tables(module).field_resolutions[&expr];
-            let function = this.temp();
-            this.note_ownership(function, OwnershipClass::Counted);
-            let pc = this.emit_field(function, callee, OperandMode::Copy, Proj::Field(field), at);
+        let field = self.tables(module).field_resolutions[&expr];
+        let call = move |this: &mut Self,
+                         function,
+                         pc,
+                         receiver,
+                         none_jump: Option<(usize, Option<Reg>)>| {
             let holder = if optional {
                 this.optional_receiver_ty(base).clone()
             } else {
@@ -186,20 +181,14 @@ impl<'checked> Compiler<'checked> {
                 let ty = this.type_of(&declared.instantiate(args));
                 this.narrow(pc, ty);
             }
-            let callee = function;
             let expressions: Vec<_> = args.into_iter().map(|arg| arg.value).collect();
             this.expr_values(
                 expressions.into_iter(),
                 Vec::new(),
                 Box::new(move |this, values| {
-                    this.emit_value_call(expr, callee, values, dst, at);
-                    if optional {
-                        this.join_optional(
-                            expr,
-                            dst,
-                            none_jump.expect("optional call has a jump"),
-                            at,
-                        );
+                    this.emit_value_call(expr, function, values, dst, at);
+                    if let Some(jump) = none_jump {
+                        this.join_optional(expr, dst, jump, at);
                     }
                     let owners = (receiver_hold != CleanupHold::None)
                         .then(|| CleanupDrop::intact(receiver, false));
@@ -213,6 +202,35 @@ impl<'checked> Compiler<'checked> {
                     this.release(mark);
                 }),
             );
+        };
+        // A part of a linear place may have moved, so only the function itself is read from it.
+        if !optional && self.source_mode(base) == OperandMode::Move && self.binding_place(base) {
+            self.place_of(
+                base,
+                Box::new(move |this, (root, path)| {
+                    let mut parts = this.program.paths[path as usize].clone();
+                    parts.push(Proj::Field(field));
+                    let path = this.intern_path(parts);
+                    let function = this.temp();
+                    this.note_ownership(function, OwnershipClass::Counted);
+                    let held = Operand::at(root, path, OperandMode::Copy);
+                    let pc = this.emit(Op::Load(function, held), at);
+                    call(this, function, pc, function, None);
+                }),
+            );
+            return;
+        }
+        self.after_read(base, move |this, mut callee| {
+            let receiver = callee;
+            let mut none_jump = None;
+            if optional {
+                none_jump = Some(this.jump_unless_some(callee, at));
+                callee = this.borrow_payload(base, callee, at);
+            }
+            let function = this.temp();
+            this.note_ownership(function, OwnershipClass::Counted);
+            let pc = this.emit_field(function, callee, OperandMode::Copy, Proj::Field(field), at);
+            call(this, function, pc, receiver, none_jump);
         });
     }
 

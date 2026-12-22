@@ -990,7 +990,7 @@ fn makes(found: World, module: Int, called: List<String>, error: Int) -> Bool {
 }
 
 /// The first type a node holds directly.
-fn type_child(s: Syntax, node: NodeId) -> NodeId? {
+pub fn type_child(s: Syntax, node: NodeId) -> NodeId? {
     for child in view.children(s, node) {
         if view.is_type(view.kind(s, child)) {
             return Some(child)
@@ -1074,7 +1074,7 @@ fn lower_def(d: inout Declarer, s: Syntax, node: NodeId, id: Int) {
     var fields = List<Field>()
     var named = Set<String>()
     for field in view.children_of(s, node, FieldDef) {
-        let name = view.words(s, field).get(0) ?? Word(text: "", start: 0, end: 0)
+        let name = view.words(s, field).get(0) ?? continue
         if named.contains(name.text) {
             complain(
                 &d,
@@ -1112,7 +1112,7 @@ fn lower_function(d: inout Declarer, s: Syntax, node: NodeId, id: Int) {
     reading.generics.witnesses = witnesses
     d.world.fns[id].generics.witnesses = witnesses
     var defaults = List<NodeId?>()
-    d.world.fns[id].signature = lower_signature(&d, s, node, reading, false, &defaults)
+    d.world.fns[id].signature = lower_signature(&d, s, node, reading, None, &defaults)
     d.world.fns[id].defaults = defaults
     d.world.fns[id].body = view.child(s, node, Block)
 }
@@ -1158,22 +1158,22 @@ fn implement(d: inout Declarer, s: Syntax, node: NodeId, conformance: Int, id: I
     }
 }
 
+/// `receiver` is the parameter `Self` is in a requirement's own signature.
 fn lower_signature(
     d: inout Declarer,
     s: Syntax,
     node: NodeId,
     reading: Reading,
-    requirement: Bool,
+    receiver: Int?,
     defaults: inout List<NodeId?>,
 ) -> Signature {
     var params = List<Param>()
     if let Some(list) = view.child(s, node, ParamList) {
         for param in view.children_of(s, list, NodeKind.Param) {
-            params.push(lower_param(&d, s, param, reading, requirement, &defaults))
+            params.push(lower_param(&d, s, param, reading, receiver.is_some(), &defaults))
         }
     }
-    if requirement && !d.json {
-        let receiver = reading.generics.names.len() - 1
+    if let (Some(receiver), false) = (receiver, d.json) {
         let receives = match params.get(0) {
             Some(first) => {
                 match d.world.types.kind(first.ty) {
@@ -1324,7 +1324,14 @@ fn lower_interface(d: inout Declarer, s: Syntax, node: NodeId, id: Int) {
         requirements.push(
             Requirement(
                 name,
-                signature: lower_signature(&d, s, written, widened, true, &refused),
+                signature: lower_signature(
+                    &d,
+                    s,
+                    written,
+                    widened,
+                    Some(generics.names.len() - 1),
+                    &refused,
+                ),
                 start: view.start(s, written),
                 end: view.end(s, written),
             ),
@@ -1541,6 +1548,47 @@ fn conformed_interface(
             None
         }
     }
+}
+
+/// The type parameters a refused local function writes after `leading`, a repeated name its own.
+pub fn local_generics(
+    found: inout World,
+    s: Syntax,
+    node: NodeId,
+    leading: Generics,
+    module: Int,
+    solved: traits.Solved,
+    diagnostics: inout List<Diagnostic>,
+) -> Generics {
+    let offset = leading.names.len()
+    var generics = generics_of(s, node, leading.names, leading.bounds, true)
+    for at in offset..generics.names.len() {
+        if let Some(hidden) = leading.names.index_of(generics.names[at]) {
+            generics.names[hidden] = ""
+        }
+    }
+    var d = Declarer(
+        world: found,
+        units: [],
+        rows: [],
+        diagnostics: [[]],
+        checks: [[]],
+        at: 0,
+        json: false,
+        keyed: Map<ModuleKey, Int>(),
+        builtins: Set<String>(),
+    )
+    let reading = Reading(module, generics, now: Some(solved))
+    generics.witnesses = leading.witnesses
+    generics.witnesses.extend(interface_bounds(&d, s, node, offset, true, reading))
+    found = d.world
+    diagnostics.extend(d.diagnostics[0])
+    for check in d.checks[0] {
+        if let Some(refused) = unmet(&found, solved, module, check) {
+            diagnostics.push(refused)
+        }
+    }
+    generics
 }
 
 /// The interface bounds written on a declaration's type parameters, the first of them
@@ -1881,7 +1929,7 @@ fn resolve_uses(d: inout Declarer, s: Syntax, clause: NodeId, module: Int) -> Li
     resolve_paths(&d, paths, module)
 }
 
-fn effect_paths(s: Syntax, clause: NodeId) -> List<(List<String>, Int, Int)> {
+pub fn effect_paths(s: Syntax, clause: NodeId) -> List<(List<String>, Int, Int)> {
     view
         .children_of(s, clause, EffectPath)
         .map(
@@ -1901,7 +1949,7 @@ fn resolve_paths(
     resolve_effect_paths(&d.world, paths, module, &d.diagnostics[d.at])
 }
 
-fn resolve_effect_paths(
+pub fn resolve_effect_paths(
     world: inout World,
     paths: List<(List<String>, Int, Int)>,
     module: Int,
@@ -2024,25 +2072,17 @@ pub fn lower_written(
             found.types.nominal(world.option(found), [inner])
         }
         FnType => {
-            var arrow = -1
-            for at in view.tokens_of(s, node) {
-                if s.tokens.kinds[at] == Arrow {
-                    arrow = s.tokens.starts[at]
-                }
-            }
             var params = List<TypeId>()
-            var result = found.types.unit()
             for part in view.children(s, node) {
-                if !view.is_type(view.kind(s, part)) {
-                    continue
-                }
-                let ty = lower_written(&found, s, part, reading, &diagnostics, &checks)
-                if arrow >= 0 && view.start(s, part) > arrow {
-                    result = ty
-                } else {
-                    params.push(ty)
+                if view.is_type(view.kind(s, part)) {
+                    params.push(
+                        lower_written(&found, s, part, reading, &diagnostics, &checks),
+                    )
                 }
             }
+            let result =
+                if view.has_token(s, node, Arrow) { params.pop() } else { None }
+                    ?? found.types.unit()
             let row = match view.child(s, node, UsesClause) {
                 Some(clause) =>
                     Row.Uses(read_row(&found, s, clause, reading.module, &diagnostics))

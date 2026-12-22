@@ -288,21 +288,6 @@ impl MovedPaths {
         Ok(())
     }
 
-    /// `path` counted as moved after a refused move of it, so the refusal does not repeat.
-    pub(super) fn force(&mut self, budget: &dyn Budget, path: Path, at: Span) -> Result<()> {
-        for (moved, prior) in &mut self.entries {
-            budget.work(1)?;
-            if moved.len() <= path.as_slice().len()
-                && paths_overlap(budget, path.as_slice(), moved)?
-            {
-                prior.maybe = false;
-                return path.finish(budget);
-            }
-        }
-        self.remove_below(budget, path.as_slice())?;
-        self.insert(budget, path, at)
-    }
-
     fn skip_below(&self, budget: &dyn Budget, mut index: usize, prefix: &[u32]) -> Result<usize> {
         while let Some((path, _)) = self.entries.get(index) {
             budget.work(1)?;

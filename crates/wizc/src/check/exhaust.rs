@@ -210,6 +210,9 @@ impl<'world> Context<'world> {
             }
             Domain::Single => {
                 let ctor = Constructor::Product;
+                if !heads_cover(budget, workspace, rows, ctor)? {
+                    return self.run_missing(budget, workspace, rows, pattern, ty, ctor);
+                }
                 let field_types = self.field_types(budget, workspace, ty.head, ctor)?;
                 let specialized =
                     workspace.specialize_matrix(budget, rows, ctor, field_types.len)?;
@@ -242,49 +245,46 @@ impl<'world> Context<'world> {
         ty: TypeSeq<'world>,
         domain: FiniteDomain,
     ) -> Result<(), CompilerError> {
-        let mut missing = None;
         for index in 0..domain.len() {
             budget.work(1)?;
             let ctor = domain.ctor(budget, index)?;
-            let mut covered = false;
-            for row_index in 0..rows.len {
-                budget.work(1)?;
-                let row = workspace.matrix_rows.values[rows.start + row_index];
-                let head = workspace.pattern_seq(row).expect("a matrix head").head;
-                if head_covers(budget, workspace.pattern(head), ctor)? {
-                    covered = true;
-                    break;
-                }
-            }
-            budget.poll()?;
-            if !covered {
-                missing = Some(ctor);
-                break;
+            if !heads_cover(budget, workspace, rows, ctor)? {
+                return self.run_missing(budget, workspace, rows, pattern, ty, ctor);
             }
         }
-        if let Some(missing) = missing {
-            let default = workspace.default_matrix(budget, rows)?;
-            let arity = self.ctor_arity(budget, workspace.ty(ty.head), missing)?;
-            workspace.push_task(budget, || UsefulTask::Missing {
-                ty: ty.head,
-                ctor: missing,
-                arity,
-            })?;
-            workspace.push_task(budget, || UsefulTask::Eval {
-                rows: default,
-                patterns: pattern.tail,
-                types: ty.tail,
-            })
-        } else {
-            workspace.push_task(budget, || UsefulTask::TryFinite {
-                rows,
-                tail_patterns: pattern.tail,
-                tail_types: ty.tail,
-                ty: ty.head,
-                domain,
-                next: 0,
-            })
-        }
+        workspace.push_task(budget, || UsefulTask::TryFinite {
+            rows,
+            tail_patterns: pattern.tail,
+            tail_types: ty.tail,
+            ty: ty.head,
+            domain,
+            next: 0,
+        })
+    }
+
+    /// No row looks inside `missing`, so what it holds is not looked at either: a type refused for
+    /// containing itself would never end.
+    fn run_missing(
+        &self,
+        budget: &dyn Budget,
+        workspace: &mut Workspace<'world>,
+        rows: Segment,
+        pattern: PatternSeq,
+        ty: TypeSeq<'world>,
+        missing: Constructor<'world>,
+    ) -> Result<(), CompilerError> {
+        let default = workspace.default_matrix(budget, rows)?;
+        let arity = self.ctor_arity(budget, workspace.ty(ty.head), missing)?;
+        workspace.push_task(budget, || UsefulTask::Missing {
+            ty: ty.head,
+            ctor: missing,
+            arity,
+        })?;
+        workspace.push_task(budget, || UsefulTask::Eval {
+            rows: default,
+            patterns: pattern.tail,
+            types: ty.tail,
+        })
     }
 
     fn domain(&self, budget: &dyn Budget, ty: &Ty) -> Result<Domain, CompilerError> {
@@ -1116,6 +1116,24 @@ pub(super) fn check_match<'world>(
         Ok(()) => Ok(diagnostics.finish()),
         Err(error) => Err(reject_diagnostics(budget, diagnostics, error)),
     }
+}
+
+fn heads_cover(
+    budget: &dyn Budget,
+    workspace: &Workspace<'_>,
+    rows: Segment,
+    ctor: Constructor<'_>,
+) -> Result<bool, CompilerError> {
+    for index in 0..rows.len {
+        budget.work(1)?;
+        let row = workspace.matrix_rows.values[rows.start + index];
+        let head = workspace.pattern_seq(row).expect("a matrix head").head;
+        if head_covers(budget, workspace.pattern(head), ctor)? {
+            return Ok(true);
+        }
+    }
+    budget.poll()?;
+    Ok(false)
 }
 
 fn head_covers(

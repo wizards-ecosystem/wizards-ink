@@ -64,14 +64,6 @@ impl World {
         Ok(())
     }
 
-    pub(in crate::check) fn holds_resource_in(
-        &self,
-        budget: &dyn Budget,
-        ty: &Ty,
-    ) -> Result<bool, CompilerError> {
-        self.holds_resource_with_bounds_in(budget, ty, &[])
-    }
-
     /// Uses the closed bounds of the type's lexical owner.
     pub fn holds_resource_with_bounds(&self, ty: &Ty, bounds: &[TraitSet]) -> bool {
         ordinary(self.holds_resource_with(ty, bounds, &Ordinary))

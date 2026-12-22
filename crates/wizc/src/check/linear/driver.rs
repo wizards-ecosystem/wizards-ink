@@ -81,6 +81,12 @@ pub(super) enum Frame<'state> {
         args: &'state [ast::Arg],
         optional: bool,
     },
+    CallableField {
+        expr: ExprId,
+        base: ExprId,
+        name: Span,
+        optional: bool,
+    },
     IfThen {
         then_branch: ExprId,
         else_branch: Option<ExprId>,
@@ -241,6 +247,12 @@ impl<'budget> Walk<'budget> {
                     args,
                     optional,
                 } => self.start_method_arguments(expr, base, args, optional, &mut work)?,
+                Frame::CallableField {
+                    expr,
+                    base,
+                    name,
+                    optional,
+                } => self.read_callable_field(expr, base, name, optional)?,
                 Frame::IfThen {
                     then_branch,
                     else_branch,

@@ -49,20 +49,40 @@ pub fn under(s: Syntax, offset: Int) -> Under {
     let root = NodeId(index: s.written_nodes - 1)
     var pending = [(root, root)]
     while let Some((node, parent)) = pending.pop() {
-        let start = view.start(s, node)
-        let end = view.end(s, node)
+        // A tree the parser made for what is not there has no place, and stands for all its parent is.
+        let empty =
+            view.kind(s, node) == ErrorTree && view.start(s, node) == view.end(s, node)
+        let placed = if empty { parent } else { node }
+        let start = view.start(s, placed)
+        let end = view.end(s, placed)
         if offset < start || offset > end {
             continue
         }
         let written = Spot(node, form: Written, start, end)
-        if view.kind(s, node) == ErrorTree && holds_error(s, parent, node) {
-            if start != end {
-                found.expressions.push(written)
+        if empty {
+            if holds_error(s, parent, node) {
+                found.expressions.push(Spot(node: parent, form: Absent, start, end))
+            }
+            if is_pattern(s, parent, node) {
+                found.patterns.push(written)
             }
             continue
         }
+        if view.kind(s, node) == ErrorTree && holds_error(s, parent, node) {
+            found.expressions.push(written)
+            continue
+        }
+        let value = match view.kind(s, node) {
+            LetStmt | ConstItem => view.value_after(s, node, Eq)
+            _ => None
+        }
         for child in view.children(s, node) {
-            pending.push((child, node))
+            // A value that no `=` leads to is not read.
+            if value.is_none() || value == Some(child)
+                || !view.is_expression(view.kind(s, child))
+                || is_pattern(s, node, child) {
+                pending.push((child, node))
+            }
         }
         if start == end {
             continue

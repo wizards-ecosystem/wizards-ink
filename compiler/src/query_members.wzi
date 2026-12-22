@@ -11,6 +11,8 @@ import query_symbols
 import query_symbols.Bare
 import query_symbols.Meaning
 import query_symbols.Symbol
+import storage
+import token
 import token.TokenKind
 import tool_locations.Location
 import tree
@@ -101,7 +103,7 @@ fn member_access(syntax: Syntax, offset: Int) -> Access? {
         }
         end -= 1
     }
-    if end == low && end > 0 && tokens.kinds[end - 1] == TokenKind.Ident {
+    if end == low && end > 0 && is_word(syntax, end - 1) {
         end = before_trivia(syntax, end - 1)
     }
     if end < 2 {
@@ -118,6 +120,15 @@ fn member_access(syntax: Syntax, offset: Int) -> Access? {
         return None
     }
     Some(Access(receiver: previous - 1, operator, optional))
+}
+
+/// Whether a token is a name or a keyword, which a name cut short may read as.
+fn is_word(syntax: Syntax, at: Int) -> Bool {
+    let tokens = syntax.tokens
+    tokens.kinds[at] == TokenKind.Ident
+        || token
+            .keywords()
+            .contains_key(syntax.source[tokens.starts[at]..tokens.starts[at + 1]])
 }
 
 fn before_trivia(syntax: Syntax, before: Int) -> Int {
@@ -183,7 +194,10 @@ fn qualified_members(snapshot: Snapshot, cursor: Cursor, access: Access) -> json
                     )
                 }
                 return Some(
-                    query_symbols.json_symbols(snapshot, query_symbols.ordered(entries)),
+                    query_symbols.json_symbols(
+                        snapshot,
+                        query_symbols.ordered(found, entries),
+                    ),
                 )
             }
         }
@@ -345,7 +359,7 @@ fn receiver_members(
         typed.Owner.OfFunction(id) => Some(id)
         _ => None
     }
-    let root = mutable_root(snapshot, cursor.index, syntax, receiver.node)
+    let root = mutable_root(snapshot, cursor.index, syntax, receiver)
     let mutable = root.is_some() && !access.optional
     let place = if access.optional { None } else { place_type(&found, syntax, receiver) }
     var ty = receiver.ty
@@ -453,13 +467,16 @@ fn mutable_root(
     snapshot: Snapshot,
     index: Int,
     syntax: Syntax,
-    receiver: NodeId,
+    receiver: Receiver,
 ) -> Location? {
-    var node = receiver
+    var node = receiver.node
     loop {
         match view.kind(syntax, node) {
             NodeKind.NameExpr => {
                 let word = view.first_word(syntax, node) ?? return None
+                if !shares(syntax, receiver.body, node) {
+                    return None
+                }
                 let entries = query_symbols.bindings(
                     snapshot,
                     Cursor(index, offset: word.start),
@@ -480,6 +497,34 @@ fn mutable_root(
             _ => return None
         }
         node = view.children(syntax, node).get(0) ?? return None
+    }
+}
+
+/// Whether a name still reads the place it names: a closure that may outlive its body holds a copy.
+fn shares(syntax: Syntax, body: typed.Body, name: NodeId) -> Bool {
+    let row = typed.row(body, name) ?? return false
+    let frames = storage.frames(syntax, body)
+    var frame = frames[row]
+    match body.names[row] {
+        None => frame < 0
+        Some(typed.Resolution.LocalSlot(_)) => true
+        Some(typed.Resolution.CaptureIndex(index)) => {
+            var at = index
+            loop {
+                let closure = body.closures[frame] ?? return false
+                if closure.escaping {
+                    return false
+                }
+                match closure.captures.get(at) ?? return false {
+                    typed.Capture.CapturesSlot(_) => return true
+                    typed.Capture.CapturesCapture(outer) => {
+                        at = outer
+                        frame = frames[frame]
+                    }
+                }
+            }
+        }
+        _ => false
     }
 }
 
