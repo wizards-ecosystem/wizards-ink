@@ -88,7 +88,6 @@ pub fn canonical(
     if names_to_change.len() == 0 {
         return Ok(Canonical(after: snapshot, moved))
     }
-    try rename_check.ready(snapshot)
     let compared = names_to_change.len() * occurrences.len()
     try query_accounting.charge(&request, 3 * compared, 0)
     let edits = try collect_batch_edits(snapshot, occurrences, names_to_change)
@@ -170,7 +169,6 @@ pub fn at(
     if snapshot.modules[cursor.index].key.package != "" {
         return Err("not-renamable: the selected name has no writable declaration")
     }
-    try rename_check.ready(snapshot)
     let occurrences = rename_index.collect(snapshot)
     let (id, class) =
         selection(occurrences, cursor)

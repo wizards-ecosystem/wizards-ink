@@ -4,6 +4,7 @@ import linear.Ownership
 import query_authority
 import query_accounting
 import query_accounting.Request
+import query_cursor
 import query_facts
 import query_facts.Cursor
 import query_facts.Hole
@@ -13,11 +14,13 @@ import query_symbols.Meaning
 import query_symbols.Symbol
 import tool_json
 import tool_locations
+import tree.NodeKind
 import typed
 import types
 import types.Type
 import types.TypeId
 import types.Types
+import view
 import world
 import world.World
 
@@ -204,10 +207,22 @@ fn contextual(
         typed.Owner.OfFunction(id) => Some(id)
         _ => None
     }
-    let summary = match result.hole.owner {
-        typed.Owner.OfFunction(id) => snapshot.analysis.effects.functions.get(id)
-        typed.Owner.OfTest(id) => snapshot.analysis.effects.tests.get(id)
-        typed.Owner.OfConstant(_) => None
+    let syntax = snapshot.modules[index].outlined.syntax
+    let found = snapshot.analysis.program.world
+    let (body, facts) = match result.hole.owner {
+        typed.Owner.OfFunction(id) =>
+            (found.fns[id].body, snapshot.analysis.effects.functions.get(id))
+        typed.Owner.OfTest(id) =>
+            (
+                view.child(syntax, found.tests[id].node, NodeKind.Block),
+                snapshot.analysis.effects.tests.get(id),
+            )
+        typed.Owner.OfConstant(_) => (None, None)
+    }
+    let summary = match body {
+        Some(block) if query_cursor.inside_body(syntax, block, result.hole.at.start) =>
+            facts
+        _ => None
     }
     let in_body = summary.is_some()
     let authority = match summary {

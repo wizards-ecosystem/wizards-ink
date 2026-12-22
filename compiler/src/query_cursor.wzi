@@ -37,6 +37,13 @@ pub struct Under {
     calls: List<Called>
 }
 
+/// Whether an offset is within a body's braces, or at the end of a body the file cuts short.
+pub fn inside_body(s: Syntax, body: NodeId, offset: Int) -> Bool {
+    let end = view.end(s, body)
+    let unclosed = end > 0 && end == s.source.len() && s.source[end - 1] != 0x7d
+    view.start(s, body) < offset && (offset < end || offset == end && unclosed)
+}
+
 pub fn under(s: Syntax, offset: Int) -> Under {
     var found = Under(expressions: [], patterns: [], calls: [])
     let root = NodeId(index: s.written_nodes - 1)

@@ -405,7 +405,10 @@ pub fn definition(snapshot: Snapshot, cursor: Cursor) -> Location? {
             Some(typed.Resolution.VariantRef(id, _)) => type_location(snapshot, id)
         Some(typed.Resolution.ConstantRef(id)) => {
             let def = snapshot.analysis.program.world.consts[id]
-            let (syntax, node) = item_at(snapshot, def.module, def.start) ?? return None
+            let (syntax, node) = match item_at(snapshot, def.module, def.start) {
+                Some(found) => found
+                None => return located(snapshot, def.module, def.start, def.end)
+            }
             for word in view.words(syntax, node) {
                 if word.text == def.name {
                     return located(snapshot, def.module, word.start, word.end)
