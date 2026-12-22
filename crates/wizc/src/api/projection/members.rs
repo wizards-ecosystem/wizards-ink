@@ -71,7 +71,13 @@ impl Projection<'_, '_> {
         let mut output = Vec::new();
         let mut output_capacity = 0;
         for (id, _) in &found {
-            push_slot(meter, &mut output, &mut output_capacity, *id)?;
+            // The closure a `spawn` wraps its body in is nobody's expression.
+            let wrapped = output.last().is_some_and(
+                |last| matches!(module.expr(*last).kind, ast::ExprKind::Spawn(body) if body == *id),
+            );
+            if !wrapped {
+                push_slot(meter, &mut output, &mut output_capacity, *id)?;
+            }
         }
         retire_scalar_collection(meter, &found)?;
         meter.poll()?;
