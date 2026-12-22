@@ -703,7 +703,8 @@ type, whoever wrote the image. Generic bodies are typed once over their type par
 call, builtin call and construction by instantiation, one matcher binding the callee's variables
 from the arguments; an annotation only instantiates what the operands leave unbound. No type is
 within another but `Never` and a closure within its own function type, and an `inout` place's type
-equals its parameter's. Every write is typed: path writes, tuple leaves, capture stores, closure
+equals its parameter's. A register that holds a closure and is lent whole counts as that function type, and
+has it after the call. Every write is typed: path writes, tuple leaves, capture stores, closure
 captures, map keys, arguments and writebacks; a cell keeps one type. A dictionary has a type, built
 by `Dictionary` from the conformance table, and a bound call takes its requirement's types at the
 dictionary's arguments, each arm checked once against its conformance. Iteration requires a

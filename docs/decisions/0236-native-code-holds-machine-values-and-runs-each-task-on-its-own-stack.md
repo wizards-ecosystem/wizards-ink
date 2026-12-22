@@ -243,6 +243,14 @@ value of exactly the type the typing gives it, whoever wrote the image.
 - *Bounds.* Type nesting is at most 128, type parameter counts at most 256, instantiation and matching
   visit each table entry once, so verification is linear in the image.
 
+**Amended 2026-12-22 (item 2, order).** A register whose closure type comes from a `fn` literal can be
+lent to an `inout` parameter of that closure's signature. The rule that an inout place's type equals its
+parameter's refused the valid program
+`var step: fn() uses io = fn() { print("a") }` followed by `swap(&step)`, in both compilers. For the call,
+a register lent whole counts as the function type of its closure's signature, and it has that type
+afterwards, because the callee may have written any function value of that type there. A part of a value
+and a cell keep the equality, since neither can have a closure type.
+
 The verifier proves this in one forward pass per body; in test and fuzz builds the VM checks every
 register an instruction writes against its type, as WebAssembly engines fuzz validators against
 interpreters. A frame may say no path reaches it; the verifier checks every other instruction. The

@@ -34,6 +34,7 @@ enum Touch {
     EmptiesRegister(Int)
     /// The local root of the root or place at the offset ends its value.
     EmptiesRoot(Int)
+    WidensLent(Int)
     WritesRegister(Int)
     WritesRoot(Int)
     /// The operand at the offset moves a whole local out.
@@ -170,6 +171,9 @@ fn touches(row: instructions.Instruction, offsets: List<Int>) -> List<Touch> {
                 }
             }
         }
+    }
+    if let OfCall(callee) = row.result {
+        found.push(WidensLent(offsets[callee + 3]))
     }
     // Stage 0's `assigned_reg`: these step their own register in place.
     if row.name == "IncrementInt" || row.name == "IterAdvance" {
@@ -618,6 +622,9 @@ fn step(
     let narrows = w.annotated
     for touch in w.touches[row] {
         empty(w, b, at, touch, &state)
+        if let WidensLent(offset) = touch {
+            widen_lent(&w, b.words[at + offset], &state)
+        }
     }
     if result > 0 {
         for touch in w.touches[row] {
@@ -683,7 +690,22 @@ fn empty(w: Walk, b: Body, at: Int, touch: Touch, state: inout List<Int>) {
                 set(&state, reg, 0)
             }
         }
-        WritesRegister(_) | WritesRoot(_) | AssignsPlace(_, _) => {}
+        WritesRegister(_) | WritesRoot(_) | AssignsPlace(_, _) | WidensLent(_) => {}
+    }
+}
+
+/// A callee may write any function value into the place it was lent.
+fn widen_lent(w: inout Walk, writebacks: Int, state: inout List<Int>) {
+    for writeback in w.program.writebacks.items[writebacks] {
+        let place = writeback.source.place
+        if let (Local(reg), 0) = (
+            place.root,
+            w.program.paths.items[place.path.index].len(),
+        ) {
+            if let Some(ty) = held(state, reg.index) {
+                state[reg.index] = owned(widen(&w, ty))
+            }
+        }
     }
 }
 
@@ -1085,7 +1107,8 @@ fn call_result(
         var argument = held(state, start + slot)
         for writeback in seated {
             if writeback.param == slot {
-                argument = Some(operand_type(&w, b, writeback.source, state, true) / 4)
+                let lent = operand_type(&w, b, writeback.source, state, true) / 4
+                argument = Some(widen(&w, lent))
                 break
             }
         }
