@@ -191,6 +191,12 @@ impl<'meter, 'db> Dependencies<'meter, 'db> {
 }
 
 impl Lowerer<'_, '_, '_> {
+    /// A node's span, or `around` for a node that holds no token: what could not be read there is still found inside what holds it.
+    pub(super) fn span_within(&self, node: NodeId, around: Span) -> Result<Span, CompilerError> {
+        let span = self.span(node)?;
+        Ok(if span.is_empty() { around } else { span })
+    }
+
     pub(super) fn walk_node(&mut self, role: Role, node: NodeId) -> Result<Built, CompilerError> {
         self.walk(Input::new(self.meter, role, Some(node), self.span(node)?)?)
     }
@@ -329,7 +335,7 @@ impl Lowerer<'_, '_, '_> {
     }
 
     fn dependencies(&self, input: Input, node: NodeId) -> Result<Vec<Input>, CompilerError> {
-        let mut inputs = Dependencies::new(self.meter, self.span(node)?);
+        let mut inputs = Dependencies::new(self.meter, self.span_within(node, input.span)?);
         match input.role {
             Role::Expr => return self.expr_dependencies(node),
             Role::Pat => match self.kind(node)? {
@@ -369,7 +375,7 @@ impl Lowerer<'_, '_, '_> {
                 inputs.add_at(
                     Role::Expr,
                     self.expr_children(target)?.first().copied(),
-                    self.span(target)?,
+                    self.span_within(target, inputs.span)?,
                 )?;
             }
             Role::ClosureParams => {

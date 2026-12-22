@@ -632,7 +632,7 @@ fn visit(r: Reading, w: inout Walk, node: NodeId) {
     }
     if let Some(call) = body.calls[row] {
         called(r, &w, node, frame, call)
-    } else if matches_unknown(view.kind(s, node)) {
+    } else if body.broken[row] || matches_unknown(view.kind(s, node)) {
         absorb(&w, frame, incomplete())
     }
     let found = if body.closures[row].is_some() {

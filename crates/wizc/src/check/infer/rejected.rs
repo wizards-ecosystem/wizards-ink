@@ -19,6 +19,8 @@ pub(super) struct RejectedFrame {
     pub(super) conversions: usize,
     pub(super) row_checks: usize,
     pub(super) audit: usize,
+    pub(super) holes_found: usize,
+    pub(super) hole_roots: usize,
     pub(super) const_mode: bool,
     pub(super) scope_depth: u32,
 }
@@ -35,6 +37,7 @@ impl Checker<'_> {
             let check = self.row_checks.pop().expect("a rejected-body row check");
             self.settle_row_check(&check)?;
         }
+        self.settle_hole_owed(frame.holes_found, frame.hole_roots)?;
         for index in frame.audit..self.audit.len() {
             self.budget.work(1)?;
             let (span, ty) = &self.audit[index];

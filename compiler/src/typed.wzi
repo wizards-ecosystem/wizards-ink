@@ -149,6 +149,8 @@ pub struct Body {
     owed: List<Bool>
     /// Dispatch cannot occur because the selecting argument never produces a value.
     unreached: List<Bool>
+    /// Whether something the grammar wants there was not written or could not be read.
+    broken: List<Bool>
     /// Each typed hole's node and its expected type in the definition's own vocabulary.
     holes: Map<Int, Hole>
     /// What each name read as a value resolved to.
@@ -191,6 +193,7 @@ pub fn empty(owner: Owner, module: Int, first: Int, root: NodeId) -> Body {
         flattened: no,
         owed: no,
         unreached: no,
+        broken: no,
         holes: Map<Int, Hole>(),
         names: nothing.map(fn(_) { None }),
         calls: nothing.map(fn(_) { None }),

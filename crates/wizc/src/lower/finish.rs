@@ -33,10 +33,10 @@ impl Lowerer<'_, '_, '_> {
         mut children: std::vec::Drain<'_, Built>,
     ) -> Result<Built, CompilerError> {
         let node = input.node.expect("a present node has a finish step");
-        let span = self.span(node)?;
+        let span = self.span_within(node, input.span)?;
         self.meter.nodes(1)?;
         Ok(match input.role {
-            Role::Expr => Built::Expr(self.finish_expr(node, children)?),
+            Role::Expr => Built::Expr(self.finish_expr(node, span, children)?),
             Role::Pat => Built::Pat(self.finish_pattern(node, span, children)?),
             Role::Block => Built::Block(self.finish_block(children)?),
             Role::Stmt { cut_short } => {
@@ -130,9 +130,9 @@ impl Lowerer<'_, '_, '_> {
     fn finish_expr(
         &mut self,
         node: NodeId,
+        span: Span,
         mut children: std::vec::Drain<'_, Built>,
     ) -> Result<ExprId, CompilerError> {
-        let span = self.span(node)?;
         let kind = match self.kind(node)? {
             N::NameExpr => self
                 .first_ident(node)?

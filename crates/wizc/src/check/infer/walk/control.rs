@@ -575,6 +575,8 @@ impl Walk<'_> {
                 conversions: checker.conversions.len(),
                 row_checks: checker.row_checks.len(),
                 audit: checker.audit.len(),
+                holes_found: checker.holes_found.len(),
+                hole_roots: checker.hole_roots.len(),
                 const_mode: std::mem::replace(&mut checker.const_mode, false),
                 scope_depth: std::mem::replace(&mut checker.scope_depth, 0),
             })?;
