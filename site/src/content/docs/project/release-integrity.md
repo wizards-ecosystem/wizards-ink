@@ -13,11 +13,11 @@ is written to produce.
 
 ## What a release contains
 
-| File | What it is |
-| --- | --- |
-| `wzi-VERSION-TARGET.tar.gz` | The toolchain for an x86-64 Linux target, described in [release archives](../../learn/release-archive/) |
-| `wizzy-language-skill-VERSION.zip`       | The agent skill                                                                                          |
-| `SHA256SUMS`                             | One line per other file: its SHA-256 digest in lowercase hexadecimal, two spaces, its name               |
+| File                               | What it is                                                                                              |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `wzi-VERSION-TARGET.tar.gz`        | The toolchain for an x86-64 Linux target, described in [release archives](../../learn/release-archive/) |
+| `wizzy-language-skill-VERSION.zip` | The agent skill                                                                                         |
+| `SHA256SUMS`                       | One line per other file: its SHA-256 digest in lowercase hexadecimal, two spaces, its name              |
 
 `VERSION` is the toolchain's version without the tag's `v`, and `TARGET` is one of the
 two targets on [Downloads](../../downloads/). The release workflow attests every file in the
