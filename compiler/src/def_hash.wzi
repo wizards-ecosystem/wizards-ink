@@ -158,12 +158,10 @@ fn qualified_type(found: World, names: List<String>, ty: TypeId) -> String {
 }
 
 fn qualified(found: World, module: Int, name: String) -> String {
-    if module == found.prelude {
-        return "<prelude>.{name}"
-    }
     match found.modules.get(module) {
         Some(home) if home.name != "" => "{home.name}.{name}"
-        _ => name
+        Some(_) => name
+        None => "std.{name}"
     }
 }
 

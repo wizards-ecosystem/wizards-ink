@@ -177,14 +177,7 @@ fn source_pair(
 }
 
 fn source_label(module: Module) -> (String, String) {
-    let name = resolve.qualified(module.key)
-    if module.key.package != "std" {
-        (name, module.path)
-    } else if module.key.name == "prelude" {
-        ("<prelude>", "<prelude>")
-    } else {
-        (name, "<{name}>")
-    }
+    (resolve.qualified(module.key), module.path)
 }
 
 fn selected(snapshot: Snapshot, index: Int, offset: Int) -> Int? {
