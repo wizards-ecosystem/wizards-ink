@@ -912,27 +912,18 @@ impl<'budget> Walk<'budget> {
 
     /// A local lent to an `inout` parameter may hold whatever the callee writes back: it fits the row the two share.
     pub(super) fn lend_slot(&mut self, expr: ExprId) -> Result<(), CompilerError> {
-        let tables = self.tables;
-        self.budget.lookup(8)?;
-        let (Some(resolution), Some(Ty::Fn(_, _, row))) = (
-            tables.name_resolutions.get(&expr).copied(),
-            tables.expr_tys.get(&expr),
-        ) else {
-            return Ok(());
-        };
-        let slot = match resolution {
-            NameRes::Local(slot) => Some((self.scopes.len() - 1, slot)),
-            NameRes::Capture(index) => self.resolve_capture(self.scopes.len() - 1, index)?,
+        self.budget.lookup(4)?;
+        let slot = match self.tables.name_resolutions.get(&expr).copied() {
+            Some(NameRes::Local(slot)) => Some((self.scopes.len() - 1, slot)),
+            Some(NameRes::Capture(index)) => {
+                self.resolve_capture(self.scopes.len() - 1, index)?
+            }
             _ => None,
         };
-        let Some((scope, slot)) = slot else {
-            return Ok(());
-        };
-        let written = self.row_summary(row)?;
-        self.budget.work(1)?;
-        let key = (self.scopes[scope].body, slot);
-        self.slots_grew |= self.slots.absorb_in(self.budget, key, &written)?;
-        retire_effects(self.budget, written)
+        match slot {
+            Some((scope, slot)) => self.absorb_slot_row(scope, slot),
+            None => Ok(()),
+        }
     }
 
     /// A slot no `let` bound, such as an `inout` parameter's, may still hold what it came with once it is assigned.
@@ -941,10 +932,16 @@ impl<'budget> Walk<'budget> {
         if self.slots.effects_in(self.budget, &key)?.is_some() {
             return Ok(());
         }
+        self.absorb_slot_row(scope, slot)
+    }
+
+    fn absorb_slot_row(&mut self, scope: usize, slot: u32) -> Result<(), CompilerError> {
         let Some(row) = self.slot_row(scope, slot)? else {
             return Ok(());
         };
         let held = self.row_summary(&row)?;
+        self.budget.work(1)?;
+        let key = (self.scopes[scope].body, slot);
         self.slots_grew |= self.slots.absorb_in(self.budget, key, &held)?;
         retire_effects(self.budget, held)
     }

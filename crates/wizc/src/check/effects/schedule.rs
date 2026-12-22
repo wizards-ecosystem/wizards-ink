@@ -199,21 +199,20 @@ impl<'budget> Walk<'budget> {
                 pending.push(|| Step::Structural(expr, position))?;
                 pending.push_value(*base)?;
             }
-            ExprKind::Index { base, index } => {
+            ExprKind::Index {
+                base: lhs,
+                index: rhs,
+            }
+            | ExprKind::Binary { lhs, rhs, .. } => {
                 pending.push(|| Step::Structural(expr, position))?;
-                pending.push_value(*index)?;
-                pending.push_value(*base)?;
+                pending.push_value(*rhs)?;
+                pending.push_value(*lhs)?;
             }
             ExprKind::Range { start, end, .. } => {
                 pending.push_value(*end)?;
                 pending.push_value(*start)?;
             }
             ExprKind::Unary { operand, .. } => pending.push_value(*operand)?,
-            ExprKind::Binary { lhs, rhs, .. } => {
-                pending.push(|| Step::Structural(expr, position))?;
-                pending.push_value(*rhs)?;
-                pending.push_value(*lhs)?;
-            }
             ExprKind::Chain { operands, .. } => {
                 for operand in operands.iter().rev() {
                     self.budget.work(1)?;
