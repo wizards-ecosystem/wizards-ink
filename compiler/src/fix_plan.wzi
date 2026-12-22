@@ -162,7 +162,7 @@ pub fn make(
         current = canonical.after
         moved = canonical.moved
     }
-    try safe(opened, current, complete)
+    try safe(opened, current, &request)
     var changes = List<Change>()
     var withheld = List<Withheld>()
     var touched = Set<Int>()
@@ -243,7 +243,11 @@ fn fixable(snapshot: Snapshot, index: Int) -> List<Diagnostic> {
     )
 }
 
-fn safe(before: Snapshot, after: Snapshot, complete: Bool) -> Result<(), Refusal> {
+fn safe(
+    before: Snapshot,
+    after: Snapshot,
+    request: inout Request,
+) -> Result<(), Refusal> {
     for index in 0..after.count {
         let module = after.modules[index]
         if module.key.package == ""
@@ -264,21 +268,16 @@ fn safe(before: Snapshot, after: Snapshot, complete: Bool) -> Result<(), Refusal
             continue
         }
         let issues = diagnostics.ordered(after.analysis.issues[index])
-        if complete && issues.any(fn(issue) { issue.code == "noncanonical-name" }) {
-            return Err(
-                refused(
-                    "not-renamable",
-                    "the noncanonical name in {module.path} has no safe canonical spelling. Nothing was written.",
-                ),
-            )
-        }
         let errors = issues.filter(fn(issue) { !issue.warning })
         if errors.len() == 0 {
             continue
         }
         let old = fix_carried.tokens(before.modules[index].outlined)
         let new = fix_carried.tokens(module.outlined)
-        let kept = fix_carried.kept_from(old, new)
+        let kept = match fix_carried.kept_from(old, new, &request) {
+            Ok(kept) => kept
+            Err(why) => return Err(refused("fix-left-an-error", why))
+        }
         var known = Set<(String, Int?)>()
         for issue in before.analysis.issues[index] {
             if !issue.warning {
