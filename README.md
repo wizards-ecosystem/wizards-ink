@@ -84,15 +84,16 @@ another directory, `try` returns `NotFound("examples/site")` and the audit still
 
 ## Status
 
-Wizzy is experimental, source-only and not for production use. [STATUS.md](STATUS.md) states
+Wizzy is experimental and not for production use. [STATUS.md](STATUS.md) states
 what works today, where it stops and the evidence for each; [ROADMAP.md](ROADMAP.md#program-map)
 says what comes next.
 
 ## Install and run
 
-No release has been published yet and the crates.io `wzi` is an empty placeholder, so build
-from the checkout. You need Git, [rustup](https://rustup.rs/) and a system linker
-([installation](site/src/content/docs/learn/installation.md)):
+Published toolchains, for x86-64 Linux only, are on
+[GitHub Releases](https://github.com/wizards-ecosystem/wizards-ink/releases). Where that page lists
+none, or on another system, build from the checkout. You need Git, [rustup](https://rustup.rs/)
+and a system linker ([installation](site/src/content/docs/learn/installation.md)):
 
 ```sh
 git clone https://github.com/wizards-ecosystem/wizards-ink

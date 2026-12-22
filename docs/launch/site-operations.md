@@ -46,8 +46,10 @@ further routing change, including the `www` redirect, before making it.
 
 1. Dispatch the manual release workflow at C with the intended tag. Download
    `release-rehearsal-v<version>` and `wizzy-site-preview` from that run.
-2. Complete the installation and agent rehearsals using those exact archives. Retain
-   the original `dist/SHA256SUMS` and `candidate-build.json` with the evidence in E.
+2. Complete the installation and agent rehearsals using those exact archives, and run
+   `python3 scripts/verify.py bootstrap --out <new-directory>` at C from a clean checkout on
+   x86-64 Linux. Retain the original `dist/SHA256SUMS`, `candidate-build.json` and the
+   bootstrap's `manifest.json` with the evidence in E.
    Review the prompts, transcripts, project snapshots, and graders before pushing E.
 3. From a clean checkout at C, upload the downloaded `wizzy-site-preview` directory
    with the Wrangler upload command below and a candidate message. Run the preview
@@ -63,8 +65,9 @@ further routing change, including the `www` redirect, before making it.
    as required reviewer and disable administrator bypass when available. Require review
    for the `release` environment used by crates.io Trusted Publishing.
 2. Set `WIZZY_AGENT_EVIDENCE_COMMIT` to the full SHA of E. Verify that E binds the tag
-   to C and to the exact rehearsal archives.
-3. Push the signed tag at C. GitHub compares the complete rebuilt native and skill
+   to C, to the exact rehearsal archives and to the bootstrap of C.
+3. Make the repository public if it is not: a release tag pushed while it is private fails in
+   the first job. Push the signed tag at C. GitHub compares the complete rebuilt native and skill
    archive set with the rehearsal manifest before public attestation and publication.
    Review and approve the `approve-site` job after the GitHub Release and crates.io
    jobs finish and the candidate preview passes. This job attests and retains

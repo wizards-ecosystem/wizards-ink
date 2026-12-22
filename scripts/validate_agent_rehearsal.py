@@ -65,7 +65,7 @@ def case_config(cases: dict, levels: list[str], tasks: Path) -> tuple[dict, dict
     return {item["id"]: item for item in selected}, {item["id"]: item for item in triggers}
 
 
-def validate_record(record_path: Path, version: str, commit: str, cases_path: Path,
+def validate_record(record_path: Path, version: str, commit: str, checkout: Path,
                     levels: list[str], skill_sha256: str, repository: str) -> dict:
     parse_version(version)
     require(COMMIT.fullmatch(commit), "release commit is not a full lowercase SHA")
@@ -80,10 +80,11 @@ def validate_record(record_path: Path, version: str, commit: str, cases_path: Pa
     require(release.get("compilerSha") == commit, "compiler SHA does not match release commit")
     require(release.get("skillSha") == commit, "skill SHA does not match release commit")
     require(release.get("languageLevels") == levels, "language levels do not match release inputs")
+    cases_path = checkout / "evals/agents/cases.json"
     require(record.get("casesSha256") == digest(cases_path), "trusted cases digest mismatch")
     correctness_config, trigger_config = case_config(read_json(cases_path), levels, cases_path.parent / "tasks")
     evidence = Evidence(record_path.parent, record.get("files"))
-    candidate = retained_candidate(record, evidence, version, commit, levels, repository, skill_sha256)
+    candidate = retained_candidate(record, evidence, version, commit, levels, repository, skill_sha256, checkout)
     hosts = record.get("hosts", [])
     require(len(hosts) == 2 and {item.get("name") for item in hosts} == HOSTS, "record must identify distinct Codex and Claude Code hosts")
     for host in hosts:
@@ -95,6 +96,7 @@ def validate_record(record_path: Path, version: str, commit: str, cases_path: Pa
         require(text(identity) and identity not in toolchains, "missing or repeated toolchain identity")
         compiler_hash = toolchain.get("compilerSha256")
         require(isinstance(compiler_hash, str) and SHA256.fullmatch(compiler_hash), "invalid compiler digest")
+        require(compiler_hash == candidate["compilerSha256"], "the rehearsed compiler is not the one the bootstrap manifest reproduced")
         require(toolchain.get("skillArchiveSha256") == skill_sha256, "skill archive differs from trusted source packaging")
         archive = toolchain.get("candidateArchive")
         require(isinstance(archive, str) and archive.startswith(f"wzi-{version}-")
@@ -204,7 +206,8 @@ def main() -> None:
             "trusted skill source contains untracked payloads")
     result = {"schemaVersion": 1, "sourceCommit": arguments.commit, "version": arguments.version,
               "evidenceCommit": None, "archiveSha256": None, "status": "not-required-unverified",
-              "expectedArtifacts": None, "candidateWorkflow": None}
+              "expectedArtifacts": None, "candidateWorkflow": None,
+              "bootstrapManifestSha256": None, "compilerSha256": None}
     if arguments.evidence_commit:
         require(COMMIT.fullmatch(arguments.evidence_commit), "evidence commit must be a full lowercase SHA")
         require(arguments.evidence_commit != arguments.commit, "evidence must be retained after the source commit")
@@ -218,7 +221,7 @@ def main() -> None:
             build_skill_archive(arguments.repository / "crates/wzi/skill", skill,
                                 arguments.version, arguments.levels, arguments.commit)
             candidate = validate_record(record, arguments.version, arguments.commit,
-                                        arguments.repository / "evals/agents/cases.json", arguments.levels,
+                                        arguments.repository, arguments.levels,
                                         digest(skill), arguments.release_repository)
             result.update(candidate)
             result.update(evidenceCommit=arguments.evidence_commit, status="verified",

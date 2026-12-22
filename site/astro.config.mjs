@@ -166,7 +166,7 @@ export default defineConfig({
             { slug: "learn/writing-wizzy" },
             { slug: "learn/installation" },
             { slug: "learn/release-archive" },
-            ...(publicDocs ? [{ slug: "downloads" }] : []),
+            ...(indexable ? [{ slug: "downloads" }] : []),
             { slug: "learn/first-project" },
           ],
         },

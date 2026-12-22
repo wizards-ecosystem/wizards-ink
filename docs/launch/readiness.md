@@ -192,7 +192,10 @@ are separate from M0–M5 and do not gate this release.
 - [ ] The production compiler and the first-party tools are written in Wizzy
   ([ADR-0127](../decisions/0127-self-hosting-closes-the-compiler-not-the-runtime.md)).
 - [ ] Stage 0 builds A, A builds B, B builds C, and B and C match after only explicitly
-  normalized metadata, from a clean machine.
+  normalized metadata, from a clean machine. The `manifest.json` that `verify.py bootstrap` wrote
+  at the candidate is retained with the [agent evidence](../../evals/agents/README.md), and the tag
+  workflow refuses a release without it, with one for another commit, or with a compiler it does
+  not name.
 - [ ] Patch-level source compatibility and the preview language-transition policy are
   executable: a manifest language level, a toolchain pin, the old-level parser and
   checker mode, and `wzi fix` migrations, rehearsed on the self-hosted compiler
@@ -242,7 +245,9 @@ are separate from M0–M5 and do not gate this release.
 - [ ] A clean-machine install succeeds without repository-specific state. Uninstall and
   upgrade instructions exist.
 - [ ] The supported platform table reflects systems exercised by CI and release smoke
-  tests. Targets built but not executed are labelled as such.
+  tests. Targets built but not executed are labelled as such. The first preview offers x86-64
+  Linux only, GNU and musl, and says that nothing exists for Arm64 Linux, macOS or Windows
+  ([ADR-0244](../decisions/0244-the-first-preview-offers-x86-64-linux-only.md)).
 - [ ] Versioning and compatibility policy explain the pre-1.0 stability boundary, the
   language level, bytecode/image compatibility, package metadata compatibility, and
   security-fix path.
@@ -267,8 +272,7 @@ Visibility follows the checklist of [ADR-0235](../decisions/0235-the-repository-
 - [ ] The owner has inspected the retained synthetic agent tasks and approved publication
   of their prompts, transcripts, project snapshots, and graders before they are pushed.
   Evidence branches share the repository's visibility.
-- [ ] The repository description, topics, and homepage are set in the same session
-  (outlets.md).
+- [ ] The repository description, topics, and homepage are set in the same session.
 
 ### Package and authority path
 
@@ -360,8 +364,8 @@ Beat 1 is the first public announcement, made at Gate 2
 (news beats). These items improve conversion and trust but may ship shortly after launch if the absence is
 prominent and the core path is still excellent:
 
-- [ ] Native artifacts are exercised on Linux, macOS, and Windows rather than merely
-  compiled.
+- [ ] Native artifacts exist for macOS and Windows and are exercised there. The first preview has
+  none ([ADR-0244](../decisions/0244-the-first-preview-offers-x86-64-linux-only.md)).
 - [ ] The source-bound benchmark record is repeated on at least Linux and macOS, with no
   cross-machine aggregation and all raw records retained.
 - [ ] A browser playground or hermetic container runs the language tour without local
@@ -432,8 +436,8 @@ commit, the owner of the milestone must review:
 
 1. the relevant readiness boxes;
 2. the matching row in [claims.md](claims.md);
-3. the corresponding plan in news-beats.md; and
-4. any route in outlets.md whose evidence has aged past 30 days.
+3. the corresponding plan in the maintainer's private news beats; and
+4. any route in the maintainer's private outlet list whose evidence has aged past 30 days.
 
 Before Beat 1, the public-docs owner refreshes all HEAD-sensitive statements after the
 final engineering batch. Before any later beat, the release owner records a new

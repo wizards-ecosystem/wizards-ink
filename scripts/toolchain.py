@@ -96,18 +96,22 @@ def toolchain_file(executable: Path) -> str:
     return "".join(f"{line}\n" for line in lines)
 
 
-def stage_library(library: Path, executable: Path) -> None:
-    standard = library / "std"
-    standard.mkdir(parents=True)
-    sources = ROOT / "crates" / "wizc" / "src"
-    tables = ROOT / "crates" / "wizir" / "src"
-    for path in (
+def standard_sources(root: Path) -> tuple[Path, ...]:
+    sources = root / "crates" / "wizc" / "src"
+    tables = root / "crates" / "wizir" / "src"
+    return (
         sources / "prelude.wzi",
         *sorted((sources / "standard").glob("*.wzi")),
         sources / "standard" / "explanations.md",
         tables / "language.toml",
         tables / "instructions.toml",
-    ):
+    )
+
+
+def stage_library(library: Path, executable: Path) -> None:
+    standard = library / "std"
+    standard.mkdir(parents=True)
+    for path in standard_sources(ROOT):
         shutil.copy2(path, standard)
     (library / "toolchain.toml").write_text(toolchain_file(executable), encoding="utf-8")
 

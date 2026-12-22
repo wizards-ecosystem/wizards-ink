@@ -77,6 +77,13 @@ export function documentationIdentity(env = process.env) {
   return { version, languageLevel, sourceCommit, released };
 }
 
+export function releaseStatus(env = process.env) {
+  const { released, version } = documentationIdentity(env);
+  return released
+    ? `Wizzy ${version} is an experimental preview release, not for production use.`
+    : "No release has been published yet. Until one is, build Wizzy from source.";
+}
+
 // Major social crawlers do not render SVG previews.
 export function socialCard(indexable) {
   return indexable
