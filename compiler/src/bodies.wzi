@@ -6584,12 +6584,16 @@ fn dot_call(
         let option = option_of(&c, receiver)
         expect(&c, base, base_ty, option, "`?.` needs an Option, and this")
     }
+    if is_never(&c, receiver) {
+        ignored(&c, args)
+        return never(&c)
+    }
     var tiers = dot_tiers(&c, member.text, receiver)
     let winner = first_matching_tier(tiers)
     let unpicked = winner.is_none() || tiers[winner ?? 0].len() != 1
     let message =
         "the receiver's type isn't known yet, so `{member.text}` can't be resolved: annotate it"
-    if unpicked && (through_hole(&c, receiver) || is_never(&c, receiver)) {
+    if unpicked && through_hole(&c, receiver) {
         return unreached_call(&c, node, receiver, message, args)
     }
     if winner.is_some() && unpicked && unbound(&c, receiver) {
