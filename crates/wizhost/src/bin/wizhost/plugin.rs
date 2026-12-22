@@ -1,13 +1,18 @@
+use std::collections::HashSet;
 use std::io::{BufRead as _, Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use cap_std::ambient_authority;
+use cap_std::fs::Dir;
 use serde::{Deserialize, Serialize};
-use wizc::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
-use wizc::package::{self, BuildStep, Determinism, PluginDecl};
 use wizexec::foreign::native::libraries::host_triple;
+use wizexec::package::{MAX_LIST, is_digest, is_tool, is_variable, path_problem};
+use wizhost::plugin::{self, Invocation};
+use wizhost::trees::unreadable_package;
+use wizhost::unmetered;
 
-use super::{Failure, Image};
+use super::Image;
 
 const MAX_HEADER_BYTES: u64 = 16 << 20;
 const MAX_STAGE_BYTES: u64 = 64 << 20;
@@ -66,23 +71,14 @@ impl Refusal {
     }
 }
 
-impl From<CompilerError> for Refusal {
-    fn from(error: CompilerError) -> Self {
-        let path = match &error {
-            CompilerError::Load(load) => load.path.as_str(),
-            _ => ".",
-        };
-        Self::new(error.code(), path, error.to_string())
+impl From<wizhost::Refusal> for Refusal {
+    fn from(refusal: wizhost::Refusal) -> Self {
+        Self::new(refusal.code, &refusal.path, refusal.message)
     }
 }
 
-fn image_error(error: &Failure) -> Refusal {
-    let code = error.code();
-    Refusal::new(
-        code,
-        "image",
-        super::super::FailureMessage(error).to_string(),
-    )
+fn refused(code: &'static str, path: &str, why: &str) -> Refusal {
+    wizhost::Refusal::new(code, path, format_args!("{why}")).into()
 }
 
 fn answer<T: Serialize>(value: &T) -> std::io::Result<()> {
@@ -105,15 +101,28 @@ fn finish<T: Serialize>(result: Result<T, Refusal>) -> ExitCode {
 }
 
 pub(super) fn tools(names: &[String]) -> ExitCode {
-    let request = CompilerRequest::new(CompilerProfile::default());
-    finish(
-        package::executable_digests(&request, names)
-            .map(|tools| Tools {
-                triple: host_triple(),
-                tools,
-            })
-            .map_err(Refusal::from),
-    )
+    finish(digests(names).map(|tools| Tools {
+        triple: host_triple(),
+        tools,
+    }))
+}
+
+fn digests(names: &[String]) -> Result<Vec<String>, Refusal> {
+    if names.len() > MAX_LIST * MAX_LIST {
+        return Err(refused(
+            "invalid-tool",
+            "tools",
+            "the build names too many tools",
+        ));
+    }
+    if let Some(name) = names.iter().find(|name| !is_tool(name)) {
+        return Err(refused(
+            "invalid-tool",
+            name,
+            "write a bare executable name",
+        ));
+    }
+    Ok(plugin::tool_digests(&unmetered, names)?)
 }
 
 pub(super) fn run(image: &Path, sha256: &str) -> ExitCode {
@@ -151,7 +160,7 @@ pub(super) fn run(image: &Path, sha256: &str) -> ExitCode {
 }
 
 fn prepare(image: &Path, sha256: &str) -> Result<Vec<(String, Vec<u8>)>, Refusal> {
-    if image == Path::new("-") || !package::is_digest(sha256) {
+    if image == Path::new("-") || !is_digest(sha256) {
         return Err(Refusal::new(
             "invalid-image",
             "image",
@@ -161,10 +170,11 @@ fn prepare(image: &Path, sha256: &str) -> Result<Vec<(String, Vec<u8>)>, Refusal
     let program = Image {
         path: PathBuf::from(image),
         project: None,
+        launch_bytes: None,
         sha256: Some(sha256.to_string()),
     }
     .read(0)
-    .map_err(|error| image_error(&error))?
+    .map_err(|error| Refusal::new(error.code(), "image", error.to_string()))?
     .program;
     let mut input = std::io::stdin().lock();
     let mut line = Vec::new();
@@ -233,21 +243,62 @@ fn prepare(image: &Path, sha256: &str) -> Result<Vec<(String, Vec<u8>)>, Refusal
             "extra bytes after the plugin inputs",
         ));
     }
-    let request = CompilerRequest::new(CompilerProfile::default());
-    let step = BuildStep {
-        name: header.step,
+    let invocation = Invocation {
+        step: header.step,
         plugin: header.plugin,
-        inputs: Vec::new(),
-        outputs: header.outputs,
-        libraries: Vec::new(),
-    };
-    let declaration = PluginDecl {
         environment: header.environment,
         tools: header.tools,
         network: header.network,
-        native_compiler: false,
-        determinism: Determinism::ToolDependent,
+        outputs: header.outputs,
     };
-    package::run_image_plugin(&request, &program, &step, &declaration, &files)
-        .map_err(Refusal::from)
+    check(&invocation, &files)?;
+    let root = Path::new(".");
+    let dir = Dir::open_ambient_dir(root, ambient_authority())
+        .map_err(|error| unreadable_package(root, &error))?;
+    Ok(plugin::run(
+        &unmetered,
+        (&dir, root),
+        &invocation,
+        &program,
+        &files,
+    )?)
+}
+
+fn check(invocation: &Invocation, inputs: &[(String, Vec<u8>)]) -> Result<(), Refusal> {
+    if invocation.tools.len() > MAX_LIST
+        || invocation.environment.len() > MAX_LIST
+        || !invocation.tools.iter().all(|name| is_tool(name))
+        || !invocation.environment.iter().all(|name| is_variable(name))
+        || invocation.outputs.is_empty()
+        || invocation.outputs.len() > MAX_LIST
+    {
+        return Err(refused(
+            "invalid-plugin-request",
+            &invocation.step,
+            "invalid output list, tool or environment declaration",
+        ));
+    }
+    let mut seen = HashSet::new();
+    for (path, _) in inputs {
+        if let Some(why) = path_problem(path, false) {
+            return Err(refused("invalid-input", path, &why));
+        }
+        if !seen.insert(path) {
+            return Err(refused("invalid-input", path, "the input appears twice"));
+        }
+    }
+    let mut outputs = HashSet::new();
+    for output in &invocation.outputs {
+        if let Some(why) = path_problem(output, false) {
+            return Err(refused("invalid-output", output, &why));
+        }
+        if !outputs.insert(output) {
+            return Err(refused(
+                "duplicate-output",
+                output,
+                "the output appears twice",
+            ));
+        }
+    }
+    Ok(())
 }

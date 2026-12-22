@@ -2,15 +2,19 @@
 // `index/<name>/versions.toml` lists a package's releases and `index/<name>/owners.toml` who
 // may sign them, and `artifacts/<tree>` holds each release's files.
 
+import std.crypto
 import std.fs
+import std.secrets
 import loader
 import loader.TreeFile
 import lock
 import manifest
 import manifest.LoadError
 import manifest.Version
+import toml
 import toml.Pos
 import toml.Section
+import toml.Value
 
 /// An opened registry: its directory, the path it is shown by, and the key the consumer pins,
 /// under which every release it lists must be signed.
@@ -46,6 +50,17 @@ struct Owners {
 }
 
 let protocol = "wizzy.registry-v1"
+
+/// The `registry.toml` of an empty registry.
+pub fn definition() -> String {
+    toml.write(
+        toml.Document(root: [toml.pair("protocol", Value.Text(protocol))], sections: []),
+    )
+}
+
+let versions_file = "versions.toml"
+
+let owners_file = "owners.toml"
 
 let codes =
     manifest.Codes(
@@ -135,9 +150,29 @@ pub fn releases(registry: Registry, package: String) -> Result<List<Release>, Lo
     uses fs.read
 {
     try checked_name(package)
-    let relative = "index/{package}/versions.toml"
-    let path = "{registry.label}/{relative}"
-    let text = (try record(registry.folder, relative, path)) ?? return Ok([])
+    listed(registry, package, try index_text(registry, package, versions_file))
+}
+
+fn index_text(
+    registry: Registry,
+    package: String,
+    file: String,
+) -> Result<String?, LoadError>
+    uses fs.read
+{
+    let relative = "index/{package}/{file}"
+    record(registry.folder, relative, "{registry.label}/{relative}")
+}
+
+fn listed(
+    registry: Registry,
+    package: String,
+    written: String?,
+) -> Result<List<Release>, LoadError>
+    uses fs.read
+{
+    let text = written ?? return Ok([])
+    let path = "{registry.label}/index/{package}/{versions_file}"
     let doc = try manifest.document(path, text)
     let _ = try manifest.closed(path, codes, "the top level", start, doc.root, [])
     var rows = List<Release>()
@@ -220,7 +255,7 @@ fn verify(
     let path = "{registry.label}/index/{package}"
     let refuse = fn(code: String, why: String) { manifest.refusal(code, path, None, why) }
     let owners =
-        (try owners_of(registry, package))
+        (try owners_of(registry, package, try index_text(registry, package, owners_file)))
             ?? return Err(
                 refuse(
                     "owners-missing",
@@ -289,12 +324,13 @@ fn owners_message(package: String, rows: List<Owner>) -> Bytes {
     message
 }
 
-fn owners_of(registry: Registry, package: String) -> Result<Owners?, LoadError>
-    uses fs.read
-{
-    let relative = "index/{package}/owners.toml"
-    let path = "{registry.label}/{relative}"
-    let text = (try record(registry.folder, relative, path)) ?? return Ok(None)
+fn owners_of(
+    registry: Registry,
+    package: String,
+    written: String?,
+) -> Result<Owners?, LoadError> {
+    let text = written ?? return Ok(None)
+    let path = "{registry.label}/index/{package}/{owners_file}"
     let doc = try manifest.document(path, text)
     let top = try manifest.closed(
         path,
@@ -423,4 +459,292 @@ pub fn near(registry: Registry, name: String) -> List<String> uses fs.read {
         Err(_) => []
     }
     names.filter(fn(other) { manifest.near_name(name, other) }).sorted()
+}
+
+/// An index file as a change was decided on it, and what the change writes there, if anything.
+pub struct IndexFile {
+    expected: String?
+    source: String?
+}
+
+/// A change to one package's index, made only while the registry still reads as it did here.
+pub struct Change {
+    package: String
+    /// The packages the registry holds, for a change their names were weighed against.
+    packages: List<String>?
+    versions: IndexFile
+    owners: IndexFile?
+    /// The artifact placed before the index names it.
+    tree: String?
+}
+
+pub struct Signer {
+    seed: Secret
+    public: String
+}
+
+/// The signer whose seed the key-file text `text` holds.
+pub fn signer(text: String) -> Signer? {
+    let seed = manifest.keyed_bytes(seed_prefix, text.trim(), 32) ?? return None
+    Some(signer_of(secrets.wrap_bytes(seed)))
+}
+
+pub fn signer_of(seed: Secret) -> Signer {
+    Signer(seed, public: written_key(crypto.ed25519_public_key(seed)))
+}
+
+/// The key-file text for `seed`.
+pub fn seed_text(seed: Secret) -> String {
+    "{seed_prefix}{manifest.base64(secrets.expose_bytes(seed))}\n"
+}
+
+let seed_prefix = "ed25519-seed:"
+
+fn written_key(bytes: Bytes) -> String {
+    "ed25519:{manifest.base64(bytes)}"
+}
+
+fn signature_of(signer: Signer, message: Bytes) -> String {
+    written_key(crypto.ed25519_sign(signer.seed, message))
+}
+
+/// A release to publish: its tree and package-file digests, and the path refusals name it by.
+pub struct Candidate {
+    label: String
+    name: String
+    version: Version
+    tree: String
+    manifest: String
+}
+
+/// The keys a publish signs with: the publisher's for the release, the registry's only to list a
+/// new owner.
+pub struct Keys {
+    publisher: Signer
+    operator: Signer?
+}
+
+pub enum Publication {
+    /// The version is published with these files already, by the key it was signed with.
+    Already(String?)
+    Decided(Change)
+}
+
+pub fn publish(
+    registry: Registry,
+    release: Candidate,
+    keys: Keys?,
+) -> Result<Publication, LoadError>
+    uses fs.read
+{
+    let name = release.name
+    let packages = match fs.list_dir(registry.folder, "index") {
+        Ok(names) => names.sorted()
+        Err(fs.Error.NotFound(_)) => []
+        Err(error) =>
+            return Err(
+                loader.cannot_read("{registry.label}/index", manifest.reason(error)),
+            )
+    }
+    let refuse =
+        fn(code: String, why: String) { manifest.refusal(code, release.label, None, why) }
+    for other in packages {
+        if manifest.near_name(name, other) {
+            let why =
+                "`{name}` reads like or is one edit from `{other}`, which this registry already holds"
+            return Err(refuse("confusable-name", why))
+        }
+    }
+    try checked_name(name)
+    let versions = try index_text(registry, name, versions_file)
+    var rows = try listed(registry, name, versions)
+    if let Some(row) = rows.filter(fn(row) { row.version == release.version }).get(0) {
+        if row.tree == release.tree {
+            return Ok(
+                Publication.Already(row.signed.map(fn(signed) { signed.publisher })),
+            )
+        }
+        let why =
+            "{name} {manifest.shown(release.version)} is already published with other contents: raise the version"
+        return Err(refuse("version-exists", why))
+    }
+    let owners_text = try index_text(registry, name, owners_file)
+    let owners = try owners_of(registry, name, owners_text)
+    var signed: Signed? = None
+    var added: String? = None
+    if let Some(held) = keys {
+        let current = match owners {
+            Some(found) => owner_of(found, release.version)
+            None => None
+        }
+        if current != Some(held.publisher.public) {
+            added = Some(try with_owner(registry, release, held, owners))
+        }
+        let message = loader.release_message(
+            name,
+            release.version,
+            release.tree,
+            release.manifest,
+        )
+        signed = Some(
+            Signed(
+                publisher: held.publisher.public,
+                signature: signature_of(held.publisher, message),
+            ),
+        )
+    } else if owners.is_some() {
+        let why =
+            "`{name}` has a signed `{owners_file}` in this registry, so each release is signed: publish with `--key`"
+        return Err(refuse("unsigned-release", why))
+    }
+    rows.push(
+        Release(
+            version: release.version,
+            tree: release.tree,
+            manifest: Some(release.manifest),
+            yanked: false,
+            signed,
+        ),
+    )
+    rows.sort_by_key(fn(row) { row.version })
+    Ok(
+        Publication.Decided(
+            Change(
+                package: name,
+                packages: Some(packages),
+                versions: IndexFile(expected: versions, source: Some(index_of(rows))),
+                owners: Some(IndexFile(expected: owners_text, source: added)),
+                tree: Some(release.tree),
+            ),
+        ),
+    )
+}
+
+/// The owner list with the publisher added from the release's version on, signed by the registry key.
+fn with_owner(
+    registry: Registry,
+    release: Candidate,
+    keys: Keys,
+    current: Owners?,
+) -> Result<String, LoadError> {
+    let name = release.name
+    let version = manifest.shown(release.version)
+    let refuse =
+        fn(code: String, why: String) {
+            manifest.refusal(code, "{registry.label}/index/{name}", None, why)
+        }
+    let operator = match keys.operator {
+        Some(operator) => operator
+        None => {
+            let why =
+                "this key is not listed as the owner of {name} {version}: the registry key lists a new owner (`--registry-key`)"
+            return Err(refuse("owner-not-listed", why))
+        }
+    }
+    var rows = List<Owner>()
+    if let Some(owners) = current {
+        rows = owners.rows
+        if rows.len() > 0
+            && !manifest.verifies(
+                operator.public,
+                owners_message(name, rows),
+                owners.signature,
+            ) {
+            let why = "`{owners_file}` was not signed by this registry key"
+            return Err(refuse("registry-key-mismatch", why))
+        }
+    }
+    if let Some(last) = rows.last() {
+        if last.since >= release.version {
+            let why =
+                "a new owner begins after the last one listed, and {version} does not"
+            return Err(refuse("owner-order", why))
+        }
+    }
+    rows.push(Owner(publisher: keys.publisher.public, since: release.version))
+    let signature = signature_of(operator, owners_message(name, rows))
+    let sections = rows.map(
+        fn(row) {
+            toml.section(
+                "owner",
+                true,
+                [
+                    toml.pair("publisher", Value.Text(row.publisher)),
+                    toml.pair("since", Value.Text(manifest.shown(row.since))),
+                ],
+            )
+        },
+    )
+    Ok(
+        toml.write(
+            toml.Document(
+                root: [toml.pair("signature", Value.Text(signature))],
+                sections,
+            ),
+        ),
+    )
+}
+
+fn index_of(rows: List<Release>) -> String {
+    let sections = rows.map(
+        fn(row) {
+            var entries = [
+                toml.pair("version", Value.Text(manifest.shown(row.version))),
+                toml.pair("tree", Value.Text(row.tree)),
+            ]
+            if let Some(digest) = row.manifest {
+                entries.push(toml.pair("manifest", Value.Text(digest)))
+            }
+            entries.push(toml.pair("yanked", Value.Flag(row.yanked)))
+            if let Some(signed) = row.signed {
+                entries.push(toml.pair("publisher", Value.Text(signed.publisher)))
+                entries.push(toml.pair("signature", Value.Text(signed.signature)))
+            }
+            toml.section("version", true, entries)
+        },
+    )
+    toml.write(toml.Document(root: [], sections))
+}
+
+/// The change that marks `version` yanked or not, or None when it is so already.
+pub fn yank(
+    registry: Registry,
+    name: String,
+    version: Version,
+    yanked: Bool,
+) -> Result<Change?, LoadError>
+    uses fs.read
+{
+    try checked_name(name)
+    let text = try index_text(registry, name, versions_file)
+    let rows = try listed(registry, name, text)
+    let row =
+        rows.filter(fn(row) { row.version == version }).get(0)
+            ?? return Err(
+                manifest.refusal(
+                    "unknown-version",
+                    registry.label,
+                    None,
+                    "the registry has no {name} {manifest.shown(version)}",
+                ),
+            )
+    if row.yanked == yanked {
+        return Ok(None)
+    }
+    let marked = rows.map(
+        fn(row) {
+            if row.version == version { Release(..row, yanked) } else { row }
+        },
+    )
+    Ok(
+        Some(
+            Change(
+                package: name,
+                packages: None,
+                versions: IndexFile(expected: text, source: Some(index_of(marked))),
+                owners: None,
+                tree: None,
+            ),
+        ),
+    )
 }

@@ -6,15 +6,16 @@ use crate::compiler_control::{CompilerError, CompilerRequest};
 use super::activation::member_of;
 use super::assess::{Facts, declared_foreign};
 use super::build::PluginDecl;
-use super::digest::tree_digest;
 use super::lock::{Acknowledgment, Lock, LockSource, LockedPackage, Provenance};
 use super::policy::Policy;
 use super::registry::{Registry, Row};
 use super::resolve::{Disagreement, Identity, Need, reachable, select, verify};
 use super::schema::{PackageFile, Requirement, Version, confusable_key, parse_package_file};
 use super::sign;
-use super::store::{self, Files, Project};
-use super::{LOCK_FILE, PACKAGE_FILE, refuse};
+use super::store::{self, Project, meter};
+use super::{LOCK_FILE, refuse};
+use wizexec::package::{PACKAGE_FILE, tree_digest};
+use wizhost::trees::{self, Files};
 use wizir::foreign::evidence::EvidenceClass;
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -235,7 +236,7 @@ pub(super) fn path_member(
 ) -> Result<Fetched, CompilerError> {
     let dir = project
         .open_path(relative)
-        .map_err(|error| store::unreadable_package(Path::new(relative), &error))?;
+        .map_err(|error| trees::unreadable_package(Path::new(relative), &error))?;
     let files = store::read_tree(request, &dir, relative)?;
     let file = read_member(request, &files, relative, name, None)?;
     Ok(Fetched {
@@ -360,7 +361,7 @@ impl<'run> Online<'run> {
                 .project
                 .dir
                 .open_dir(&label)
-                .map_err(|error| store::unreadable(Path::new(&label), &error))?;
+                .map_err(|error| trees::unreadable(Path::new(&label), &error))?;
             store::read_manifest(&dir, &label)?
         } else {
             let index = self.registry(request, &identity.registry)?;
@@ -381,8 +382,8 @@ impl<'run> Online<'run> {
         }
         let index = self.registry(request, &identity.registry)?;
         let files = self.registries[index].1.artifact(request, &row.tree)?;
-        let cache = store::cache_dir(self.project)?;
-        store::place_tree(request, &cache, &row.tree, ".wzi/cache", &files)?;
+        let cache = trees::cache_dir(&self.project.dir)?;
+        trees::place_tree(&meter(request), &cache, &row.tree, trees::CACHE_DIR, &files)?;
         Ok(files)
     }
 

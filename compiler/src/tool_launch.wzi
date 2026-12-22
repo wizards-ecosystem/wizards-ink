@@ -1,10 +1,15 @@
+import std.fs
 import std.io
 import std.json
 import std.process
 import image
 import portable_domains
+import loader
+import lock
+import manifest
 import program_image
 import query_authority
+import resolution
 import tool_args
 import tool_cli
 import tool_files
@@ -75,7 +80,18 @@ pub fn run(caps: Caps, named: String?, command: String, words: tool_args.Invocat
         tool_cli.fail(false, "missing-main", "`{entry}` has no `fn main()`: {reason}")
         exit(1)
     }
-    match execute(caps, source, action, options, simulation) {
+    let facts = if portable(action) {
+        None
+    } else {
+        match launch_facts(caps, source) {
+            Ok(facts) => Some(facts)
+            Err(error) => {
+                tool_cli.fail(machine, error.code, error.message)
+                exit(1)
+            }
+        }
+    }
+    match execute(caps, source, action, options, simulation, facts) {
         Ok(0) => {}
         Ok(code) => exit(code)
         Err(why) => {
@@ -111,12 +127,111 @@ fn prepare_simulation(caps: Caps, host: String, path: String) -> Result<Bytes, S
     Err("invalid simulation reply from the program host")
 }
 
+/// What the program host launches from the project: the artifacts its lock holds, each by its path
+/// under the root, and the bindings its `[audit]` table acknowledges.
+fn launch_facts(
+    caps: Caps,
+    source: tool_program.Source,
+) -> Result<json.Value, manifest.LoadError>
+    uses fs.read
+{
+    let folder = match fs.read_only(caps, source.root) {
+        Ok(folder) => folder
+        Err(error) => return Err(loader.cannot_read(source.root, manifest.reason(error)))
+    }
+    let root = loader.Root(
+        folder,
+        shown: source.root,
+        paths: Map<String, Result<fs.Dir, manifest.LoadError>>(),
+        tools: Map<String, String>(),
+    )
+    var libraries = List<json.Value>()
+    var components = List<json.Value>()
+    var audit = List<json.Value>()
+    if let Some((package, held, _)) = try loader.declared(
+        root,
+        Map<String, String>(),
+        source.tree.running,
+    ) {
+        try loader.check_declared_steps(package, held)
+        for (name, at) in package.audit {
+            audit.push(
+                tool_json.object(
+                    [
+                        tool_json.member("name", json.Value.Text(name)),
+                        tool_json.member("line", tool_json.number(at.line)),
+                        tool_json.member("column", tool_json.number(at.column)),
+                    ],
+                ),
+            )
+        }
+        if let Some(locked) = held {
+            libraries = locked.libraries.map(library_fact)
+            for row in locked.packages {
+                components.extend(component_facts(row))
+            }
+        }
+    }
+    Ok(
+        tool_json.object(
+            [
+                tool_json.member("libraries", json.Value.Array(libraries)),
+                tool_json.member("components", json.Value.Array(components)),
+                tool_json.member("audit", json.Value.Array(audit)),
+            ],
+        ),
+    )
+}
+
+fn library_fact(held: lock.Library) -> json.Value {
+    tool_json.object(
+        [
+            tool_json.member("library", json.Value.Text(held.library)),
+            tool_json.member("triple", json.Value.Text(held.triple)),
+            tool_json.member("sha256", json.Value.Text(held.sha256)),
+            tool_json.member("path", json.Value.Text(held.path)),
+        ],
+    )
+}
+
+/// A path dependency's components are read where it lies, a registry package's from the cache.
+fn component_facts(row: lock.Row) -> List<json.Value> {
+    let directory = match row.source {
+        lock.Source.Path(path) => path
+        lock.Source.Registry(_) => resolution.cache_path(row.tree)
+    }
+    row
+        .components
+        .map(
+            fn(item) {
+                let (artifact, pin) =
+                    lock.split_pin(item)
+                        ?? panic(
+                            "the lock reader admits a component only with its digest",
+                        )
+                tool_json.object(
+                    [
+                        tool_json.member("package", json.Value.Text(row.name)),
+                        tool_json.member("major", tool_json.number(row.version.major)),
+                        tool_json.member("artifact", json.Value.Text(artifact)),
+                        tool_json.member("sha256", json.Value.Text(pin)),
+                        tool_json.member(
+                            "path",
+                            json.Value.Text("{directory}/src/{artifact}"),
+                        ),
+                    ],
+                )
+            },
+        )
+}
+
 fn execute(
     caps: Caps,
     source: tool_program.Source,
     action: Action,
     options: tool_args.Parsed,
     simulation: Bytes?,
+    facts: json.Value?,
 ) -> Result<Int, String>
     uses env, fs, io, process, random
 {
@@ -139,14 +254,17 @@ fn execute(
     if action == Action.Wasm {
         flags.push("--wasm")
     }
-    flags.push("--project={source.root}")
-    var bytes = if options.values["--audit"].is_some() {
+    var bytes = Bytes()
+    if let Some(launch) = facts {
+        bytes = json.write(launch).encode_utf8()
+        flags.push("--project={source.root}")
+        flags.push("--launch-bytes={bytes.len()}")
+    }
+    if options.values["--audit"].is_some() {
         let facts = query_authority.manifest_fields(query_authority.capabilities(checked))
         let report = json.write(tool_json.object(facts)).encode_utf8()
         flags.push("--manifest-bytes={report.len()}")
-        report
-    } else {
-        Bytes()
+        bytes.extend(report)
     }
     bytes.extend(image.encode(program))
     let operation = match action {

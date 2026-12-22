@@ -1,14 +1,12 @@
 use std::collections::HashSet;
 use std::io::ErrorKind;
 use std::path::Path;
-use std::time::Duration;
 
 use cap_std::ambient_authority;
-use cap_std::fs::{Dir, OpenOptions};
+use cap_std::fs::Dir;
 
 use crate::compiler_control::{CompilerError, CompilerRequest};
 
-use super::digest::{is_digest, tree_digest};
 use super::fields::{Fields, REGISTRY_CODES};
 use super::file::{Doc, Section, emit};
 use super::lock::Provenance;
@@ -16,54 +14,14 @@ use super::schema::{
     PackageFile, Registry as Definition, Version, near_name, parse_package_file, valid_name,
 };
 use super::sign::{self, Owner, Signer};
-use super::store::{
-    Files, Project, cannot_write, manifest_digest, place_tree, read_manifest, read_record,
-    read_tree, unreadable, write_atomic,
-};
-use super::{PACKAGE_FILE, parse_doc, refuse};
+use super::store::{Project, manifest_digest, meter, read_manifest, read_record, read_tree};
+use super::{parse_doc, refuse};
+use wizexec::package::{PACKAGE_FILE, is_digest, tree_digest};
+use wizhost::registry::{OWNERS_FILE, REGISTRY_FILE, RegistryLock, VERSIONS_FILE, create_if_empty};
+use wizhost::trees::{Files, unreadable};
 use wizir::toml::{Entry, Pos, Value};
 
 const PROTOCOL: &str = "wizzy.registry-v1";
-const REGISTRY_FILE: &str = "registry.toml";
-const OWNERS_FILE: &str = "owners.toml";
-const LOCK_ATTEMPTS: u32 = 100;
-const LOCK_WAIT: Duration = Duration::from_millis(10);
-const LOCK_NAME: &str = "registry.lock";
-const DENIED_AS_PENDING: u32 = 10;
-
-struct RegistryLock {
-    dir: Dir,
-    held: bool,
-}
-
-impl RegistryLock {
-    fn release(&mut self) -> std::io::Result<()> {
-        if !self.held {
-            return Ok(());
-        }
-        let mut last = Ok(());
-        for _ in 0..10 {
-            match self.dir.remove_file(LOCK_NAME) {
-                Ok(()) => last = Ok(()),
-                Err(error) if error.kind() == ErrorKind::NotFound => last = Ok(()),
-                Err(error) => {
-                    last = Err(error);
-                    std::thread::sleep(Duration::from_millis(5));
-                    continue;
-                }
-            }
-            break;
-        }
-        self.held = last.is_err();
-        last
-    }
-}
-
-impl Drop for RegistryLock {
-    fn drop(&mut self) {
-        let _ = self.release();
-    }
-}
 
 pub(super) struct Registry {
     pub(super) dir: Dir,
@@ -199,20 +157,11 @@ impl Registry {
         request: &CompilerRequest,
         path: &Path,
     ) -> Result<Self, CompilerError> {
-        let empty = match std::fs::read_dir(path) {
-            Ok(mut entries) => entries.all(|entry| {
-                entry.is_ok_and(|entry| {
-                    entry
-                        .file_name()
-                        .to_string_lossy()
-                        .starts_with(&format!("{REGISTRY_FILE}.partial"))
-                })
-            }),
-            Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+        let doc = Doc {
+            root: vec![Entry::new("protocol", Value::Str(PROTOCOL.to_string()))],
+            sections: Vec::new(),
         };
-        if empty {
-            Self::create(path)?;
-        }
+        create_if_empty(path, emit(&doc).as_bytes())?;
         Self::open_ambient(request, path)
     }
 
@@ -220,22 +169,8 @@ impl Registry {
         self.dir.is_dir(format!("artifacts/{tree}"))
     }
 
-    fn create(path: &Path) -> Result<(), CompilerError> {
-        let label = path.display().to_string();
-        Dir::create_ambient_dir_all(path, ambient_authority())
-            .map_err(|error| cannot_write(&label, &error))?;
-        let dir = Dir::open_ambient_dir(path, ambient_authority())
-            .map_err(|error| unreadable(path, &error))?;
-        let doc = Doc {
-            root: vec![Entry::new("protocol", Value::Str(PROTOCOL.to_string()))],
-            sections: Vec::new(),
-        };
-        write_atomic(&dir, REGISTRY_FILE, emit(&doc).as_bytes())
-            .map_err(|error| cannot_write(&label, &error))
-    }
-
     fn index_path(package: &str) -> String {
-        format!("index/{package}/versions.toml")
+        format!("index/{package}/{VERSIONS_FILE}")
     }
 
     fn check_name(package: &str) -> Result<(), CompilerError> {
@@ -249,59 +184,8 @@ impl Registry {
         })
     }
 
-    /// Exclusive right to change the registry until the guard is released or dropped.
-    fn lock(&self, request: &CompilerRequest) -> Result<RegistryLock, CompilerError> {
-        let mut options = OpenOptions::new();
-        options.write(true).create_new(true);
-        let mut denied = 0;
-        for _ in 0..LOCK_ATTEMPTS {
-            request.poll()?;
-            match self.dir.open_with(LOCK_NAME, &options) {
-                Ok(mut file) => {
-                    let started = std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .map_or(0, |elapsed| elapsed.as_secs());
-                    let dir = self
-                        .dir
-                        .try_clone()
-                        .map_err(|error| cannot_write(&self.label, &error))?;
-                    let held = RegistryLock { dir, held: true };
-                    let written = std::io::Write::write_all(
-                        &mut file,
-                        format!("pid {} started {started}\n", std::process::id()).as_bytes(),
-                    );
-                    drop(file);
-                    written.map_err(|error| cannot_write(&self.label, &error))?;
-                    return Ok(held);
-                }
-                Err(error) if error.kind() == ErrorKind::AlreadyExists => {
-                    denied = 0;
-                    std::thread::sleep(LOCK_WAIT);
-                }
-                // Windows reports a lock being removed as access denied; a denial that outlasts the
-                // removal while no lock is listed is the directory's own.
-                Err(error) if cfg!(windows) && error.kind() == ErrorKind::PermissionDenied => {
-                    denied += 1;
-                    if denied >= DENIED_AS_PENDING && !self.dir.exists(LOCK_NAME) {
-                        return Err(cannot_write(&self.label, &error));
-                    }
-                    std::thread::sleep(LOCK_WAIT);
-                }
-                Err(error) => return Err(cannot_write(&self.label, &error)),
-            }
-        }
-        let holder = self.dir.read_to_string(LOCK_NAME).map_or_else(
-            |_| "an unknown writer".to_string(),
-            |text| text.trim().to_string(),
-        );
-        Err(refuse(
-            "registry-busy",
-            &self.label,
-            None,
-            format_args!(
-                "`{LOCK_NAME}` is held by another publish or yank ({holder}): remove it if none is running"
-            ),
-        ))
+    fn lock(&self, request: &CompilerRequest) -> Result<RegistryLock<'_>, CompilerError> {
+        RegistryLock::take(&meter(request), &self.dir, &self.label)
     }
 
     pub(super) fn rows(
@@ -315,7 +199,7 @@ impl Registry {
         let text = match read_record(&self.dir, &relative) {
             Ok(text) => text,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(error) => return Err(unreadable(Path::new(&path), &error)),
+            Err(error) => return Err(unreadable(Path::new(&path), &error).into()),
         };
         let doc = parse_doc(request, &path, &text)?;
         Fields::new(
@@ -472,7 +356,7 @@ impl Registry {
         let text = match read_record(&self.dir, &relative) {
             Ok(text) => text,
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(unreadable(Path::new(&path), &error)),
+            Err(error) => return Err(unreadable(Path::new(&path), &error).into()),
         };
         let doc = parse_doc(request, &path, &text)?;
         let top = Fields::new(
@@ -537,8 +421,7 @@ impl Registry {
     }
 
     fn write_rows(
-        &self,
-        held: &RegistryLock,
+        held: &RegistryLock<'_>,
         package: &str,
         rows: &[Row],
     ) -> Result<(), CompilerError> {
@@ -574,12 +457,12 @@ impl Registry {
                 })
                 .collect(),
         };
-        self.write_index(held, package, "versions.toml", &doc)
+        held.write_index(package, VERSIONS_FILE, emit(&doc).as_bytes())?;
+        Ok(())
     }
 
     fn write_owners(
-        &self,
-        held: &RegistryLock,
+        held: &RegistryLock<'_>,
         package: &str,
         owners: &Owners,
     ) -> Result<(), CompilerError> {
@@ -602,27 +485,8 @@ impl Registry {
                 })
                 .collect(),
         };
-        self.write_index(held, package, OWNERS_FILE, &doc)
-    }
-
-    fn write_index(
-        &self,
-        _held: &RegistryLock,
-        package: &str,
-        file: &str,
-        doc: &Doc,
-    ) -> Result<(), CompilerError> {
-        let directory = format!("index/{package}");
-        let relative = format!("{directory}/{file}");
-        let created = !self.dir.is_dir(&directory);
-        let written = self
-            .dir
-            .create_dir_all(&directory)
-            .and_then(|()| write_atomic(&self.dir, &relative, emit(doc).as_bytes()));
-        if written.is_err() && created {
-            let _ = self.dir.remove_dir(&directory);
-        }
-        written.map_err(|error| cannot_write(&self.label, &error))
+        held.write_index(package, OWNERS_FILE, emit(&doc).as_bytes())?;
+        Ok(())
     }
 
     /// Only the package file of artifact `tree`, for the caller to check against its row: enough to read the requirements of a version the build will not hold.
@@ -855,19 +719,10 @@ fn snapshot(
     request: &CompilerRequest,
     package_dir: &Path,
     label: &str,
-    expected_tree: Option<&str>,
 ) -> Result<(PackageFile, Files, String), CompilerError> {
     let project = Project::ambient(package_dir)?;
     let files = read_tree(request, &project.dir, &package_dir.display().to_string())?;
     let tree = tree_digest(&files);
-    if expected_tree.is_some_and(|expected| tree != expected) {
-        return Err(refuse(
-            "artifact-mismatch",
-            label,
-            None,
-            format_args!("the package changed after it was read"),
-        ));
-    }
     let (_, bytes) = files
         .iter()
         .find(|(path, _)| path == PACKAGE_FILE)
@@ -888,14 +743,13 @@ pub(super) fn publish(
     package_dir: &Path,
     destination: &Path,
     keys: Option<&Keys<'_>>,
-    expected_tree: Option<&str>,
 ) -> Result<Published, CompilerError> {
     let label = package_dir.join(PACKAGE_FILE).display().to_string();
-    let (file, files, tree) = snapshot(request, package_dir, &label, expected_tree)?;
+    let (file, files, tree) = snapshot(request, package_dir, &label)?;
     let registry = &Registry::open_or_create(request, destination)?;
     let manifest = manifest_digest(&files);
     let name = &file.name;
-    let mut held = registry.lock(request)?;
+    let held = registry.lock(request)?;
     refuse_confusable(request, registry, name, &label)?;
     let mut rows = registry.rows(request, name)?;
     if let Some(row) = rows.iter().find(|row| row.version == file.version) {
@@ -940,15 +794,7 @@ pub(super) fn publish(
             )
         })
         .transpose()?;
-    registry
-        .dir
-        .create_dir_all("artifacts")
-        .map_err(|error| cannot_write(&registry.label, &error))?;
-    let artifacts = registry
-        .dir
-        .open_dir("artifacts")
-        .map_err(|error| cannot_write(&registry.label, &error))?;
-    place_tree(request, &artifacts, &tree, &registry.label, &files)?;
+    held.place(&meter(request), &tree, &files)?;
     request.poll()?;
     let publisher = signing
         .as_ref()
@@ -956,7 +802,7 @@ pub(super) fn publish(
     let signed = match signing {
         Some(Signing { signed, owners }) => {
             if let Some(owners) = owners {
-                registry.write_owners(&held, name, &owners)?;
+                Registry::write_owners(&held, name, &owners)?;
                 request.poll()?;
             }
             Some(signed)
@@ -971,9 +817,8 @@ pub(super) fn publish(
         signed,
     });
     rows.sort_by_key(|row| row.version);
-    registry.write_rows(&held, name, &rows)?;
-    held.release()
-        .map_err(|error| cannot_write(&registry.label, &error))?;
+    Registry::write_rows(&held, name, &rows)?;
+    held.release()?;
     Ok(Published {
         file,
         tree,
@@ -990,7 +835,7 @@ pub(super) fn yank(
     yanked: bool,
 ) -> Result<bool, CompilerError> {
     Registry::check_name(name)?;
-    let mut held = registry.lock(request)?;
+    let held = registry.lock(request)?;
     let mut rows = registry.rows(request, name)?;
     let Some(row) = rows.iter_mut().find(|row| row.version == version) else {
         return Err(refuse(
@@ -1003,9 +848,8 @@ pub(super) fn yank(
     let changed = row.yanked != yanked;
     row.yanked = yanked;
     if changed {
-        registry.write_rows(&held, name, &rows)?;
+        Registry::write_rows(&held, name, &rows)?;
     }
-    held.release()
-        .map_err(|error| cannot_write(&registry.label, &error))?;
+    held.release()?;
     Ok(changed)
 }

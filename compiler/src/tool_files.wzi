@@ -2,6 +2,7 @@ import std.bytes
 import std.json
 import std.process
 import loader.TreeFile
+import registry
 import tool_json
 import tool_paths
 import tool_wire
@@ -38,18 +39,16 @@ pub fn publish(
     path: String,
     source: String,
     expected: String?,
+    private: Bool = false,
 ) -> Result<(), Failure>
     uses process
 {
-    let original = match expected {
-        Some(text) => json.Value.Text(text)
-        None => json.Value.Null
-    }
     let file = tool_json.object(
         [
             tool_json.member("path", json.Value.Text(path)),
             tool_json.member("source", json.Value.Text(source)),
-            tool_json.member("expected", original),
+            tool_json.member("expected", optional(expected)),
+            tool_json.member("private", json.Value.Bool(private)),
         ],
     )
     let request = tool_json.object(
@@ -59,6 +58,13 @@ pub fn publish(
         ],
     )
     commit(caps, tree, request)
+}
+
+fn optional(text: String?) -> json.Value {
+    match text {
+        Some(found) => json.Value.Text(found)
+        None => json.Value.Null
+    }
 }
 
 fn sized(path: String, length: Int) -> json.Value {
@@ -276,19 +282,104 @@ pub fn commit(
     transaction(caps, tree, [], json.write(request).encode_utf8())
 }
 
-pub fn registry(
+fn exchange_registry(
     caps: Caps,
     tree: toolchain.Tree,
-    request: json.Value,
-) -> Result<json.Value, String>
+    path: String,
+    request: List<json.Member>,
+    files: List<TreeFile>,
+) -> Result<Bool, String>
     uses process
 {
-    let bytes = try exchange(caps, tree, ["registry"], json.write(request).encode_utf8())
-    let answer = try tool_wire.parsed(bytes)
+    var fields = [tool_json.member("registry", json.Value.Text(path))]
+    fields.extend(request)
+    var bytes = "{json.write(tool_json.object(fields))}\n".encode_utf8()
+    for file in files {
+        bytes.extend(file.content)
+    }
+    let answer = try tool_wire.parsed(try exchange(caps, tree, ["registry"], bytes))
     if let Some(why) = tool_json.text(answer, "error") {
         return Err(why)
     }
-    Ok(answer)
+    match tool_json.get(answer, "committed") {
+        Some(json.Value.Bool(committed)) => Ok(committed)
+        _ => Err("invalid registry reply")
+    }
+}
+
+/// Creates the registry at `path` with `definition` as its `registry.toml` when it is absent or empty.
+pub fn open_registry(
+    caps: Caps,
+    tree: toolchain.Tree,
+    path: String,
+    definition: String,
+) -> Result<(), String>
+    uses process
+{
+    let request = [
+        tool_json.member("action", json.Value.Text("open")),
+        tool_json.member("definition", json.Value.Text(definition)),
+    ]
+    let _ = try exchange_registry(caps, tree, path, request, [])
+    Ok(())
+}
+
+/// Makes `change` under the registry's lock, with the files of the artifact it lists; false when
+/// the registry no longer reads as it did when the change was decided.
+pub fn change_registry(
+    caps: Caps,
+    tree: toolchain.Tree,
+    path: String,
+    change: registry.Change,
+    files: List<TreeFile>,
+) -> Result<Bool, String>
+    uses process
+{
+    let index =
+        fn(held: registry.IndexFile) {
+            tool_json.object(
+                [
+                    tool_json.member("expected", optional(held.expected)),
+                    tool_json.member("source", optional(held.source)),
+                ],
+            )
+        }
+    let packages = match change.packages {
+        Some(names) => tool_json.strings(names)
+        None => json.Value.Null
+    }
+    let owners = match change.owners {
+        Some(held) => index(held)
+        None => json.Value.Null
+    }
+    let artifact = match change.tree {
+        Some(digest) =>
+            tool_json.object(
+                [
+                    tool_json.member("tree", json.Value.Text(digest)),
+                    tool_json.member(
+                        "files",
+                        json
+                            .Value
+                            .Array(
+                                files.map(
+                                    fn(file) { sized(file.path, file.content.len()) },
+                                ),
+                            ),
+                    ),
+                ],
+            )
+        None => json.Value.Null
+    }
+    let request = [
+        tool_json.member("action", json.Value.Text("commit")),
+        tool_json.member("package", json.Value.Text(change.package)),
+        tool_json.member("packages", packages),
+        tool_json.member("versions", index(change.versions)),
+        tool_json.member("owners", owners),
+        tool_json.member("artifact", artifact),
+    ]
+    exchange_registry(caps, tree, path, request, files)
 }
 
 fn transaction(

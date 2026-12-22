@@ -3,10 +3,12 @@ use std::path::{Path, PathBuf};
 
 use wizexec::runtime::observations::Collector;
 
-pub(super) enum Error {
+use crate::transaction;
+
+pub(crate) enum Error {
     Destination(&'static str),
     Io(std::io::Error),
-    Publication(super::Failure),
+    Publication(transaction::Failure),
 }
 
 impl fmt::Display for Error {
@@ -14,12 +16,12 @@ impl fmt::Display for Error {
         match self {
             Self::Destination(message) => formatter.write_str(message),
             Self::Io(error) => wizexec::io::io_reason(error).fmt(formatter),
-            Self::Publication(failure) => super::FailureMessage(failure).fmt(formatter),
+            Self::Publication(failure) => formatter.write_str(&failure.message),
         }
     }
 }
 
-pub(super) struct Destination {
+pub(crate) struct Destination {
     directory: PathBuf,
     identity: same_file::Handle,
     json: PathBuf,
@@ -27,7 +29,7 @@ pub(super) struct Destination {
 }
 
 impl Destination {
-    pub(super) fn prepare(path: &Path) -> Result<Self, Error> {
+    pub(crate) fn prepare(path: &Path) -> Result<Self, Error> {
         let directory = path.to_path_buf();
         let json = path.join("observations.json");
         let summary = path.join("summary.txt");
@@ -63,7 +65,7 @@ impl Destination {
         })
     }
 
-    pub(super) fn publish(&self, collector: &Collector) -> Result<(), Error> {
+    pub(crate) fn publish(&self, collector: &Collector) -> Result<(), Error> {
         let json = collector.json().map_err(Error::Io)?;
         let summary = collector.summary().map_err(Error::Io)?;
         for (path, contents) in [(&self.json, json), (&self.summary, summary)] {
@@ -71,7 +73,7 @@ impl Destination {
             if collector.drew_secrets() {
                 wizexec::runtime::files::publish_private(path, &contents).map_err(Error::Io)?;
             } else {
-                super::edit::publish_new(path, &contents, None).map_err(Error::Publication)?;
+                transaction::publish_new(path, &contents, None).map_err(Error::Publication)?;
             }
         }
         Ok(())

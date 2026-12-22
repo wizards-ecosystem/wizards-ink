@@ -377,6 +377,39 @@ impl Withheld {
         }
         lines.join("\n")
     }
+
+    /// The refusal of one session entry, whose session holds no lock and takes its grants at the start.
+    pub fn explain_session(&self) -> String {
+        let mut lines = Vec::new();
+        if !self.effects.is_empty() {
+            let flags = self
+                .effects
+                .iter()
+                .map(|effect| format!("--allow {effect}"))
+                .collect::<Vec<_>>()
+                .join(" ");
+            lines.push(format!(
+                "error: this entry uses {}, which the session was not allowed\n  = help: start the session with {flags} to grant it",
+                self.effects.join(", ")
+            ));
+        }
+        for used in &self.ambient {
+            lines.push(format!(
+                "error: this entry uses {} ambiently, and `--allow {}` bounds only a capability\n  = help: pass a capability to the code that needs {}, or allow `{}` without a target",
+                used.effect, used.grant, used.effect, used.effect
+            ));
+        }
+        for reach in &self.native {
+            lines.push(format!(
+                "error: this entry uses the {} binding `{}`, {}, and the session was not allowed it\n  = help: a session holds no lock, so no binding loads in it: run the program with `wzi run --allow native:{}`",
+                reach.class.name(),
+                reach.binding,
+                reach.hazard(),
+                reach.binding
+            ));
+        }
+        lines.join("\n")
+    }
 }
 
 /// Why a launch was refused, before anything ran.

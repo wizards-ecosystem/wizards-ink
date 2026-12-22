@@ -83,7 +83,7 @@ pub struct AggregateRefusal {
     pub cleanup_incomplete: bool,
 }
 
-pub(in crate::vm) struct Ledger {
+pub(super) struct Ledger {
     pub options: MatrixOptions,
     pub usage: AggregateUsage,
     pub cleanup_incomplete: bool,
@@ -91,7 +91,7 @@ pub(in crate::vm) struct Ledger {
 }
 
 impl Ledger {
-    pub(in crate::vm) fn new(options: MatrixOptions) -> Result<Self, String> {
+    pub(super) fn new(options: MatrixOptions) -> Result<Self, String> {
         Ok(Self {
             options: options.validate()?,
             usage: AggregateUsage::default(),
@@ -100,7 +100,7 @@ impl Ledger {
         })
     }
 
-    pub(in crate::vm) fn admit(&mut self, bytes: usize) -> Result<(), AggregateReason> {
+    pub(super) fn admit(&mut self, bytes: usize) -> Result<(), AggregateReason> {
         let total = self
             .usage
             .report_bytes
@@ -122,7 +122,7 @@ impl Ledger {
             .expect("owned matrix payload");
     }
 
-    pub(in crate::vm) fn truncate(&mut self, bytes: usize) {
+    pub(super) fn truncate(&mut self, bytes: usize) {
         assert!(
             bytes <= self.usage.report_bytes,
             "a truncation within the admitted report"
@@ -579,10 +579,7 @@ plain!(
     (i64, wizexec::runtime::host::HostSignal)
 );
 
-pub(in crate::vm) fn reserve<T>(
-    values: &mut Vec<T>,
-    additional: usize,
-) -> Result<(), AggregateReason> {
+pub(super) fn reserve<T>(values: &mut Vec<T>, additional: usize) -> Result<(), AggregateReason> {
     values
         .try_reserve_exact(additional)
         .map_err(|_| AggregateReason::ReportAllocation)
@@ -818,7 +815,7 @@ pub(super) fn file_text(value: &[u8]) -> Result<String, AggregateReason> {
     text(std::str::from_utf8(value).map_err(|_| AggregateReason::BinaryFile)?)
 }
 
-pub(in crate::vm) fn text(value: &str) -> Result<String, AggregateReason> {
+pub(super) fn text(value: &str) -> Result<String, AggregateReason> {
     let mut copy = String::new();
     copy.try_reserve_exact(value.len())
         .map_err(|_| AggregateReason::ReportAllocation)?;

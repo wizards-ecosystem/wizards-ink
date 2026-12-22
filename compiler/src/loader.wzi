@@ -672,13 +672,12 @@ struct Member {
     components: List<String>
 }
 
-/// The checked graph of the root's lock, or None when the root has no package file.
-pub fn package_graph(
+/// The root's package file, its lock and the lock's text, or None when the root has no package file.
+pub fn declared(
     root: Root,
-    toolchain: Toolchain,
-    names: world.Names,
     sources: Map<String, String>,
-) -> Result<Graph?, Unloaded>
+    toolchain: Toolchain,
+) -> Result<(PackageFile, lock.Lock?, String?)?, LoadError>
     uses fs.read
 {
     let text = (try optional_text(root, sources, "wzi.toml")) ?? return Ok(None)
@@ -688,6 +687,20 @@ pub fn package_graph(
         Some(found) => Some(try lock.read("wzi.lock", found))
         None => None
     }
+    Ok(Some((package, held, locked_text)))
+}
+
+/// The checked graph of the root's lock, or None when the root has no package file.
+pub fn package_graph(
+    root: Root,
+    toolchain: Toolchain,
+    names: world.Names,
+    sources: Map<String, String>,
+) -> Result<Graph?, Unloaded>
+    uses fs.read
+{
+    let (package, held, locked_text) =
+        (try declared(root, sources, toolchain)) ?? return Ok(None)
     let (resolved, direct) = try verified(root, toolchain, names, sources, package, held)
     try check_trust(root, package, resolved.members, direct, held)
     Ok(Some(describe(package, resolved, locked_text, Some(toolchain.target))))
@@ -1565,7 +1578,10 @@ fn plugin_of(
     Ok(index)
 }
 
-fn check_declared_steps(package: PackageFile, held: lock.Lock?) -> Result<(), LoadError> {
+pub fn check_declared_steps(
+    package: PackageFile,
+    held: lock.Lock?,
+) -> Result<(), LoadError> {
     let trusted = held.map(fn(found) { found.trust }) ?? []
     for row in trusted {
         if !package.steps.any(fn(declared) { declared.name == row.step }) {

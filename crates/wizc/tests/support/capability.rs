@@ -7,10 +7,10 @@ use std::panic::catch_unwind;
 
 use wizc::project::{self, ModuleData};
 use wizc::vm;
-use wizc::vm::fault_matrix::SimulationWorld;
 use wizexec::authority::record::LaunchRecord;
 use wizexec::authority::{Allowance, Launch, within};
 use wizexec::execution::ExecutionProfile;
+use wizhost::fault_matrix::SimulationWorld;
 use wizir::code::Program;
 use wizir::reach::{Entry, reach};
 

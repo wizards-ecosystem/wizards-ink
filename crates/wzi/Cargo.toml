@@ -17,28 +17,16 @@ categories = ["command-line-utilities", "development-tools", "compilers"]
 workspace = true
 
 [features]
-rehearsal-level = ["wizc/rehearsal-level"]
-image-host = []
-
-[[bin]]
-name = "wizhost"
-path = "src/bin/wizhost.rs"
-required-features = ["image-host"]
+rehearsal-level = ["wizc/rehearsal-level", "wizhost/rehearsal-level"]
 
 [dependencies]
 wizc.workspace = true
 wizexec.workspace = true
-wizgen.workspace = true
+wizhost.workspace = true
 wizir.workspace = true
-wizrt = { workspace = true, features = ["std"] }
-wizvm.workspace = true
-wizwasm.workspace = true
 clap.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 getrandom.workspace = true
 same-file.workspace = true
-
-[target.'cfg(unix)'.dependencies]
-rustix.workspace = true
 

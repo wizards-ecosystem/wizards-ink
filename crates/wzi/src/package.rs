@@ -6,9 +6,9 @@ use std::process::ExitCode;
 use wizc::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
 use wizc::package::{self, Acknowledgment, Description, Locks, Outcome, Project, Report, Version};
 
-use super::console::{self, WriteFailure, eout, eoutln, out, outln};
-use super::transaction::registry;
+use super::registry;
 use super::{Failure, Format, fail, fail_request};
+use wizhost::console::{self, WriteFailure, eout, eoutln, out, outln};
 
 #[derive(clap::Subcommand)]
 pub(super) enum Package {
@@ -431,7 +431,7 @@ fn key(file: &Path) -> ExitCode {
 
 fn publish(registry: &Path, key: Option<&Path>, registry_key: Option<&Path>) -> ExitCode {
     with_request(
-        |request| registry::publish(request, registry, key, registry_key, None),
+        |request| registry::publish(request, registry, key, registry_key),
         |(published, registry_key)| {
             let mut signed = published
                 .publisher

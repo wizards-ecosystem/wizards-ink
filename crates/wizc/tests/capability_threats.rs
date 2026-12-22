@@ -506,7 +506,7 @@ fn simulate(source: &str, world: &str, launch: Option<&Launch>, vm: bool) -> Sim
     let units: Vec<_> = modules.iter().map(ModuleData::unit).collect();
     let unflagged = Launch::unflagged(&checked, &units).unwrap();
     let launch = launch.unwrap_or(&unflagged);
-    let world = wizc::vm::fault_matrix::SimulationWorld::from_json(world).unwrap();
+    let world = wizhost::fault_matrix::SimulationWorld::from_json(world).unwrap();
     let mut driver = world.driver(
         wizc::interp::eval::TEST_SEED,
         wizexec::execution::ExecutionProfile::default(),

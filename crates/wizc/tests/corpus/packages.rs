@@ -88,7 +88,7 @@ outputs = ["output.txt"]
             (file.to_string(), source.as_bytes().to_vec()),
             ("wzi.toml".to_string(), manifest.into_bytes()),
         ];
-        let tree = wizc::package::tree_digest(&files);
+        let tree = wizexec::package::tree_digest(&files);
         let root = format!("/app/.wzi/cache/{tree}");
         for (path, bytes) in files {
             host.files.insert(format!("{root}/{path}"), bytes);
@@ -193,7 +193,7 @@ require_provenance = "signed"
         ("src/tools.wzi".to_string(), source.to_vec()),
         ("wzi.toml".to_string(), manifest.to_vec()),
     ];
-    let tree = wizc::package::tree_digest(&files);
+    let tree = wizexec::package::tree_digest(&files);
     for (file, bytes) in files {
         host.files
             .insert(format!("/app/.wzi/cache/{tree}/{file}"), bytes);

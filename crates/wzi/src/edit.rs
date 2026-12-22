@@ -1,7 +1,7 @@
 use std::path::Path;
 
-use crate::transaction as edit;
-pub(super) use crate::transaction::CommitChange;
+use wizhost::transaction as edit;
+pub(super) use wizhost::transaction::CommitChange;
 
 use super::Failure;
 
@@ -20,14 +20,6 @@ pub(super) fn publish(
     expected: Option<&[u8]>,
 ) -> Result<(), Failure> {
     edit::publish(path, contents, expected).map_err(Into::into)
-}
-
-pub(super) fn publish_new(
-    path: &Path,
-    contents: &[u8],
-    permissions: Option<std::fs::Permissions>,
-) -> Result<(), Failure> {
-    edit::publish_new(path, contents, permissions).map_err(Into::into)
 }
 
 pub(super) fn commit_changes(changes: &[CommitChange]) -> Result<(), Failure> {

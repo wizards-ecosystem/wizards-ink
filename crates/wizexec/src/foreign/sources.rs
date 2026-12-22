@@ -74,6 +74,18 @@ impl Sources {
     }
 }
 
+/// The digest `text` writes as 64 lowercase hex digits.
+pub fn digest(text: &str) -> Option<Digest32> {
+    if !crate::package::is_digest(text) {
+        return None;
+    }
+    let mut bytes = [0; 32];
+    for (at, byte) in bytes.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&text[2 * at..2 * at + 2], 16).ok()?;
+    }
+    Some(bytes)
+}
+
 pub fn hex(digest: &Digest32) -> String {
     digest
         .iter()

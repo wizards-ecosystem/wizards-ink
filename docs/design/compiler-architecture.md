@@ -46,9 +46,15 @@ are `crates/wizvm`, which depends on `wizir`, `wizexec` and, off `wasm32`, the c
 `crates/wizcomp` (`wizir`, `wizexec`, wasmtime); a decoded image runs on it with no compiler linked. The
 Cranelift lowering is `crates/wizgen`, which depends on `wizir`, `wizexec` and Cranelift; the compiled
 program it returns owns its code. A native executable starts in `crates/wizbin`, which depends on
-`wizexec`. Programs with component declarations add `crates/wizbin-component` and `wizcomp`. `crates/wizc` is the frontend: syntax, checking, lowering to WIR-M, monomorphization,
-launch authorization, and the checked entry points over `wizvm::Vm::start`.
-`scripts/os_handoff_gate.py` holds each crate to its dependency budget. This page says
+`wizexec`. Programs with component declarations add `crates/wizbin-component` and `wizcomp`.
+`crates/wizhost` holds what either compiler hands a checked program or a set of files to: launch
+admission, the test and fault-matrix runner, linking and portable output, build plugins, file
+transactions, the package cache and the registry writer. Its programs `wizhost` and `wizfiles` ship
+beside the installed compiler. `crates/wizc` is the frontend: syntax, checking, lowering to WIR-M,
+monomorphization, launch authorization, and the checked entry points over `wizvm::Vm::start`. It
+uses `wizhost` for package storage and build steps, so Cargo refuses a dependency from `wizhost` back to it.
+`scripts/os_handoff_gate.py` holds each crate to its dependency budget and refuses `wizhost` or
+`wizrun` with `wizc` anywhere in its dependencies. This page says
 what each level must preserve; [STATUS.md](../../STATUS.md) says what each implements
 today. [Core WebAssembly](#webassembly-inputs-and-outputs) and the portable image
 share one validated scalar program.
@@ -1478,7 +1484,7 @@ python3 scripts/seed.py --manifest ../inputs/seed.json --manifest-sha256 "$SEED_
 The runner rebuilds the seed first. Its freshly built B compiles the new
 source to A using the previous standard library, image host and runtime.
 The new revision supplies the host tools, standard sources, linker and runtime
-for B and C. Its `wizhost` reports the workspace release and supported levels.
+for B and C. Its `wizhost` reports the workspace release, and A reports the levels it reads.
 The staging command checks the new standard library with A and omits `bin/wzi`.
 A emits B's image and B emits C's image in separate directories.
 The new host verifies and links both. The two images must match byte for byte,
@@ -1598,7 +1604,7 @@ To run an uninstalled frontend against a staged tree, pass its root with
 ./B --toolchain toolchain test examples/v0.1/tests.wzi --filter percentage --json
 ```
 
-Full toolchain staging enables `wzi/image-host` and installs the private host
+Full toolchain staging builds `crates/wizhost` and installs its private host
 at `lib/wizzy/bin/wizhost`. It reads a WIR-M image from a file or
 from standard input (`-`). It verifies the image before selecting an entry or
 opening the project's locked artifacts. Standard input remains available to
@@ -1607,9 +1613,9 @@ declare persistent locals. The standalone host has no saved locals and
 rejects such an image. Shadow registers must be separate from entry values.
 
 ```sh
-wizhost run app.wzm --project . --allow io --entry app.wzi -- argument
-wizhost test app.wzm --project . --filter parser --json
-wizhost build app-mono.wzm --project . --output app
+wizhost run app.wzm --allow io --entry app.wzi -- argument
+wizhost test app.wzm --filter parser --json
+wizhost build app-mono.wzm --output app
 wizhost portable sums.wzm --output sums.wzb
 wizhost portable sums.wzm --wasm --output sums.wasm
 ```
@@ -1617,19 +1623,24 @@ wizhost portable sums.wzm --wasm --output sums.wasm
 `run` and `test` use the VM. The frontend prepares the instances for `build`,
 including the erased bodies that polymorphic recursion needs. The host compiles
 each body and links with the installed native runtime. Each command derives the
-launch from the verified code. Only an explicit `--project` supplies a lock.
+launch from the verified code. The host reads neither `wzi.toml` nor `wzi.lock`.
+The frontend states what they hold as JSON ahead of the image: each locked library
+and component with its digest and its path under `--project`, and each binding
+`[audit]` acknowledges with its position. `--launch-bytes` gives the length. The host
+opens a listed artifact only when its bytes match the digest, and it refuses an
+acknowledgment that names no opaque binding in the verified program.
 The frontend writes the program to a private file so the guest inherits
 standard input. On Unix the host borrows the terminal from a foreground
 launcher for the duration of the run. With `--audit`, a byte count separates
 the frontend's JSON manifest from the image. The host checks the digest of
-the whole file before decoding either part. Only the audit report uses
+the whole file before decoding any part. Only the audit report uses
 the source manifest. Grants and loading decisions come from the verified
 program and the launch arguments.
 
 An explicit source file keeps its own entry even when it imports a module
 called `main`. A project selects its `main` module or the first module in
 source order. The frontend passes the directory it opened to the host so
-the same project supplies the sources, lock and audit acknowledgments.
+the same project supplies the sources and the locked artifacts.
 
 `explain-memory` reads layout, ownership and writeback decisions from the
 lowered program before encoding it. Source spans connect those decisions to
@@ -1741,13 +1752,17 @@ The package store checks names, sizes and digest before publication. An
 existing directory must contain the same files, even if another writer
 created it during publication.
 
-For `publish`, the Wizzy driver parses the package and passes its tree digest
-to the host. The host checks the digest again and takes the manifest and
-the files it signs from one snapshot. It holds the registry lock while
-updating the owner list and version index. `yank` uses the same lock.
-`key` draws its seed from the operating system and creates the named file
-exclusively. Only file paths and public identifiers cross the command
-boundary for signing keys.
+For `publish`, the Wizzy driver reads the package and the registry, applies the
+naming, version and owner rules, signs the release and writes the new index
+text. It sends `wizfiles` that text, the text and package names it decided on,
+and the files of the tree. The host checks the tree digest, takes the registry
+lock and commits only while the index files and package names still match what
+the driver read. Otherwise the driver decides again. The artifact is placed
+first and the version index last. `yank` commits the same way. A publish that
+finds its version already there with the same files, or a yank that changes
+nothing, takes no lock. `key` draws its seed from the operating system, and the
+host creates the named file exclusively with access for its owner only. A
+publisher's seed stays in the driver; `wizfiles` receives only signatures.
 
 For `fmt`, the Wizzy driver collects file names and asks `wizfiles` to
 resolve them in one batch. A directory walk skips links. An explicitly
@@ -1756,7 +1771,7 @@ using the target's package level and committing the edit at that path.
 Reports prefer the explicit spelling. Two hard links have distinct paths.
 Unsaved editor documents keep their lexical identities.
 
-Both CLIs use the [file transaction](../../crates/wzi/src/transaction.rs)
+Both CLIs use the [file transaction](../../crates/wizhost/src/transaction.rs)
 for source edits and skill installation. `fix` checks the candidate workspace
 before committing edits and module renames. `fix --to` moves only the root
 package to the next supported level. It rechecks the transformed modules at
