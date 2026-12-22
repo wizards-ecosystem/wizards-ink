@@ -3090,12 +3090,13 @@ fn names_no_variable(c: Checker, written: String) -> Bool {
         || enum_named(c, written).is_some()
 }
 
-/// A place's type, its own node not written down: a variable, a field path or an index, whose
-/// index expressions are typed as any expression is.
+/// The type of the place an `&` argument lends: a variable, a field path or an index, whose index
+/// expressions are typed as any expression is.
 fn place(c: inout Checker, node: NodeId) -> TypeId {
     require_writable(&c, node)
     let path = place_path(&c, node)
     let (_, ty) = path[path.len() - 1]
+    record(&c, node, false, ty)
     ty
 }
 

@@ -787,11 +787,7 @@ pub fn hover(snapshot: Snapshot, cursor: Cursor) -> Hover? {
         (Some(typed.Resolution.CaptureIndex(_)), _) => ("capture", "")
         _ => ("expression", "")
     }
-    let callable = match (name, callee) {
-        (None, Some(typed.Callee.CallsBuiltin(id))) =>
-            Some(query_authority.builtin_facts(found, id))
-        _ => expression_callable(snapshot, cursor.index, under, spot)
-    }
+    let callable = expression_callable(snapshot, cursor.index, under, spot)
     Some(Hover(what, ty, callable, docs, at: Some(at)))
 }
 
@@ -817,7 +813,9 @@ fn callee_hover(snapshot: Snapshot, callee: typed.Callee) -> Hover? {
     let known = match callee {
         typed.Callee.CallsFunction(id) =>
             named_hover(snapshot, typed.Resolution.FunctionRef(id))
-        typed.Callee.Constructs(id) =>
+        typed.Callee.CallsBuiltin(id) =>
+            named_hover(snapshot, typed.Resolution.BuiltinRef(id))
+        typed.Callee.Constructs(id) | typed.Callee.Updates(id) =>
             named_hover(snapshot, typed.Resolution.ConstructorRef(id))
         typed.Callee.CallsVariant(id, index) =>
             named_hover(snapshot, typed.Resolution.VariantRef(id, index))

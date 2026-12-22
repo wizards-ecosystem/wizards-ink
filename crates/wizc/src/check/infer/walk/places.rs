@@ -67,14 +67,24 @@ impl<'input> Walk<'input> {
         })
     }
 
+    /// The place an `&` argument lends, its type written down as an assigned place's is.
+    pub(super) fn lent_place(&mut self, expr: ExprId) -> CheckResult<()> {
+        self.recorded(expr)?;
+        self.place(expr, true)
+    }
+
+    fn recorded(&mut self, expr: ExprId) -> CheckResult<()> {
+        self.next(move |checker, walk| {
+            let ty = walk.take()?;
+            checker.push_expr_ty(expr, checker.copy_ty(&ty)?)?;
+            walk.result(ty)
+        })
+    }
+
     pub(super) fn assignment_target(&mut self, target: ExprId, compound: bool) -> CheckResult<()> {
         self.next(move |checker, walk| {
             let span = checker.ast.expr(target).span;
-            walk.next(move |checker, walk| {
-                let ty = walk.take()?;
-                checker.push_expr_ty(target, checker.copy_ty(&ty)?)?;
-                walk.result(ty)
-            })?;
+            walk.recorded(target)?;
             match materialize::copy_expr_kind(checker.budget, &checker.ast.expr(target).kind)? {
                 ExprKind::Name(_) => walk.place(target, true)?,
                 ExprKind::Field { .. } | ExprKind::Index { .. } => {

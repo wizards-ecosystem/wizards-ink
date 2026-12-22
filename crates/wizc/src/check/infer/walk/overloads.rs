@@ -72,7 +72,7 @@ impl<'input> Walk<'input> {
             if let Some((expr, by_ref)) = first_expr {
                 walk.overload_first(state)?;
                 if by_ref {
-                    walk.place(expr, true)?;
+                    walk.lent_place(expr)?;
                 } else {
                     walk.argument(expr, None, false)?;
                 }
@@ -148,7 +148,7 @@ impl<'input> Walk<'input> {
                 expected,
             })?;
             if by_ref {
-                walk.place(value, true)?;
+                walk.lent_place(value)?;
             } else {
                 walk.argument(value, None, false)?;
             }
@@ -187,7 +187,7 @@ impl<'input> Walk<'input> {
             };
             walk.module_builtin_first(state, set)?;
             if by_ref {
-                walk.place(value, true)?;
+                walk.lent_place(value)?;
             } else {
                 walk.argument(value, None, false)?;
             }
