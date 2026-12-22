@@ -135,11 +135,11 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         self.b.ins().bor(failed, status)
     }
 
-    /// `unwinding` says the failure on its way out, not `self.pc`, names the site the closes run at.
+    /// The closes run at the site of instruction `released`, or, without one, where the failure on its way out left.
     pub(super) fn collect_retired(
         &mut self,
         failed: Option<Value>,
-        unwinding: bool,
+        released: Option<usize>,
     ) -> Option<Value> {
         if !self.compiler.channels {
             return failed;
@@ -156,7 +156,12 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             .brif(pending, check, &[], done, carried.as_slice());
         self.b.switch_to_block(check);
         self.b.set_cold_block(check);
-        let previous = if unwinding { None } else { self.link_caller() };
+        let previous = released.and_then(|released| {
+            let pc = std::mem::replace(&mut self.pc, released);
+            let previous = self.link_caller();
+            self.pc = pc;
+            previous
+        });
         let call = self.b.ins().call(self.runtime.collect, &[self.ctx]);
         let status = self.b.inst_results(call)[0];
         self.unlink_caller(previous);
@@ -234,9 +239,10 @@ impl<M: Module> Emit<'_, '_, '_, M> {
     ) -> Result<Value, String> {
         let plan = &self.compiler.program.cleanups[plan as usize];
         let mut failed = self.b.ins().iconst(types::I32, i64::from(unwinding));
+        let released = (!unwinding).then_some(self.pc);
         for drop in &plan.entries {
             failed = self
-                .collect_retired(Some(failed), unwinding)
+                .collect_retired(Some(failed), released)
                 .expect("cleanup status");
             failed = self.retire_scopes(&mut scope, Some(drop.slot), failed);
             for &place in &plan.vacancies {
@@ -256,7 +262,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             }
         }
         failed = self
-            .collect_retired(Some(failed), unwinding)
+            .collect_retired(Some(failed), released)
             .expect("cleanup status");
         failed = self.retire_scopes(&mut scope, None, failed);
         if let Some(reg) = plan.retiring {

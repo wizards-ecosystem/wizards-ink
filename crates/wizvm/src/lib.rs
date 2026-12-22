@@ -169,6 +169,8 @@ struct Frame {
     cleanup_observation: Option<u64>,
     base: usize,
     pc: usize,
+    /// The last instruction this frame ran, which released whatever retires before the next.
+    ran: usize,
     /// Where the caller wants this frame's value, in the caller's window.
     dst: Reg,
     caller_base: usize,
@@ -450,7 +452,13 @@ impl Vm<'_> {
         }
         if !continuing_cleanup
             && heap::retirements_pending()
-            && let Some(result) = self.begin_retirement(index, Site { module, span })
+            && let Some(result) = self.begin_retirement(
+                index,
+                Site {
+                    module,
+                    span: info.span_at(self.frames[index].ran),
+                },
+            )
         {
             return result.map(Step::Leave);
         }
@@ -458,6 +466,7 @@ impl Vm<'_> {
         self.check_written(index, info, pc);
         let frame = &mut self.frames[index];
         frame.entry_params = None;
+        frame.ran = pc;
         frame.pc += 1;
         if let Some(collector) = &mut self.coverage {
             collector.instruction(body, pc);

@@ -166,6 +166,7 @@ impl Vm<'_> {
             cleanup_observation: None,
             base,
             pc: 0,
+            ran: 0,
             dst,
             caller_base,
             captures,

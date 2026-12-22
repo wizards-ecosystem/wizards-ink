@@ -1583,7 +1583,7 @@ impl<'checked> Elaborator<'checked> {
                     };
                     if self.copy(Self::ty(body, *base).as_ref()) {
                         let base = self.expr(body, *base)?;
-                        term(Term::Field(base, field))
+                        term(Term::Field(base, field, site))
                     } else {
                         self.held(body, *base, site, |elaborator, body, mut place| {
                             place.path.push(Proj::Field(field));
@@ -2463,7 +2463,8 @@ impl<'checked> Elaborator<'checked> {
                     } else {
                         term(Term::Move(local))
                     };
-                    assigned.push(Stmt::Assign(Rc::new(place), None, part));
+                    let at = self.site(body.module, body.ast.expr(*item).span);
+                    assigned.push(Stmt::Assign(Rc::new(place), None, part, at));
                 }
                 into.push(Stmt::Evaluate(
                     term(Term::Block(assigned, unit(), site)),
@@ -2492,13 +2493,13 @@ impl<'checked> Elaborator<'checked> {
                 };
                 let op = match op {
                     Some(op) => match binop(*op) {
-                        Some(op) => Some((op, site)),
+                        Some(op) => Some(op),
                         None => return outside("a compound short-circuit"),
                     },
                     None => None,
                 };
                 let value = self.operand(body, *value)?;
-                into.push(Stmt::Assign(Rc::new(place), op, value));
+                into.push(Stmt::Assign(Rc::new(place), op, value, site));
             }
             StmtKind::Expr(value) => {
                 let value = self.expr(body, *value)?;

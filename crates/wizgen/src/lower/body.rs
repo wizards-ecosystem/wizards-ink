@@ -166,6 +166,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             }
         }
         let mut flowing = true;
+        let mut ran = None;
         for (pc, &op) in self.guest().body.code.iter().enumerate() {
             if !self.typing.reachable(pc) {
                 continue;
@@ -179,9 +180,10 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             } else if !flowing {
                 return Err(format!("no predecessor for instruction {pc}"));
             }
-            if pc > 0 && self.compiler.channels && flowing {
-                self.collect_retired(None, false);
+            if flowing && ran.is_some() {
+                self.collect_retired(None, ran);
             }
+            ran = Some(pc);
             match op {
                 Op::Jump(target) | Op::BackEdge(target) | Op::IncrementInt(_, target) => {
                     if let Op::IncrementInt(reg, _) = op {

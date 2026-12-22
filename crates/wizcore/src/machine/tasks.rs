@@ -430,7 +430,7 @@ impl Machine<'_> {
         shield(&self.frames).max(self.dirty.last().map(|entry| entry.floor))
     }
 
-    fn here(&self) -> Site {
+    pub(super) fn here(&self) -> Site {
         self.stack.last().map_or(Site(0), |(_, site)| *site)
     }
 
@@ -1875,8 +1875,8 @@ impl Machine<'_> {
     }
 
     /// `[R-CHANNEL]`: a channel no value reaches any more retires, and the running task abandons its
-    /// queue, oldest first, as the next entries of the plan it runs, or directly after the step.
-    pub(super) fn release_channels(&mut self) {
+    /// queue, oldest first, as the next entries of the plan it runs, or directly after the step at `site`.
+    pub(super) fn release_channels(&mut self, site: Site) {
         if matches!(self.control, Control::Idle | Control::Retry) {
             return;
         }
@@ -1913,7 +1913,6 @@ impl Machine<'_> {
             Control::Signal(signal) => Pending::Signal(signal),
             Control::Retry | Control::Idle => unreachable!("checked above"),
         };
-        let site = self.here();
         self.run_plan(plan, site, pending);
     }
 

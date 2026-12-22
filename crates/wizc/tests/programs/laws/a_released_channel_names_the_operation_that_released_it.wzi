@@ -1,0 +1,76 @@
+// run
+// rules: R-CHANNEL, R-DROP, R-LOCAL, R-CALL
+resource Held {
+    name: String
+}
+
+fn fail(text: String) {
+    panic(text)
+}
+
+fn close(held: Held) uses io {
+    match held {
+        Held(name: name) => {
+            match supervise { fail(name) } {
+                Ok(_) => print("not reached")
+                Err(fault) => print("{fault.report()}")
+            }
+        }
+    }
+}
+
+fn filled(name: String) -> Channel<Held> uses io {
+    let ch: Channel<Held> = channel(1)
+    ch.send(Held(name: name))
+    ch
+}
+
+fn count(ch: Channel<Held>) -> Int {
+    1
+}
+
+fn keeper(ch: Channel<Held>) -> fn() -> Int {
+    fn() -> Int { count(ch) }
+}
+
+struct Pair {
+    first: Channel<Held>
+    second: Channel<Held>
+}
+
+fn assigns() uses io {
+    var ch = filled("an assignment")
+    ch = channel(1)
+    print("assigned {count(ch)}")
+}
+
+fn destructures() uses io {
+    var ch = filled("a destructuring assignment")
+    let next: Channel<Held> = channel(1)
+    var n = 0
+    (ch, n) = (next, 1)
+    print("assigned {count(ch)} and {n}")
+}
+
+fn closes() uses io {
+    filled("a temporary").close()
+    print("closed")
+}
+
+fn calls() uses io {
+    let n = keeper(filled("a called closure"))()
+    print("called {n}")
+}
+
+fn projects() uses io {
+    let second = Pair(first: filled("a field's temporary"), second: channel(1)).second
+    print("projected {count(second)}")
+}
+
+fn main() uses io {
+    assigns()
+    destructures()
+    closes()
+    calls()
+    projects()
+}
