@@ -1,4 +1,4 @@
-use wizexec::execution::{GuestMemory, MemoryLimit, TaskKey};
+use wizexec::execution::{GuestMemory, INVALID_ITERATOR, MemoryLimit, TaskKey};
 use wizexec::interp::value::{
     Value, iter_advance, iter_len, live_iteration_position, try_iter_element, try_take_iter_element,
 };
@@ -81,7 +81,7 @@ impl Vm<'_> {
         self.raise_boxed(
             site.module,
             site.span,
-            "invalid WIR iterator position".into(),
+            INVALID_ITERATOR.into(),
         )
     }
 }

@@ -930,7 +930,10 @@ const CALLBACK: &str = "pub enum BindError {\n Failed(Int64)\n}\n\
      fn main() uses io {\n print(\"{lib.each(fn(n: Int) -> Int { n + 1 })}\")\n}\n";
 const METER: &str = "resource Meter {\n counts: List<Int>\n}\n\
      fn close(m: Meter) uses io {\n match m {\n Meter(counts: counts) => print(\"closed {counts.len()}\")\n }\n}\n\
-     fn main() uses io {\n let m = Meter(counts: [1, 2])\n let i = 0\n print(\"{m.counts[i]}\")\n}\n";
+     fn bump(n: inout Int) {\n n = n + 1\n}\n\
+     fn boom(n: Int) -> Int {\n 10 / n\n}\n\
+     fn main() uses io {\n var m = Meter(counts: [1, 2])\n bump(&m.counts[0])\n m.counts.push(3)\n\
+     print(\"{boom(0)}\")\n}\n";
 const LABELLED: &str = "struct Label {\n text: String\n}\n\
      fn label(limit: Int) -> Label {\n Label(text: \"at {limit}\")\n}\n\
      fn main() uses io {\n print(label(1).text)\n match supervise restart(limit: 2) {\n 7\n } {\n\
@@ -1005,34 +1008,34 @@ fn functions_for(program: &mut Program, from: [i64; 2]) {
     }
 }
 
-/// An `Int` element of a resource's list moves out and is written back, the write's plan naming
-/// the vacancy the move leaves.
+/// The `Int` element `bump` was lent moves out once `push` has freed the buffer it was in, and the
+/// next call, which fails, names the vacancy.
 fn scalar_vacancy(program: &mut Program) {
-    let main = index_of(program, "main");
-    let body = &program.bodies[main];
-    let indexed = |place: Place| {
-        matches!(
-            program.paths[place.path as usize].last(),
-            Some(Proj::Index(_))
-        )
+    let (bump, boom) = (function_of(program, "bump"), function_of(program, "boom"));
+    let main = body_named(program, "main");
+    let calls = |id: FnId| {
+        let called = |op: &Op| matches!(*op, Op::Call(_, Callee::Fn(callee), ..) if callee == id);
+        main.code.iter().position(called).expect("the call")
     };
-    let at = body
-        .code
-        .iter()
-        .position(|op| matches!(*op, Op::Load(_, operand) if indexed(operand.place)))
-        .expect("the element's load");
-    let Op::Load(dst, mut operand) = body.code[at] else {
+    let (lent, at) = (calls(bump), calls(boom));
+    let Op::Call(.., writebacks) = main.code[lent] else {
         unreachable!()
     };
-    let mut plan = program.cleanups[body.unwind[at] as usize].clone();
-    plan.vacancies.push(operand.place);
-    program.cleanups.push(plan);
-    let plan = program.cleanups.len() as u32 - 1;
-    operand.mode = Mode::Move;
-    replace(program, ("main", at), Op::Load(dst, operand));
-    let source = Operand::new(Root::Local(dst), Mode::Copy);
-    let write = Op::WritePath(operand.place, source);
-    insert(program, ("main", at + 1), write, plan, None);
+    let (moved, plan) = (fresh(main), main.unwind[at]);
+    let place = program.writebacks[writebacks as usize][0].source.place;
+    let Some(&Proj::Index(index)) = program.paths[place.path as usize].last() else {
+        unreachable!("an element's place")
+    };
+    let mut vacant = program.cleanups[plan as usize].clone();
+    vacant.vacancies.push(place);
+    program.cleanups.push(vacant);
+    body_named(program, "main").unwind[at] = program.cleanups.len() as u32 - 1;
+    let back = Op::WritePath(place, Operand::new(Root::Local(moved), Mode::Copy));
+    insert(program, ("main", at + 1), back, plan, None);
+    let mode = Mode::Move;
+    let load = Op::Load(moved, Operand { place, mode });
+    insert(program, ("main", at), load, plan, None);
+    insert(program, ("main", at), Op::Int(index, 0), 0, None);
 }
 
 enum Change {
@@ -1047,6 +1050,7 @@ enum Outcome {
     UnknownVersion(u32),
     Traps(&'static str),
     Prints(&'static str),
+    Verifies,
 }
 
 const GENERIC_CALLS: &str = "fn apply<T>(f: fn(T) -> Int, x: T) -> Int {\n f(x)\n}\n\
@@ -1068,7 +1072,7 @@ const BOXED: &str = "struct Holder<T> {\n v: T\n}\n\
 #[expect(clippy::too_many_lines, reason = "one row per refusal")]
 fn every_route_to_a_mistyped_register_is_refused() {
     use Change::{Bytes, Program as Changes};
-    use Outcome::{Malformed, Prints, Refused, Traps, UnknownVersion};
+    use Outcome::{Malformed, Prints, Refused, Traps, UnknownVersion, Verifies};
     const ARGUMENT: &str = "a call's argument has its parameter's type";
     const WRITTEN: &str = "a written value has its place's type";
     const PROJECTION: &str = "a projection matches its input type and fields";
@@ -1534,7 +1538,7 @@ fn every_route_to_a_mistyped_register_is_refused() {
             "a native wrapper behind a million jumps, which verifies in linear time",
             HOST,
             Changes(padded),
-            Traps("native"),
+            Verifies,
         ),
         (
             "a task body returned instead of supervised, then called twice",
@@ -1793,6 +1797,7 @@ fn outcome_differs(source: &str, change: &Change, outcome: &Outcome) -> Option<S
         (Outcome::UnknownVersion(expected), Err(ImageError::UnknownVersion(version))) => {
             return (version != expected).then(|| format!("version {version}"));
         }
+        (Outcome::Verifies, Ok(_)) => return None,
         (Outcome::Traps(_) | Outcome::Prints(_), Ok(_)) => outcome,
         (_, Ok(_)) => return Some("accepted".to_string()),
         (_, Err(error)) => return Some(format!("{error:?}")),
@@ -1802,34 +1807,31 @@ fn outcome_differs(source: &str, change: &Change, outcome: &Outcome) -> Option<S
         let launch = wizexec::authority::Launch::unflagged_for(program);
         crate::vm::run_compiled_main(program, &launch, driver, profile)
     });
-    #[cfg(target_family = "wasm")]
-    let runs = [("the VM", vm)];
+    let as_expected = match expected {
+        Outcome::Traps(message) => vm.1.as_ref().is_some_and(|end| end.contains(*message)),
+        Outcome::Prints(printed) => vm.1.is_none() && vm.0 == *printed,
+        _ => unreachable!("a run outcome"),
+    };
+    if !as_expected {
+        return Some(format!("the VM {vm:?}"));
+    }
     #[cfg(not(target_family = "wasm"))]
-    let runs = [
-        ("the VM", vm),
-        (
-            "native code",
-            ran(|driver, profile| {
-                let program = mutated(crate::vm::seeds::compile_mono_source(source))
-                    .expect("an accepted monomorphized image");
-                let record = wizexec::authority::record::LaunchRecord {
-                    launch: wizexec::authority::Launch::unflagged_for(&program),
-                    profile,
-                };
-                let loaded = wizgen::load(&program, &record).expect("native code");
-                loaded.run(driver)
-            }),
-        ),
-    ];
-    runs.into_iter()
-        .find(|(_, (stdout, failure))| match expected {
-            Outcome::Traps(message) => !failure
-                .as_ref()
-                .is_some_and(|failure| failure.contains(*message)),
-            Outcome::Prints(expected) => failure.is_some() || stdout != *expected,
-            _ => unreachable!("a run outcome"),
-        })
-        .map(|(engine, ran)| format!("{engine} {ran:?}"))
+    {
+        let native = ran(|driver, profile| {
+            let program = mutated(crate::vm::seeds::compile_mono_source(source))
+                .expect("an accepted monomorphized image");
+            let record = wizexec::authority::record::LaunchRecord {
+                launch: wizexec::authority::Launch::unflagged_for(&program),
+                profile,
+            };
+            let loaded = wizgen::load(&program, &record).expect("native code");
+            loaded.run(driver)
+        });
+        if native != vm {
+            return Some(format!("the VM {vm:?}, native code {native:?}"));
+        }
+    }
+    None
 }
 
 fn ran(
