@@ -1125,11 +1125,12 @@ frontend.
 
 The VM checks a value's kind where an instruction uses it; native code does not, so the
 WIR-M verifier (`crates/wizir/src/verify.rs` and `verify/`) checks each fact native code
-takes from an image, and a mutant the verifier accepts runs on both engines to the same
-defined outcome ([ADR-0225](../decisions/0225-the-fixed-point-is-held-with-the-checks-it-cannot-replace-and-the-frozen-seed-keeps-running.md)
+takes from an image but the one named at the end of this section, and an image the verifier
+accepts is meant to run on both engines to the same defined outcome ([ADR-0225](../decisions/0225-the-fixed-point-is-held-with-the-checks-it-cannot-replace-and-the-frozen-seed-keeps-running.md)
 items 1 and 7). Each class of reliance and the check that discharges it, `implemented`.
-The mutants are in `crates/wizc/src/vm/verify/tests.rs`: most are refused, and each accepted
-one runs on the VM and as native code to one outcome (`tested`):
+The mutants are in `crates/wizc/src/vm/verify/tests.rs`: a table of images each changed by hand,
+and a test that gives every place in two programs each other root and mode. Each mutant is
+refused, or runs on the VM and as native code to one outcome (`tested`):
 
 - **Register types and layouts.** The strict walk in `verify/types.rs` types every
   register at every instruction and checks every join frame. Lowering re-runs that walk
@@ -1146,9 +1147,11 @@ one runs on the VM and as native code to one outcome (`tested`):
 - **Shared cells and `inout` places.** Native code finds the address of every `inout` place
   before a call and writes through it after, and another holder of a cell may read it during
   any call. So the places of one call do not overlap, and no cell or place of the same call
-  selects one; a move never takes a whole shared cell (`verify.rs`). A closure that shares a
-  cell is only called, or passed to a function whose code is known and only calls it, while
-  the cell lives, and none passed to a call reaches one of the call's `inout` places. A
+  selects one; a move never takes a whole shared cell, a closure shares each cell under one
+  name, and nothing writes a snapshot or lends one `inout`, since every run of the closure
+  reads it (`verify.rs`). A closure that shares a cell is only called, or passed to code that
+  only calls it, while the cell lives. For a requirement that is every implementation the call
+  may enter, and a function value is never passed one. None passed to a call reaches one of the call's `inout` places. A
   closure never writes a cell that holds its own copy (`verify/sharing.rs`).
 - **Calls and closures.** `verify.rs` checks call windows, arities, writeback sets and
   dictionary declarations, and `verify/types.rs` checks arguments and each bound call's
@@ -1183,7 +1186,8 @@ one runs on the VM and as native code to one outcome (`tested`):
 
 A plan a body names lists each slot once, checked once per body, and an instruction's
 register effects are listed in linear time, so walking one instruction's slots and effects
-costs at most the frame's registers, and `MAX_VERIFIER_CELLS` bounds the sum over a body. A plan's vacancies are not
+costs at most the frame's registers, and `MAX_VERIFIER_CELLS` bounds the sum over a body.
+What the trait and closure passes keep about calls is bounded by `MAX_VERIFIER_FACTS`. A plan's vacancies are not
 bounded this way; the slot walks of the passes this section does not name were not measured.
 
 The runtime and the rest of the lowering rely on less:
