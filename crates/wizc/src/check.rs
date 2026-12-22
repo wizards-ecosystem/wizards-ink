@@ -398,6 +398,8 @@ pub(super) struct StandardModules<'packages> {
     /// Where each of `standard::MODULES` sits, in that order, when the program loaded it.
     pub(super) modules: [Option<usize>; crate::standard::MODULE_COUNT],
     pub(super) packages: Option<&'packages Arc<crate::package::Packages>>,
+    /// Whether the first module is a REPL session's source.
+    pub(super) session: bool,
 }
 
 struct Declarations {
@@ -1174,6 +1176,9 @@ fn outlined(
     world.packages = standard.packages.cloned();
     let mut slots = ModuleSlots::new(budget)?;
     register_modules(budget, &mut world, modules, &mut slots)?;
+    if standard.session {
+        world.number_session_in(budget, modules)?;
+    }
     // Signature lowering reads the prelude's interfaces before its functions are published.
     world.prelude_module = Some(slots.ids.as_slice()[standard.prelude]);
     world.seal_domains_in(budget, slots.ids.as_slice()[standard.prelude])?;
@@ -1299,6 +1304,7 @@ fn check_program_with_prelude(
         prelude: prelude_index,
         modules: [None; crate::standard::MODULE_COUNT],
         packages: None,
+        session: false,
     };
     let result = check_all(budget, all.as_slice(), entry, standard, None);
     all.finish_checked(budget, result)

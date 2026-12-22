@@ -155,7 +155,21 @@ pub fn check_modules_with_request(
         request,
         modules.get(entry).map_or(PRELUDE, |module| &module.path),
     )?;
-    check_in_use(request, db, &role, modules, entry)
+    check_in_use(request, db, &role, modules, entry, false)
+}
+
+/// Checks a REPL session's modules, its own first.
+pub(crate) fn check_session_with_request(
+    request: &CompilerRequest,
+    db: &RootDatabase,
+    modules: &[ModuleData],
+) -> Result<crate::check::Checked, CompilerError> {
+    request.poll()?;
+    let role = check_role_with_request(
+        request,
+        modules.first().map_or(PRELUDE, |module| &module.path),
+    )?;
+    check_in_use(request, db, &role, modules, 0, true)
 }
 
 pub(crate) fn check_role_with_request(
@@ -173,8 +187,9 @@ pub(super) fn check_loaded(
     modules: &[ModuleData],
     entry: usize,
     fallback_prelude: Option<&ModuleData>,
+    session: bool,
 ) -> Result<check::PreparedChecked, CompilerError> {
-    check_loaded_with(budget, modules, entry, fallback_prelude, None)
+    check_loaded_with(budget, modules, entry, fallback_prelude, session, None)
 }
 
 pub(crate) fn check_loaded_recording(
@@ -211,6 +226,7 @@ pub(crate) fn check_loaded_recording(
             modules,
             entry,
             fallback_prelude,
+            false,
             Some(&mut inference),
         );
         *output = inference.output;
@@ -234,8 +250,9 @@ fn check_in_use(
     role: &AnalysisRole,
     modules: &[ModuleData],
     entry: usize,
+    session: bool,
 ) -> Result<crate::check::Checked, CompilerError> {
-    db.with_database(|db| check_admitted(request, db, role, modules, entry))
+    db.with_database(|db| check_admitted(request, db, role, modules, entry, session))
 }
 
 fn loaded_packages(
@@ -275,6 +292,7 @@ fn standard_modules<'packages>(
         prelude,
         modules: positions,
         packages,
+        session: false,
     })
 }
 
@@ -296,6 +314,7 @@ fn check_loaded_with(
     modules: &[ModuleData],
     entry: usize,
     fallback_prelude: Option<&ModuleData>,
+    session: bool,
     inference: Option<&mut check::InferenceRequest<'_>>,
 ) -> Result<check::PreparedChecked, CompilerError> {
     let mut refs = module_references(budget, modules)?;
@@ -314,7 +333,10 @@ fn check_loaded_with(
         (prelude_index, Some(prelude))
     };
     let packages = loaded_packages(budget, modules)?;
-    let standard = standard_modules(budget, modules, prelude, packages.as_ref())?;
+    let standard = check::StandardModules {
+        session,
+        ..standard_modules(budget, modules, prelude, packages.as_ref())?
+    };
     let result = match inference {
         Some(inference) => check::check_loaded_program_recording(
             budget,
@@ -358,6 +380,7 @@ fn check_admitted(
     role: &AnalysisRole,
     modules: &[ModuleData],
     entry: usize,
+    session: bool,
 ) -> Result<crate::check::Checked, CompilerError> {
     for module in modules {
         module.validate_analysis(request.control())?;
@@ -383,8 +406,14 @@ fn check_admitted(
     };
     request.admit_modules(modules, entry, fallback.as_ref())?;
     request.control().poll()?;
-    let checked = check_loaded(request.control(), modules, entry, fallback.as_ref())
-        .map_err(|error| request.control().stop_error(error))?;
+    let checked = check_loaded(
+        request.control(),
+        modules,
+        entry,
+        fallback.as_ref(),
+        session,
+    )
+    .map_err(|error| request.control().stop_error(error))?;
     let checked = checked
         .prepare_publish(request.control(), request.control().poll())
         .map(check::ReadyChecked::publish)?;

@@ -209,6 +209,7 @@ pub fn declared_units(
         program,
         source,
         Map<resolve.ModuleKey, resolve.Resolution>(),
+        false,
         &spent,
     )
 }
@@ -218,6 +219,7 @@ pub fn declare_with_imports(
     program: Program,
     source: language.Language,
     retained: Map<resolve.ModuleKey, resolve.Resolution>,
+    session: Bool,
     spent: inout Meter,
 ) -> Declaration {
     var units = List<Unit>()
@@ -240,7 +242,7 @@ pub fn declare_with_imports(
     }
     var base = source.world
     base.types.meter = spent
-    let (declared, checked_units) = declare.declare(units, base, source.prelude)
+    let (declared, checked_units) = declare.declare(units, base, source.prelude, session)
     spent = declared.world.types.meter
     Declaration(modules, units: checked_units, resolutions, declared)
 }

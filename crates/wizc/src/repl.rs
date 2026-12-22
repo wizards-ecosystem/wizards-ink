@@ -10,7 +10,6 @@ use crate::api::{RenameError, RetireWithRequest, Session, WorkspaceChange};
 use crate::authority::AuditReport;
 use crate::check::world::ValueDef;
 use crate::check::{Binding, Checked, PreparedTemporaryChecked};
-use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
     PrepaidTextBuffer, finish_owned, retire_owned_text, retire_text, text_eq, u64_len,
 };
@@ -493,7 +492,7 @@ impl Repl {
             )?;
             return Err(Rejection::bare(text).into());
         }
-        let inferred = project::check_modules_with_request(request, db, modules, 0)?;
+        let inferred = project::check_session_with_request(request, db, modules)?;
         let inferred = inferred.prepare_temporary(request.control())?;
         let inferred_main = session_main(&inferred)?;
         let main_span = inferred.world.fn_info(inferred_main).span;
@@ -1223,7 +1222,7 @@ fn check_with_clause(
     db: &RootDatabase,
     modules: &[ModuleData],
 ) -> Result<PreparedTemporaryChecked, CompileError> {
-    let checked = project::check_modules_with_request(request, db, modules, 0)?;
+    let checked = project::check_session_with_request(request, db, modules)?;
     let checked = checked.prepare_temporary(request.control())?;
     let mut complaints = checked.module_tables[0]
         .diagnostics
