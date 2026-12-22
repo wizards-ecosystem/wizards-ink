@@ -484,10 +484,11 @@ fn ownership(
         return ""
     }
     let (passing, ends) = match hit.body.owner {
-        typed.Owner.OfFunction(id) => (
-            found.fns[id].signature.params.get(slot).map(fn(param) { param.passing }),
-            holds.retired_resource(found, id),
-        )
+        typed.Owner.OfFunction(id) =>
+            (
+                found.fns[id].signature.params.get(slot).map(fn(param) { param.passing }),
+                holds.retired_resource(found, id),
+            )
         _ => (None, None)
     }
     if discards {
@@ -614,7 +615,8 @@ pub fn hover(snapshot: Snapshot, cursor: Cursor) -> Hover? {
             let heading = variant_heading(found, def, def.variants[variant])
             (heading, item_docs(snapshot, def.module, def.start), at)
         }
-        _ if view.is_pattern(view.kind(syntax, hit.node)) => ("pattern", "", Some(written))
+        _ if view.is_pattern(view.kind(syntax, hit.node)) =>
+            ("pattern", "", Some(written))
         _ => ("expression", "", Some(written))
     }
     Some(
