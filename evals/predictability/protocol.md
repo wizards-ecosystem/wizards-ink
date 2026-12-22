@@ -230,6 +230,11 @@ rule is under test. Before each later step a session is
 told only which file was added and to answer the same questions again on a fresh sheet. The tour's
 examples must not repeat a snippet, or step 2 would test reading and not the rule.
 
+The step 3 message names the editor's hover as `wzi query hover --file <file> --line <n> --column <n>`.
+The reader sheet promises an editor with hover, but the counted readers' phase 2 message did not say
+how to ask for one. A follow-up reader can therefore meet hover text that the counted readers did
+not, and the result says so.
+
 ## Analysis
 
 The study is descriptive: six readers support counts, not significance tests.
