@@ -188,7 +188,7 @@ impl<'input> Walk<'input> {
                 if checker.const_mode {
                     self.result(checker.const_call_error(span)?)?;
                 } else if !checker.world.fn_info(id).params.is_empty()
-                    && checker.shares_name_with_prelude(&name)?
+                    && checker.shares_name_with_prelude(&name, id)?
                 {
                     self.overload(expr, name, args, span, expected)?;
                 } else {

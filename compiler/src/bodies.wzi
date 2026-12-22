@@ -5574,14 +5574,15 @@ fn choose(
     }
     let message =
         "the type here isn't known yet, so `{name}` can't be resolved: annotate it"
-    if through_hole(&c, ty) || is_never(&c, ty) {
+    let refused = !(qualified && unknown) && first_matching_tier(matching).is_none()
+    if !refused && (through_hole(&c, ty) || is_never(&c, ty)) {
         return unreached_call(&c, node, ty, message, rest)
     }
-    if unknown {
-        cannot_infer(&c, node, message)
-    } else if first_matching_tier(matching).is_none() {
+    if refused {
         let shown = shown_resolved(&c, ty)
         error_at(&c, "no-overload", node, "`{name}` does not accept {shown}")
+    } else if unknown {
+        cannot_infer(&c, node, message)
     } else if matching.all(fn(tier) { tier.all(provided) }) {
         error_at(
             &c,
