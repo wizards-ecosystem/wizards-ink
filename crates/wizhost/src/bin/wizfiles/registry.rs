@@ -57,12 +57,11 @@ pub(super) fn transact() -> Result<(), String> {
             create_if_empty(&registry, definition.as_bytes()).map(|()| true)
         }
         Request::Commit(mut change) => {
-            let artifact = match change.artifact.take() {
-                Some(artifact) => Some((artifact.tree, read_package(&mut input, artifact.files)?)),
-                None => {
-                    finish(&mut input, "registry transaction")?;
-                    None
-                }
+            let artifact = if let Some(artifact) = change.artifact.take() {
+                Some((artifact.tree, read_package(&mut input, artifact.files)?))
+            } else {
+                finish(&mut input, "registry transaction")?;
+                None
             };
             commit(&change, artifact.as_ref())
         }
