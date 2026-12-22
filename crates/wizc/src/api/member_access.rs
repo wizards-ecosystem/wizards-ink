@@ -930,7 +930,7 @@ fn member_operator_end(
             _ => break,
         }
     }
-    if !trailing_trivia && index > 0 && lexed.tokens[index - 1].kind == TokenKind::Ident {
+    if !trailing_trivia && index > 0 && lexed.tokens[index - 1].kind.is_word() {
         index = skip_member_trivia(meter, lexed, index - 1)?;
     }
     Ok(Some(index))

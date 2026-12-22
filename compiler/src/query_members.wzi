@@ -103,7 +103,7 @@ fn member_access(syntax: Syntax, offset: Int) -> Access? {
         }
         end -= 1
     }
-    if end == low && end > 0 && tokens.kinds[end - 1] == TokenKind.Ident {
+    if end == low && end > 0 && is_word(syntax, end - 1) {
         end = before_trivia(syntax, end - 1)
     }
     if end < 2 {
@@ -120,6 +120,15 @@ fn member_access(syntax: Syntax, offset: Int) -> Access? {
         return None
     }
     Some(Access(receiver: previous - 1, operator, optional))
+}
+
+/// Whether a token is a name or a keyword, which a name cut short may read as.
+fn is_word(syntax: Syntax, at: Int) -> Bool {
+    let tokens = syntax.tokens
+    tokens.kinds[at] == TokenKind.Ident
+        || token
+            .keywords()
+            .contains_key(syntax.source[tokens.starts[at]..tokens.starts[at + 1]])
 }
 
 fn before_trivia(syntax: Syntax, before: Int) -> Int {
