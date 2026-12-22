@@ -226,6 +226,9 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                     failed = self.retire_index(place, failed)?;
                 }
             }
+            if unwinding && let Some(binding) = self.guest().body.shadowed_by(drop.slot) {
+                self.release(binding);
+            }
             if drop.holds_resource {
                 failed = self.abandon(drop.slot, self.runtime.cleanup, failed);
             } else {

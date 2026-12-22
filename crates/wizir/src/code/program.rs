@@ -152,6 +152,15 @@ impl Body {
         shadow_in(&self.shadows, reg)
     }
 
+    /// The binding `shadow` keeps to its block's end, when it is a shadow.
+    pub fn shadowed_by(&self, shadow: Reg) -> Option<Reg> {
+        if !self.is_shadow(shadow) {
+            return None;
+        }
+        let binding = self.shadows.iter().position(|&kept| kept == shadow)?;
+        Reg::try_from(binding).ok()
+    }
+
     pub fn has_linear(&self) -> bool {
         self.params.iter().any(|param| param.ownership.is_linear())
             || self
