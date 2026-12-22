@@ -917,8 +917,7 @@ pub fn request(program: inout Program, wanted: Request) -> BodyId {
 fn ask(program: inout Program, id: BodyId) {
     let body = program.asking ?? return
     if program.layers[id.index] == program.layers[body.index] + 1
-        && program.parents[id.index].last() != Some(body)
-    {
+        && program.parents[id.index].last() != Some(body) {
         program.parents[id.index].push(body)
     }
 }
