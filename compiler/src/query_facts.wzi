@@ -2,6 +2,7 @@ import std.json
 import tool_json
 import diagnostics
 import holds
+import language
 import query_authority
 import query_authority.Callable
 import query_accounting.Request
@@ -545,6 +546,13 @@ fn item_docs(snapshot: Snapshot, module: Int, start: Int) -> String {
     }
 }
 
+fn type_docs(snapshot: Snapshot, id: Int) -> String {
+    language.type_docs(snapshot.language, id) ?? {
+        let def = snapshot.analysis.program.world.defs[id]
+        item_docs(snapshot, def.module, def.start)
+    }
+}
+
 fn variant_heading(found: World, def: world.Def, variant: world.Variant) -> String {
     let heading = "{def.name}.{variant.name}"
     if variant.labels.len() == 0 {
@@ -607,13 +615,13 @@ pub fn hover(snapshot: Snapshot, cursor: Cursor) -> Hover? {
         (_, Some(typed.Matched.MatchesStruct(id, _))) => {
             let def = found.defs[id]
             let at = call_location(snapshot, typed.Callee.Constructs(id))
-            ("struct {def.name}", item_docs(snapshot, def.module, def.start), at)
+            ("struct {def.name}", type_docs(snapshot, id), at)
         }
         (_, Some(typed.Matched.MatchesVariant(id, variant, _))) => {
             let def = found.defs[id]
             let at = call_location(snapshot, typed.Callee.Constructs(id))
             let heading = variant_heading(found, def, def.variants[variant])
-            (heading, item_docs(snapshot, def.module, def.start), at)
+            (heading, type_docs(snapshot, id), at)
         }
         _ if view.is_pattern(view.kind(syntax, hit.node)) =>
             ("pattern", "", Some(written))

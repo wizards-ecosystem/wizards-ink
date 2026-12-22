@@ -354,6 +354,13 @@ fn written_signature(entries: List<Entry>) -> Result<String, String> {
     )
 }
 
+/// What a type's `[[type]]` row says of it, each row being the definition at its place.
+pub fn type_docs(language: Language, def: Int) -> String? {
+    let rows = language.doc.sections.filter(fn(section) { section.name == "type" })
+    let row = rows.get(def) ?? return None
+    Some(text(row.entries, "docs").unwrap_or(""))
+}
+
 /// A `[[type]]` row's type added to the world at the row's place, with its kind, sealing and
 /// parameters and no members yet: under its host module, and by its bare name where it has none or
 /// is `prelude`.
