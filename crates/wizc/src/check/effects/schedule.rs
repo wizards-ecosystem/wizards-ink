@@ -199,20 +199,21 @@ impl<'budget> Walk<'budget> {
                 pending.push(|| Step::Structural(expr, position))?;
                 pending.push_value(*base)?;
             }
-            ExprKind::Index {
-                base: lhs,
-                index: rhs,
-            }
-            | ExprKind::Binary { lhs, rhs, .. } => {
+            ExprKind::Index { base, index } => {
                 pending.push(|| Step::Structural(expr, position))?;
-                pending.push_value(*rhs)?;
-                pending.push_value(*lhs)?;
+                pending.push_value(*index)?;
+                pending.push_value(*base)?;
             }
             ExprKind::Range { start, end, .. } => {
                 pending.push_value(*end)?;
                 pending.push_value(*start)?;
             }
             ExprKind::Unary { operand, .. } => pending.push_value(*operand)?,
+            ExprKind::Binary { lhs, rhs, .. } => {
+                pending.push(|| Step::Structural(expr, position))?;
+                pending.push_value(*rhs)?;
+                pending.push_value(*lhs)?;
+            }
             ExprKind::Chain { operands, .. } => {
                 for operand in operands.iter().rev() {
                     self.budget.work(1)?;
@@ -238,11 +239,7 @@ impl<'budget> Walk<'budget> {
             ExprKind::Hole | ExprKind::Missing(_) => {
                 self.schedule_unknown(expr, position, &expression.kind, pending)?;
             }
-            ExprKind::Return(value) => {
-                if let Some(value) = value {
-                    pending.push_value(*value)?;
-                }
-            }
+            ExprKind::Return(Some(value)) => pending.push_value(*value)?,
             ExprKind::Try(inner) => self.schedule_try(expr, position, *inner, pending)?,
             ExprKind::Spawn(thunk) => self.schedule_spawn(*thunk, pending)?,
             ExprKind::Supervise { policy, thunk } => {
@@ -265,7 +262,8 @@ impl<'budget> Walk<'budget> {
             }
             ExprKind::MapLit(entries) => self.schedule_map_entries(entries, pending)?,
             ExprKind::Str(parts) => self.schedule_holes(parts, pending)?,
-            ExprKind::Break
+            ExprKind::Return(None)
+            | ExprKind::Break
             | ExprKind::Continue
             | ExprKind::Int(_)
             | ExprKind::Float(_)
