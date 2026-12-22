@@ -21,24 +21,6 @@ use wizir::language::std_modules;
 const OWNER_RETIREMENT: u64 = 1;
 const EMPTY_DFS_RETIREMENT: u64 = 5;
 
-#[derive(Debug)]
-pub(super) struct ConstGraph {
-    pub(super) dependencies: Vec<Vec<ConstId>>,
-    pub(super) order: Vec<ConstId>,
-}
-
-impl Retirement for ConstGraph {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        budget.work(OWNER_RETIREMENT)?;
-        let work = add(
-            budget,
-            OWNER_RETIREMENT,
-            self.dependencies.retirement_work_in(budget)?,
-        )?;
-        add(budget, work, self.order.retirement_work_in(budget)?)
-    }
-}
-
 #[derive(Clone, Copy)]
 enum VisitState {
     Unvisited,
@@ -168,13 +150,14 @@ impl Dfs {
 
 scalars!(VisitState);
 
+/// Every constant after those its initialiser reads.
 pub(super) fn check(
     budget: &dyn Budget,
     world: &World,
     modules: &[(String, &ast::Module)],
     tables: &mut [ModuleTables],
     storage: &[TableStorage],
-) -> Result<ConstGraph, CompilerError> {
+) -> Result<Vec<ConstId>, CompilerError> {
     budget.work(1)?;
     budget.nodes(1)?;
     let mut dependencies = owned_vec(budget)?;
@@ -213,12 +196,9 @@ pub(super) fn check(
         })?;
     }
     let order = dfs.finish(budget)?;
-    let graph = admit(budget, OWNER_RETIREMENT, || ConstGraph {
-        dependencies,
-        order,
-    })?;
+    budget.work(dependencies.retirement_work_in(budget)?)?;
     budget.poll()?;
-    Ok(graph)
+    Ok(order)
 }
 
 pub(super) fn linear_constant(

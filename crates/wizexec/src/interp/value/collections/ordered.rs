@@ -297,16 +297,12 @@ impl WzMap {
     }
 
     pub fn get_mut(&mut self, key: &MapKey) -> Option<&mut Value> {
-        self.entry_mut(key).map(|(_, value)| value)
-    }
-
-    pub fn entry_mut(&mut self, key: &MapKey) -> Option<(&mut MapKey, &mut Value)> {
         let at = self.table.find(key)?;
-        let (key, value) = self.table.entries[at]
+        let (_, value) = self.table.entries[at]
             .value
             .as_mut()
             .expect("a found entry");
-        Some((key, value))
+        Some(value)
     }
 
     pub fn len(&self) -> usize {

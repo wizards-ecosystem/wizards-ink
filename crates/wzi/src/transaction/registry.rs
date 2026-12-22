@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use wizc::compiler_control::{CompilerProfile, CompilerRequest};
-use wizc::package::{self, Keys, Published, Signer, Version};
+use wizc::package::{self, Judged, Keys, Predecessor, Published, Signer, Version};
 
 use crate::{Failure, FailureMessage};
 
@@ -17,6 +17,7 @@ enum Request {
     Publish {
         registry: PathBuf,
         tree: String,
+        after: Option<After>,
         key: Option<PathBuf>,
         registry_key: Option<PathBuf>,
     },
@@ -26,6 +27,13 @@ enum Request {
         version: String,
         undo: bool,
     },
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct After {
+    version: String,
+    tree: String,
 }
 
 pub fn transact(input: impl Read, output: impl Write) -> Result<(), String> {
@@ -55,6 +63,7 @@ fn commit(request: &CompilerRequest, command: Request) -> Result<Value, Failure>
         Request::Publish {
             registry,
             tree,
+            after,
             key,
             registry_key,
         } => {
@@ -64,12 +73,20 @@ fn commit(request: &CompilerRequest, command: Request) -> Result<Value, Failure>
                     message: "a registry key requires a publisher key".to_string(),
                 });
             }
+            let after = after
+                .map(|held| {
+                    Ok::<_, Failure>(Predecessor {
+                        version: version(&held.version)?,
+                        tree: held.tree,
+                    })
+                })
+                .transpose()?;
             let (published, operator) = publish(
                 request,
                 &registry,
                 key.as_deref(),
                 registry_key.as_deref(),
-                Some(&tree),
+                &Judged { tree, after },
             )?;
             json!({
                 "already": published.already,
@@ -80,18 +97,21 @@ fn commit(request: &CompilerRequest, command: Request) -> Result<Value, Failure>
         Request::Yank {
             registry,
             name,
-            version,
+            version: text,
             undo,
         } => {
-            let parsed = Version::parse(&version).ok_or_else(|| Failure::Message {
-                code: "invalid-version",
-                message: format!("invalid version {version}"),
-            })?;
-            json!({"changed": package::yank(request, &registry, &name, parsed, undo)?})
+            json!({"changed": package::yank(request, &registry, &name, version(&text)?, undo)?})
         }
     };
     request.try_publish()?;
     Ok(receipt)
+}
+
+fn version(text: &str) -> Result<Version, Failure> {
+    Version::parse(text).ok_or_else(|| Failure::Message {
+        code: "invalid-version",
+        message: format!("invalid version {text}"),
+    })
 }
 
 pub(crate) fn publish(
@@ -99,7 +119,7 @@ pub(crate) fn publish(
     registry: &Path,
     key: Option<&Path>,
     registry_key: Option<&Path>,
-    tree: Option<&str>,
+    judged: &Judged,
 ) -> Result<(Published, Option<String>), Failure> {
     let publisher = key.map(signer).transpose()?;
     let operator = registry_key.map(signer).transpose()?;
@@ -108,7 +128,7 @@ pub(crate) fn publish(
         registry: operator.as_ref(),
     });
     let published =
-        package::publish_snapshot(request, Path::new("."), registry, keys.as_ref(), tree)?;
+        package::publish_judged(request, Path::new("."), registry, keys.as_ref(), judged)?;
     Ok((published, operator.map(|key| key.public())))
 }
 

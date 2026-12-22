@@ -422,8 +422,7 @@ reports a deadlock: cancellation cannot interrupt a cleanup, so that task and wh
 stay where they are. These rules are `implemented`, `tested` on the VM and the native tier
 by the corpus programs in `crates/wizc/tests/programs/laws/` and those that move resources
 between tasks, such as `examples/v0.3/pipeline.wzi`, and `argued` as T10 and T11 in
-[Wizzy Core's argued cases](../formal/arguments.md#law-3-transfer-and-cleanup). The tree
-walker refuses concurrent programs.
+[Wizzy Core's argued cases](../formal/arguments.md#law-3-transfer-and-cleanup).
 
 `send`, `receive`, and `join` close the payload they are left holding when they fail, so
 like any operation whose cleanup depends on its type argument they are called, not passed
@@ -447,6 +446,3 @@ reads again may copy it; the `large-send` warning names that send.
 - **Detaching a task is unbuilt.** `Shared<T>` and actors ([chapter 16](16-actors.md), designed) are scheduled for M6, after the
   public preview ([ADR-0135](../decisions/0135-ordinary-concurrency-is-tasks-values-moves-and-actors.md),
   [design/concurrency.md](../design/concurrency.md)).
-- **The test-only tree walker does not implement concurrency.** Green tasks are a VM
-  facility; this deliberate boundary says:
-  `structured concurrency needs the bytecode VM`.

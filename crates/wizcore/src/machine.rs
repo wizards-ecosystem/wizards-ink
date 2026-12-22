@@ -2369,6 +2369,10 @@ impl<'program> Machine<'program> {
                 self.unwind_values(held, site, Pending::Value(value));
             }
             Outcome::Undefined(what) => return Err(self.no_rule(crate::prim::rule(prim), what)),
+            Outcome::Outside(what) => {
+                let rule = crate::prim::rule(prim);
+                return Err(self.stuck(rule, Monitor::Outside, what.to_string()));
+            }
             Outcome::Failed { fail, mut rest } => {
                 for (fixed, copy) in writeback {
                     if !copy {

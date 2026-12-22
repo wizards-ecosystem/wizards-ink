@@ -5,6 +5,7 @@ import driver
 import manifest
 import format_check
 import interface_diff
+import interface_diff.Refusal
 import query_accounting
 import query_accounting.Request
 import query_authority
@@ -266,7 +267,10 @@ pub fn call_entry(
                     let proposed =
                         tool_json.text(params, "proposed")
                             ?? return Err("missing proposed version")
-                    interface_diff.version(before, after, previous, proposed)
+                    match interface_diff.version(before, after, previous, proposed) {
+                        Ok(found) => Ok(found)
+                        Err(Refusal.Mislabelled(why) | Refusal.Unread(why)) => Err(why)
+                    }
                 }
             }
         }

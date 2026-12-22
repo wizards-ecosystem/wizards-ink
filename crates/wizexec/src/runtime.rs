@@ -326,10 +326,6 @@ pub trait RuntimeDriver {
     fn stderr(&mut self, text: &str) -> io::Result<()>;
     /// Delivers what standard output holds to the host.
     fn flush(&mut self) -> io::Result<()>;
-    /// The octets of standard input through its next `\n`, or to its end; `None` once it has ended.
-    fn read_line(&mut self) -> io::Result<Option<Vec<u8>>>;
-    /// `count` bytes of standard input, or through the first `until` among them, fewer only where it ends; `None` once it has ended.
-    fn read_bytes(&mut self, count: usize, until: Option<u8>) -> io::Result<Option<Vec<u8>>>;
     /// Whether the standard stream the host passed is a terminal.
     fn is_terminal(&mut self, stream: Stream) -> bool;
     fn args(&mut self) -> &[String];
@@ -402,20 +398,6 @@ pub trait RuntimeDriver {
     fn requested_exits(&self) -> &[u8];
     /// The run is over: standard output is flushed, which fails as any write does.
     fn finish(&mut self) -> io::Result<()>;
-}
-
-/// Runs one host operation to completion on the calling thread, for a machine with no scheduler.
-pub fn block_on(driver: &mut dyn RuntimeDriver, op: HostOp) -> io::Result<host::Reply> {
-    let id = driver.submit(op);
-    loop {
-        if let Some(done) = driver
-            .complete(true)
-            .into_iter()
-            .find(|completion| completion.op == id)
-        {
-            return done.result;
-        }
-    }
 }
 
 /// A stream a production driver writes, and whether it reaches a terminal: a buffer, transcript or pipe it was
@@ -574,53 +556,10 @@ impl RuntimeDriver for ProductionDriver<'_> {
         result
     }
 
-    fn read_bytes(&mut self, count: usize, until: Option<u8>) -> io::Result<Option<Vec<u8>>> {
-        use std::io::{BufRead as _, Read as _};
-
-        if self.closed_stdin {
-            return Ok((count == 0).then(Vec::new));
-        }
-        let mut bytes = Vec::new();
-        let mut input = std::io::stdin().lock().take(count as u64);
-        let read = match until {
-            Some(byte) => input.read_until(byte, &mut bytes),
-            None => input.read_to_end(&mut bytes),
-        };
-        let result = read.map(|read| (read > 0 || count == 0).then_some(bytes));
-        trace!(
-            self,
-            format!(
-                "{}=>{}",
-                HostRequest::ReadStdin {
-                    count: count as u64,
-                    until
-                }
-                .operation(),
-                io_result(&result)
-            )
-        );
-        result
-    }
-
     fn stderr(&mut self, text: &str) -> io::Result<()> {
         let result = self.stderr.writer.write_all(text.as_bytes());
         trace!(self, format!("stderr:{text:?}=>{}", io_result(&result)));
         result
-    }
-
-    fn read_line(&mut self) -> io::Result<Option<Vec<u8>>> {
-        use std::io::BufRead as _;
-
-        if self.closed_stdin {
-            return Ok(None);
-        }
-        let mut line = Vec::new();
-        let result = std::io::stdin()
-            .lock()
-            .read_until(b'\n', &mut line)
-            .map(|read| (read > 0).then_some(StdinLine(line)));
-        trace!(self, format!("stdin.read_line=>{}", io_result(&result)));
-        result.map(|line| line.map(|StdinLine(octets)| octets))
     }
 
     fn is_terminal(&mut self, stream: Stream) -> bool {
@@ -992,16 +931,6 @@ impl SimulationDriver {
     /// Standard output as text, with any byte that is not UTF-8 shown as U+FFFD.
     pub fn stdout_text(&self) -> String {
         String::from_utf8_lossy(&self.stdout).into_owned()
-    }
-
-    fn stdin_line(&mut self) -> Option<Vec<u8>> {
-        let end = self
-            .stdin
-            .iter()
-            .position(|&byte| byte == b'\n')
-            .map_or(self.stdin.len(), |at| at + 1);
-        self.stdin_runs.take(end, &mut Vec::new());
-        (end > 0).then(|| self.stdin.drain(..end).collect())
     }
 
     pub fn replay(recording: Recording) -> Self {
@@ -1397,27 +1326,6 @@ impl RuntimeDriver for SimulationDriver {
         self.finish_host(&operation, result)
     }
 
-    fn read_bytes(&mut self, count: usize, until: Option<u8>) -> io::Result<Option<Vec<u8>>> {
-        let request = HostRequest::ReadStdin {
-            count: count as u64,
-            until,
-        };
-        let operation = request.operation();
-        let result = match self.record_host_request(&operation, request) {
-            Some(error) => Err(error),
-            None if count > 0 && self.stdin.is_empty() => Ok(None),
-            None => {
-                let window = count.min(self.stdin.len());
-                let taken = until
-                    .and_then(|byte| self.stdin.iter().take(window).position(|&b| b == byte))
-                    .map_or(window, |at| at + 1);
-                self.stdin_runs.take(taken, &mut Vec::new());
-                Ok(Some(self.stdin.drain(..taken).collect()))
-            }
-        };
-        self.finish_host(&operation, result)
-    }
-
     fn stderr(&mut self, text: &str) -> io::Result<()> {
         let request = HostRequest::Stderr {
             text: text.to_string(),
@@ -1430,17 +1338,6 @@ impl RuntimeDriver for SimulationDriver {
             Ok(())
         };
         self.finish_host(&operation, result)
-    }
-
-    fn read_line(&mut self) -> io::Result<Option<Vec<u8>>> {
-        let request = HostRequest::ReadLine;
-        let operation = request.operation();
-        let result = match self.record_host_request(&operation, request) {
-            Some(error) => Err(error),
-            None => Ok(self.stdin_line().map(StdinLine)),
-        };
-        self.finish_host(&operation, result)
-            .map(|line| line.map(|StdinLine(octets)| octets))
     }
 
     fn is_terminal(&mut self, stream: Stream) -> bool {
@@ -1816,26 +1713,6 @@ fn io_result<T: fmt::Debug>(result: &io::Result<T>) -> String {
     match result {
         Ok(value) => format!("Ok({value:?})"),
         Err(error) => format!("Err({:?}, {:?})", error.kind(), error.to_string()),
-    }
-}
-
-/// A line of standard input as traces and reports show it: quoted text when it is UTF-8, `Bytes[..]` otherwise.
-#[derive(Clone, PartialEq, Eq)]
-pub struct StdinLine(pub Vec<u8>);
-
-impl fmt::Debug for StdinLine {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match std::str::from_utf8(&self.0) {
-            Ok(text) => write!(formatter, "{text:?}"),
-            Err(_) => formatter.write_str(&hex(&self.0)),
-        }
-    }
-}
-
-#[cfg(feature = "serde")]
-impl serde::Serialize for StdinLine {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_str(&format_args!("{self:?}"))
     }
 }
 

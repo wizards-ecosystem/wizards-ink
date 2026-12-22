@@ -251,11 +251,6 @@ pub(super) fn root_bounds<'caps>(
 }
 
 impl dyn Host + '_ {
-    fn read_through_console(&mut self) -> std::io::Result<Option<Vec<u8>>> {
-        self.driver().through("io.Console");
-        self.driver().read_line()
-    }
-
     pub(super) fn audit(&mut self, event: CapabilityEvent) {
         self.driver().capability(event);
     }
@@ -405,10 +400,6 @@ impl dyn Host + '_ {
                 self.driver().through("time.Clock");
                 plain(Value::Int(self.driver().monotonic_ms()))
             }
-            C::TimeSleep => {
-                self.driver().through("time.Clock");
-                self.sleep_blocking(args.int(1), module, span)
-            }
             C::RandomSource => {
                 self.narrowed_from_root("random.Source", "random", None, "random.source");
                 plain(Value::hold(HostValue::Random))
@@ -442,10 +433,6 @@ impl dyn Host + '_ {
                 self.driver().through("io.Console");
                 self.output(super::Output::Error(args.text(1)), module, span)
             }
-            C::IoReadLine => {
-                let read = self.read_through_console();
-                self.line_read(read, module, span)
-            }
             C::IoWrite => {
                 self.driver().through("io.Console");
                 self.output(super::Output::Bytes(args.text(1).as_bytes()), module, span)
@@ -457,14 +444,6 @@ impl dyn Host + '_ {
             C::IoFlush => {
                 self.driver().through("io.Console");
                 self.output(super::Output::Flush, module, span)
-            }
-            C::IoReadBytes => {
-                self.driver().through("io.Console");
-                self.read_in(args.int(1), None, module, span)
-            }
-            C::IoReadUntil => {
-                self.driver().through("io.Console");
-                self.read_in(args.int(2), Some(args[1].as_byte()), module, span)
             }
             C::IoIsTerminal => {
                 self.driver().through("io.Console");
@@ -481,9 +460,13 @@ impl dyn Host + '_ {
             | C::ProcTerminate
             | C::PipeRelease
             | C::ChildRelease => self.process_builtin(op, args, module, span),
-            C::ProcRead | C::ProcWrite | C::ProcWait => {
-                Err(self.panic_at(module, span, crate::interp::VM_ONLY))
-            }
+            C::TimeSleep
+            | C::IoReadLine
+            | C::IoReadBytes
+            | C::IoReadUntil
+            | C::ProcRead
+            | C::ProcWrite
+            | C::ProcWait => unreachable!("a machine parks {op:?} itself"),
             C::NetHost
             | C::NetName
             | C::NetConnect
@@ -494,7 +477,7 @@ impl dyn Host + '_ {
             | C::NetShutdown
             | C::NetLocalPort
             | C::ListenerRelease
-            | C::SocketRelease => self.net_builtin(op, args, module, span),
+            | C::SocketRelease => self.net_builtin(op, args),
             C::Delegate => {
                 self.language_checked(EventKind::Delegated, &args[0], "delegate");
                 plain(Value::hold(HostValue::Delegated(args.swap_remove(0))))

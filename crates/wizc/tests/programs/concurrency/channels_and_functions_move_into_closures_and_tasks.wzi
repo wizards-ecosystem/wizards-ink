@@ -1,0 +1,51 @@
+// run
+struct Rule {
+    name: String
+    apply: fn(Int) -> Int
+}
+
+struct Line {
+    messages: Channel<Int>
+}
+
+fn received(messages: Channel<Int>) -> Int {
+    messages.receive() ?? -1
+}
+
+fn receiver(messages: Channel<Int>) -> fn() -> Int {
+    fn() { received(messages) }
+}
+
+fn applied(rule: Rule) -> fn(Int) -> Int {
+    fn(value) { (rule.apply)(value) }
+}
+
+fn applied_in_a_task(rule: Rule) -> Int {
+    scope {
+        let task = spawn applied(rule)(6)
+        task.join()
+    }
+}
+
+fn main() uses io {
+    let rule = Rule(name: "double", apply: fn(value) { value * 2 })
+    let messages: Channel<Int> = channel(4)
+    for value in 1..=4 {
+        messages.send(value)
+    }
+    print("{Some(1).map(fn(add) { add + received(messages) })}")
+    print("{receiver(messages)()}")
+    let last = scope {
+        let task = spawn received(messages)
+        task.join()
+    }
+    print("{last}")
+    let line = Line(messages: messages)
+    let next = scope {
+        let task = spawn received(line.messages)
+        task.join()
+    }
+    print("{next}")
+    print("{Some(4).map(fn(value) { (rule.apply)(value) })}")
+    print("{applied(rule)(5)} {applied_in_a_task(rule)} {rule.name}")
+}

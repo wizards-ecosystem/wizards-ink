@@ -192,3 +192,5 @@ answer the warm-up and standalone costs above with its own measurements on a nam
 - Item 2's design is ADR-0230's: the monomorphized WIR-M program is lowered by Cranelift into an object, linked against a runtime archive that does not depend on the checker, and every instruction compiles or the build is refused.
 - Item 3's "until the row replaces it" means: the hot-region tier, its VM fallbacks and native state on VM frames are deleted once every corpus and benchmark program builds to an executable.
 - Item 8: ADR-0230 item 1 names how the portable image is requested once `wzi build` writes executables; `--output` keeps its meaning for both.
+
+**Amended 2026-12-22 (decision 5).** The tree walker is deleted, because the condition the 2026-11-21 amendment set for it is met; [ADR-0224](0224-a-core-machine-is-the-oracle-the-engines-are-checked-against.md) records how. "It stays a test-only reference until then" no longer holds. The VM, native code and the Core oracle are what a program's behaviour is compared on.

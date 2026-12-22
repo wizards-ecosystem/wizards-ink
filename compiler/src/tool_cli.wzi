@@ -228,6 +228,8 @@ pub fn fail(machine: Bool, code: String, message: String) uses io {
             "{tool_json.pretty(tool_json.object([tool_json.member("error", detail)]))}\n",
         )
         io.flush()
+    } else if message.starts_with("error[") {
+        io.eprint("{message}\n")
     } else {
         io.eprint("error: {message}\n")
     }

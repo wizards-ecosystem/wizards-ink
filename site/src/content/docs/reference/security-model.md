@@ -116,7 +116,7 @@ answers 500 on that connection when the handler fails, so one request's bug ends
 request and not the service. `supervise` is `tested` on the VM; the 500 answer is
 `implemented`. A `supervise` does not contain cancellation, process termination, a deadlock,
 a capability denial or a native crash. A guest memory limit reached inside the body comes
-back as a fault (`implemented`; no test exceeds the budget inside `supervise`), but memory
+back as a fault (`tested` on the VM and as native code), but memory
 the budget does not count, such as a native library's, and a failed host allocation still
 end the process.
 

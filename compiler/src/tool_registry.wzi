@@ -1,8 +1,16 @@
 import std.fs
 import std.io
 import std.json
+import entry.Selection
+import interface_diff
 import loader
 import manifest
+import manifest.LoadError
+import manifest.PackageFile
+import query_accounting
+import query_inputs
+import registry
+import resolution
 import tool_args
 import tool_args.Choice
 import tool_args.Parsed
@@ -11,6 +19,8 @@ import tool_args.Spec
 import tool_cli
 import tool_files
 import tool_json
+import tool_package
+import tool_paths
 import toolchain
 
 pub fn run(caps: Caps, named: String?, command: String, words: tool_args.Invocation)
@@ -104,13 +114,26 @@ fn publish(caps: Caps, tree: toolchain.Tree, parsed: Parsed) -> Result<String, S
         Err(error) => return Err(error.message)
     }
     let digest = loader.tree_digest(files)
+    let destination = parsed.values["--registry"].unwrap()
+    let after = match judged(caps, tree, folder, destination, file, files) {
+        Err(error) => return Err(error.message)
+        Ok(Some(row)) =>
+            tool_json.object(
+                [
+                    tool_json.member(
+                        "version",
+                        json.Value.Text(manifest.shown(row.version)),
+                    ),
+                    tool_json.member("tree", json.Value.Text(row.tree)),
+                ],
+            )
+        Ok(None) => json.Value.Null
+    }
     var fields = [
         tool_json.member("action", json.Value.Text("publish")),
-        tool_json.member(
-            "registry",
-            json.Value.Text(parsed.values["--registry"].unwrap()),
-        ),
+        tool_json.member("registry", json.Value.Text(destination)),
         tool_json.member("tree", json.Value.Text(digest)),
+        tool_json.member("after", after),
     ]
     if let Some(key) = parsed.values["--key"] {
         fields.push(tool_json.member("key", json.Value.Text(key)))
@@ -132,6 +155,109 @@ fn publish(caps: Caps, tree: toolchain.Tree, parsed: Parsed) -> Result<String, S
         report = "{report} (registry key {key})"
     }
     Ok(report)
+}
+
+/// The release before this one in the registry, refused when the version is smaller than the
+/// interface difference from it needs. A new major satisfies every difference.
+fn judged(
+    caps: Caps,
+    tree: toolchain.Tree,
+    folder: fs.Dir,
+    destination: String,
+    file: PackageFile,
+    files: List<loader.TreeFile>,
+) -> Result<registry.Release?, LoadError>
+    uses fs.read
+{
+    let held = match fs.read_only(caps, destination) {
+        Ok(held) => held
+        Err(fs.Error.NotFound(_)) => return Ok(None)
+        Err(error) => return Err(loader.cannot_read(destination, manifest.reason(error)))
+    }
+    if let Err(fs.Error.NotFound(_)) = fs.stat(held, "registry.toml") {
+        return Ok(None)
+    }
+    let opened = try registry.open(held, destination, None)
+    let rows = try registry.releases(opened, file.name)
+    let before =
+        rows.filter(fn(row) { row.version < file.version }).last() ?? return Ok(None)
+    if rows.any(fn(row) { row.version == file.version })
+        || before.version.major != file.version.major {
+        return Ok(Some(before))
+    }
+    let previous = manifest.shown(before.version)
+    let proposed = manifest.shown(file.version)
+    match compared(caps, tree, folder, opened, before, file, files) {
+        Ok(_) => Ok(Some(before))
+        Err(interface_diff.Refusal.Mislabelled(why)) =>
+            Err(LoadError(code: "mislabelled-version", path: "./wzi.toml", message: why))
+        Err(interface_diff.Refusal.Unread(why)) => {
+            let shown =
+                "`{file.name}` {proposed} (the patch) cannot be compared with {previous} (the base), so only a new major version can follow it: {why}"
+            Err(manifest.refusal("incomparable-release", "./wzi.toml", None, shown))
+        }
+    }
+}
+
+fn compared(
+    caps: Caps,
+    tree: toolchain.Tree,
+    folder: fs.Dir,
+    from: registry.Registry,
+    before: registry.Release,
+    file: PackageFile,
+    files: List<loader.TreeFile>,
+) -> Result<json.Value, interface_diff.Refusal>
+    uses fs.read
+{
+    let input = query_inputs.local(tree, query_accounting.v1)
+    let (standard, language) = match query_inputs.standard_sources(caps, input) {
+        Ok(found) => found
+        Err(error) => {
+            let (_, why) = query_inputs.error_detail(error)
+            return Err(interface_diff.Refusal.Unread(why))
+        }
+    }
+    let program =
+        fn(shown: String, package: PackageFile, held: List<loader.TreeFile>) {
+            var r = resolution.published(folder, package, from, tree.running)
+            let members = try unread(resolution.resolve(&r))
+            let pins = members.map(
+                fn(member) { (tool_package.pin_of(members, member), member.files) },
+            )
+            let loaded = try unread(
+                loader.tree_program(
+                    shown,
+                    package,
+                    held,
+                    pins,
+                    standard,
+                    tree.running,
+                    language.names,
+                ),
+            )
+            query_inputs.snapshot(loaded, language, Selection.ProjectMain, false)
+        }
+    let shown = tool_paths.under(from.label, "artifacts/{before.tree}")
+    let held = try unread(registry.artifact(from, before.tree))
+    let previous = try unread(
+        loader.member_file(held, shown, file.name, Some(before.version), tree.running),
+    )
+    let base = try program(shown, previous, held)
+    let patch = try program(".", file, files)
+    interface_diff.version(
+        base,
+        patch,
+        manifest.shown(before.version),
+        manifest.shown(file.version),
+    )
+}
+
+fn unread<T>(found: Result<T, LoadError>) -> Result<T, String> {
+    match found {
+        Ok(value) => Ok(value)
+        Err(error) => Err(error.message)
+    }
 }
 
 fn yank(caps: Caps, tree: toolchain.Tree, parsed: Parsed) -> Result<String, String>
@@ -187,7 +313,8 @@ let key_spec =
         conflicts: [],
     )
 
-let registry = Choice(name: "--registry", shown: "--registry <REGISTRY>", values: [])
+let registry_choice =
+    Choice(name: "--registry", shown: "--registry <REGISTRY>", values: [])
 
 let publish_spec =
     Spec(
@@ -196,7 +323,7 @@ let publish_spec =
         brief: None,
         flags: [],
         options: [
-            registry,
+            registry_choice,
             Choice(name: "--key", shown: "--key <KEY>", values: []),
             Choice(
                 name: "--registry-key",
@@ -216,7 +343,7 @@ let yank_spec =
         help: "Stop new resolutions from choosing a published version; a locked one still builds\n\nUsage: wzi yank [OPTIONS] --registry <REGISTRY> <NAME> <VERSION>\n\nArguments:\n  <NAME>     \n  <VERSION>  \n\nOptions:\n      --registry <REGISTRY>  \n      --undo                 Allow the version again\n  -h, --help                 Print help\n",
         brief: None,
         flags: ["--undo"],
-        options: [registry],
+        options: [registry_choice],
         required: ["<NAME>", "<VERSION>"],
         tail: tool_args.Tail.End,
         usage: "[OPTIONS] --registry <REGISTRY> <NAME> <VERSION>",

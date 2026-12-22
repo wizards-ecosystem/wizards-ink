@@ -200,6 +200,8 @@ pub struct Vm<'program> {
     /// Drops first: what the fields retire afterwards is freed, since no instruction runs again.
     _running: heap::RunningMachine,
     memory: GuestMemory,
+    /// The frames of implicit closes, which enter at the memory limit and so are counted apart.
+    close_frames: GuestMemory,
     program: &'program Program,
     linear: Vec<wizir::memory::LinearRegisters>,
     coverage: Option<crate::coverage::Collector>,

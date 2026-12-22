@@ -167,14 +167,14 @@ impl<'load, 'analyzer> LoadedModules<'load, 'analyzer> {
     }
 }
 
-struct SourceLookup<'load, Access> {
+struct SourceLookup<'load, Access: ?Sized> {
     request: &'load CompilerRequest,
     sources: &'load [(String, String)],
     access: &'load Access,
     failure: LoadFailureMode,
 }
 
-impl<Access: SourceAccess> SourceLookup<'_, Access> {
+impl<Access: SourceAccess + ?Sized> SourceLookup<'_, Access> {
     fn load_program(
         &self,
         entry: &Path,
@@ -736,18 +736,23 @@ pub(crate) fn load_project_staged_with_analyzer(
     let lookup = SourceLookup {
         request,
         sources: &[],
-        access: &access::StagedGraphAccess(graph),
+        access: &access::StagedGraphAccess {
+            graph,
+            own: &access::AmbientSourceAccess,
+        },
         failure: LoadFailureMode::Stop,
     };
     lookup.load_project(root, analyze)
 }
 
-/// A project whose `src/` is `files` held in memory, by file name: nothing is listed or read from the disk.
+/// A project whose `src/` is `files` held in memory, by file name, over `graph` when it has dependencies: nothing is
+/// listed or read from the disk.
 #[cfg(not(target_family = "wasm"))]
 pub(crate) fn load_project_hashed_with_analyzer(
     request: &CompilerRequest,
     root: &Path,
     files: &[(String, String)],
+    graph: Option<&package::Loaded>,
     analyze: &mut ModuleAnalyzer<'_>,
 ) -> Result<(Vec<ModuleData>, usize), CompilerError> {
     let source_directory = join_path_with_request(request, root, Path::new("src"))?;
@@ -757,10 +762,18 @@ pub(crate) fn load_project_hashed_with_analyzer(
         let file = join_path_with_request(request, &source_directory, Path::new(name))?;
         sources.push((path_text_with_request(request, &file)?, text.clone()));
     }
+    let staged = graph.map(|graph| access::StagedGraphAccess {
+        graph,
+        own: &access::HashedSources,
+    });
+    let access: &dyn SourceAccess = match &staged {
+        Some(staged) => staged,
+        None => &access::HashedSources,
+    };
     let lookup = SourceLookup {
         request,
         sources: &sources,
-        access: &access::HashedSources,
+        access,
         failure: LoadFailureMode::Stop,
     };
     lookup.load_project(root, analyze)
