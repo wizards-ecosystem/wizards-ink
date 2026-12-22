@@ -38,6 +38,15 @@ impl Checker<'_> {
             self.settle_row_check(&check)?;
         }
         self.publish_holes(frame.holes_found)?;
+        for phase in Phase::FINALIZATION {
+            self.budget.work(1)?;
+            let diagnostics = self.obligations.diagnostics(
+                self.obligation_context(),
+                frame.obligations,
+                phase,
+            )?;
+            self.extend_diagnostics(diagnostics)?;
+        }
         self.settle_hole_owed(frame.holes_found, frame.hole_roots)?;
         for index in frame.audit..self.audit.len() {
             self.budget.work(1)?;
@@ -53,15 +62,6 @@ impl Checker<'_> {
                 self.mark(&ty)?;
             }
             retire::finish(self.budget, ty, Ok(()))?;
-        }
-        for phase in Phase::FINALIZATION {
-            self.budget.work(1)?;
-            let diagnostics = self.obligations.diagnostics(
-                self.obligation_context(),
-                frame.obligations,
-                phase,
-            )?;
-            self.extend_diagnostics(diagnostics)?;
         }
         let work = <Appended as ControlledSnapshot<Obligations>>::settlement_work(
             self.budget,
