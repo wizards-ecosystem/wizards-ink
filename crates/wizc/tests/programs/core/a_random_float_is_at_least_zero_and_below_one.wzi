@@ -1,0 +1,16 @@
+// run
+// rules: P-HOST
+import std.random
+
+fn unit(drawn: Float) -> Bool {
+    0.0 <= drawn && drawn < 1.0
+}
+
+fn main(caps: Caps) uses io, random {
+    let source = random.source(caps)
+    for _ in 0..100 {
+        assert unit(random.float())
+        assert unit(source.float())
+    }
+    print("all in range")
+}

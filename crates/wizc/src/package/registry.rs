@@ -697,6 +697,25 @@ pub(super) struct Published {
     pub(super) publisher: Option<String>,
 }
 
+/// The release a package was compared with before its publish: the greatest version below its own that the registry
+/// listed, yanked or not, since a yank keeps its artifact and can be undone.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Predecessor {
+    pub version: Version,
+    pub tree: String,
+}
+
+/// What a publish holds the package and the registry to under its lock.
+#[derive(Debug)]
+pub struct Judged {
+    pub tree: String,
+    pub after: Option<Predecessor>,
+}
+
+pub(super) fn before(rows: &[Row], version: Version) -> Option<&Row> {
+    rows.iter().rfind(|row| row.version < version)
+}
+
 /// The keys a publish signs with: the publisher's for the release, the registry's only to list a new owner.
 #[derive(Debug)]
 pub struct Keys<'key> {
@@ -851,7 +870,7 @@ fn refuse_confusable(
     Ok(())
 }
 
-fn snapshot(
+pub(super) fn snapshot(
     request: &CompilerRequest,
     package_dir: &Path,
     label: &str,
@@ -888,10 +907,10 @@ pub(super) fn publish(
     package_dir: &Path,
     destination: &Path,
     keys: Option<&Keys<'_>>,
-    expected_tree: Option<&str>,
+    judged: &Judged,
 ) -> Result<Published, CompilerError> {
     let label = package_dir.join(PACKAGE_FILE).display().to_string();
-    let (file, files, tree) = snapshot(request, package_dir, &label, expected_tree)?;
+    let (file, files, tree) = snapshot(request, package_dir, &label, Some(&judged.tree))?;
     let registry = &Registry::open_or_create(request, destination)?;
     let manifest = manifest_digest(&files);
     let name = &file.name;
@@ -917,6 +936,7 @@ pub(super) fn publish(
             ),
         ));
     }
+    still_judged(&rows, &file, judged, &label)?;
     if keys.is_none() && registry.owners(request, name)?.is_some() {
         return Err(refuse(
             "unsigned-release",
@@ -980,6 +1000,33 @@ pub(super) fn publish(
         already: false,
         publisher,
     })
+}
+
+/// Another release may land between the comparison and the lock; the version it was judged against must still precede it.
+fn still_judged(
+    rows: &[Row],
+    file: &PackageFile,
+    judged: &Judged,
+    label: &str,
+) -> Result<(), CompilerError> {
+    let after = before(rows, file.version).map(|row| (row.version, row.tree.as_str()));
+    if after
+        != judged
+            .after
+            .as_ref()
+            .map(|held| (held.version, held.tree.as_str()))
+    {
+        return Err(refuse(
+            "registry-changed",
+            label,
+            None,
+            format_args!(
+                "another release of `{}` was published while {} was compared: publish it again",
+                file.name, file.version
+            ),
+        ));
+    }
+    Ok(())
 }
 
 pub(super) fn yank(

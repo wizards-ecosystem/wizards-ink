@@ -17,8 +17,8 @@ pub use cleanup::{argument_plan, cleanup_plan, cleanup_values, owned_plan, retir
 pub use collections::SliceRequest;
 pub use collections::{WzMap, WzSet};
 pub use collections::{
-    iter_advance, iter_element, iter_len, live_iteration_position, range_slice_bounds,
-    slice_sequence, slice_string, take_iter_element, try_iter_element, try_take_iter_element,
+    iter_advance, iter_len, live_iteration_position, range_slice_bounds, slice_string,
+    try_iter_element, try_take_iter_element,
 };
 pub use host::Handle;
 pub(super) use host::{HostValue, Lease, NetHost};

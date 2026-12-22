@@ -305,3 +305,11 @@ pass read one rule per instruction.
 builtin call results from the declared signature and apply item 3 to their narrowings. Version 9
 writers could emit narrowings that this rule refuses, so the decoder refuses that version at the
 header. This change precedes the compiler-of-record freeze and requires no bootstrap hop.
+
+**Amended 2026-12-21 (item 7).** An implicit `close` enters at the limit, so its frame is not charged
+to it. The VM counts those frames apart and refuses one that would take them past the limit plus
+64 KiB, as `guest-memory`. Native code runs a close that found no room on the reserved stack once the
+stack has unwound, and refuses one whose nest has done so once for each 32 KiB of the same bound. A
+host resource's release is never refused, because it runs no guest code.
+Without those bounds a `close` that creates another resource in its own cleanup grew the VM's memory
+until the host stopped it, and ran for ever in native code while its suppressed failures grew.

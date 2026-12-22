@@ -271,14 +271,6 @@ impl Kind {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
-pub enum Backend {
-    Vm,
-    TreeWalk,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
 pub enum Timing {
     Logical,
     Monotonic,
@@ -503,7 +495,8 @@ struct ParkedWait {
 pub struct Collector {
     #[cfg(feature = "serde")]
     schema_version: u32,
-    pub backend: Backend,
+    #[cfg(feature = "serde")]
+    backend: &'static str,
     pub timing: Timing,
     pub seed: u64,
     #[cfg(feature = "serde")]
@@ -535,7 +528,6 @@ pub struct Collector {
 impl Collector {
     pub fn new(
         units: &[impl LoadedModule],
-        backend: Backend,
         seed: u64,
         #[cfg_attr(
             not(feature = "serde"),
@@ -551,7 +543,8 @@ impl Collector {
         let mut collector = Self {
             #[cfg(feature = "serde")]
             schema_version: 3,
-            backend,
+            #[cfg(feature = "serde")]
+            backend: "vm",
             timing,
             seed,
             #[cfg(feature = "serde")]
@@ -568,33 +561,16 @@ impl Collector {
             guest: None,
             open_intervals: 0,
             #[cfg(feature = "serde")]
-            supported: if backend == Backend::TreeWalk {
-                &["hostCallbacks"]
-            } else {
-                &[
-                    "hostCallbacks",
-                    "quantumScheduling",
-                    "parking",
-                    "readyQueue",
-                    "cancellation",
-                    "crossings",
-                    "copyOnWrite",
-                ]
-            },
-            unsupported: if backend == Backend::TreeWalk {
-                &[
-                    "quantumScheduling",
-                    "parking",
-                    "readyQueue",
-                    "cancellation",
-                    "crossings",
-                    "copyOnWrite",
-                    "foreignCalls",
-                    "componentCalls",
-                ]
-            } else {
-                &["foreignCalls", "componentCalls"]
-            },
+            supported: &[
+                "hostCallbacks",
+                "quantumScheduling",
+                "parking",
+                "readyQueue",
+                "cancellation",
+                "crossings",
+                "copyOnWrite",
+            ],
+            unsupported: &["foreignCalls", "componentCalls"],
             started: Instant::now(),
             tasks: Vec::new(),
             open_hosts: 0,
@@ -687,8 +663,7 @@ impl Collector {
         let mut output = BoundedOutput::new(self.limits.output_bytes);
         writeln!(
             output,
-            "Runtime observations: {:?}; {:?}; {}",
-            self.backend,
+            "Runtime observations: Vm; {:?}; {}",
             self.timing,
             if self.complete() {
                 "complete collection"
@@ -1025,19 +1000,8 @@ impl RuntimeDriver for ObservedDriver<'_> {
     fn flush(&mut self) -> io::Result<()> {
         host!(self, Flush, self.inner.flush(), io_outcome)
     }
-    fn read_bytes(&mut self, count: usize, until: Option<u8>) -> io::Result<Option<Vec<u8>>> {
-        host!(
-            self,
-            ReadStdin,
-            self.inner.read_bytes(count, until),
-            io_outcome
-        )
-    }
     fn stderr(&mut self, text: &str) -> io::Result<()> {
         host!(self, Stderr, self.inner.stderr(text), io_outcome)
-    }
-    fn read_line(&mut self) -> io::Result<Option<Vec<u8>>> {
-        host!(self, ReadLine, self.inner.read_line(), io_outcome)
     }
     fn is_terminal(&mut self, stream: crate::runtime::host::Stream) -> bool {
         self.inner.is_terminal(stream)

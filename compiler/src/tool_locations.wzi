@@ -48,20 +48,25 @@ fn byte_offset(source: Source, at: Position, units: Units, clamp: Bool) -> Int? 
     }
 }
 
-pub fn position(source: Source, offset: Int, units: Units) -> Position {
-    let end = min(max(0, offset), source.bytes.len())
+pub fn line(source: Source, offset: Int) -> Int {
     var low = 0
     var high = source.starts.len()
     while high - low > 1 {
         let middle = low + (high - low) / 2
-        if source.starts[middle] <= end {
+        if source.starts[middle] <= offset {
             low = middle
         } else {
             high = middle
         }
     }
+    low
+}
+
+pub fn position(source: Source, offset: Int, units: Units) -> Position {
+    let end = min(max(0, offset), source.bytes.len())
+    let row = line(source, end)
     var count = 0
-    var byte = source.starts[low]
+    var byte = source.starts[row]
     while byte < end {
         let code = utf8.code_at(source.bytes, byte)
         if code == 0xd || code == 0xa {
@@ -74,7 +79,7 @@ pub fn position(source: Source, offset: Int, units: Units) -> Position {
         byte += step
         count += width(code, units)
     }
-    Position(line: low, column: count)
+    Position(line: row, column: count)
 }
 
 fn bytes(code: Int) -> Int {

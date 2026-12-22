@@ -519,7 +519,7 @@ impl Machine<'_> {
                 rest.push(first.clone());
                 Outcome::Failed { fail, rest }
             }
-            other @ Outcome::Undefined(_) => other,
+            other @ (Outcome::Undefined(_) | Outcome::Outside(_)) => other,
         }
     }
 

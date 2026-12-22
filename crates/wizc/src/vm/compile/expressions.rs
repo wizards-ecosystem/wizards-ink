@@ -458,7 +458,7 @@ impl Compiler<'_> {
 
     fn hole_expr(&mut self, expr: ExprId, at: At) {
         let module = self.module();
-        let text = crate::interp::eval::hole_message(self.checked.tables(module), expr);
+        let text = hole_message(self.checked.tables(module), expr);
         let pool = self.program.intern_string(&text);
         let reg = self.temp();
         self.emit(Op::Str(reg, pool), at);
@@ -645,5 +645,18 @@ impl Compiler<'_> {
                 this.release(mark);
             }),
         );
+    }
+}
+
+/// What a hole says when a program reaches one: the type its warning named.
+fn hole_message(tables: &crate::check::ModuleTables, expr: ExprId) -> String {
+    let hole = tables
+        .holes
+        .iter()
+        .find(|hole| hole.expr == expr)
+        .expect("every checked hole is recorded");
+    match &hole.expected {
+        Some(text) => format!("reached a hole: `???` here has to be {text}"),
+        None => "reached a hole".to_string(),
     }
 }

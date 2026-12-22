@@ -981,7 +981,7 @@ pub fn closure_value(l: inout Lowering, node: NodeId, dst: Register) -> Bool {
         } else if !found.escaping || found.capture_cells.contains(index) {
             wirm.CaptureSource.Boxed(root)
         } else {
-            let mode = if copied(&l, ty) { Copied } else { Moved }
+            let mode = if lower.moves(&l, ty) { Moved } else { Copied }
             wirm
                 .CaptureSource
                 .Snapshot(

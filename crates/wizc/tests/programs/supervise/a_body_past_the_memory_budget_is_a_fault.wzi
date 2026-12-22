@@ -1,0 +1,36 @@
+// run
+// rules: R-SUPERVISE, R-DOMAIN-FAIL
+resource Ticket {
+    name: String
+}
+
+fn close(ticket: Ticket) uses io {
+    match ticket {
+        Ticket(name: name) => print("closing {name}")
+    }
+}
+
+fn body(copies: Int) -> Int {
+    "0123456789abcdef".repeat(copies).len()
+}
+
+fn main() uses io {
+    for copies in [4, 1_000_000_000, 5] {
+        let outcome = supervise {
+            let _ticket = Ticket(name: "ticket {copies}")
+            body(copies)
+        }
+        match outcome {
+            Ok(length) => print("{length}")
+            Err(fault) => {
+                let memory = fault.message().contains("guest-memory")
+                match fault.kind() {
+                    FaultKind.ResourceLimit =>
+                        print("a resource limit, guest-memory: {memory}")
+                    FaultKind.Panic => print("a panic")
+                    FaultKind.ComponentTrap => print("a component trap")
+                }
+            }
+        }
+    }
+}

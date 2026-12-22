@@ -735,9 +735,8 @@ fn frame(l: inout Lowering, root: NodeId, passing: List<Passing>) {
 fn move_in_captures(l: inout Lowering, at: wirm.Span) {
     for index in 0..l.captured.len() {
         let ty = l.captured[index].ty
-        match class(&l, ty) {
-            Linear | Resource => {}
-            Plain | Counted => continue
+        if !moves(&l, ty) {
+            continue
         }
         let reg = l.b.temp()
         let source = wirm.Operand(
@@ -1080,5 +1079,15 @@ pub fn class(l: inout Lowering, ty: TypeId) -> Ownership {
         Resource
     } else {
         Linear
+    }
+}
+
+/// Whether a value of a type as the definition writes it moves: a `resource T` moves at every
+/// instance, one whose values can be copied included.
+pub fn moves(l: inout Lowering, ty: TypeId) -> Bool {
+    match class(&l, ty) {
+        Plain => false
+        Linear | Resource => true
+        Counted => !traits.holds(l.world, l.copies, ty, l.bounds)
     }
 }

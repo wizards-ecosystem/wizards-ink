@@ -11,7 +11,8 @@ use crate::check::linear::Refusal;
 use crate::check::types::materialize::{Controlled, Materializer, Ordinary, Producer, ordinary};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
-use wizir::ids::ExprId;
+use wizir::ids::{BuiltinId, Close, ExprId, FnId};
+use wizir::span::Span;
 
 use facets::FacetSet;
 use ordered::{origin_compare, scalar_compare};
@@ -66,6 +67,83 @@ pub struct CaptureOrigin {
     pub provenance: CaptureProvenance,
 }
 
+/// What a source names: a declared function, a builtin, or the callee as written, by its byte span.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum SourceName {
+    Fn(FnId),
+    Builtin(BuiltinId),
+    Written(u32, u32),
+}
+
+/// Why a function may run a resource's `close`.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum CloseReason {
+    /// It owns the value when a scope ends or it panics.
+    Owned,
+    /// It borrows the value `inout`; a panic never writes it back, so the frame closes it.
+    Borrowed,
+    /// It hands the value to a call that may close it.
+    Handoff(SourceName),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum SourceKind {
+    Call(SourceName),
+    /// A function value passed to a parameter the callee calls.
+    Argument(SourceName),
+    Close(Close, CloseReason),
+    /// A foreign declaration's contract, at the member it writes.
+    Contract,
+    /// Held by a function value the function returns, stores or passes on.
+    Retained,
+}
+
+/// Where an effect enters a function, at a byte offset of the function's own module.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub struct EffectSource {
+    pub effect: EffectId,
+    pub kind: SourceKind,
+    pub at: u32,
+}
+
+impl EffectSource {
+    pub(in crate::check) fn rebound(self, rebind: &Rebinding<'_>) -> Result<Self, CompilerError> {
+        let offset =
+            |at: u32| -> Result<u32, CompilerError> { Ok(rebind.span(Span::new(at, at))?.start) };
+        let name = |name: SourceName| -> Result<SourceName, CompilerError> {
+            Ok(match name {
+                SourceName::Fn(id) => SourceName::Fn(rebind.function_id(id)?),
+                SourceName::Builtin(id) => SourceName::Builtin(id),
+                SourceName::Written(start, end) => {
+                    let span = rebind.span(Span::new(start, end))?;
+                    SourceName::Written(span.start, span.end)
+                }
+            })
+        };
+        let kind = match self.kind {
+            SourceKind::Call(callee) => SourceKind::Call(name(callee)?),
+            SourceKind::Argument(callee) => SourceKind::Argument(name(callee)?),
+            SourceKind::Close(close, reason) => SourceKind::Close(
+                match close {
+                    Close::Fn(id) => Close::Fn(rebind.function_id(id)?),
+                    Close::Builtin(id) => Close::Builtin(id),
+                },
+                match reason {
+                    CloseReason::Handoff(callee) => CloseReason::Handoff(name(callee)?),
+                    reason => reason,
+                },
+            ),
+            SourceKind::Contract => SourceKind::Contract,
+            SourceKind::Retained => SourceKind::Retained,
+        };
+        Ok(Self {
+            effect: rebind.effect(self.effect)?,
+            kind,
+            at: offset(self.at)?,
+        })
+    }
+}
+
 #[derive(Debug)]
 pub struct FnEffects {
     /// The authority projection retained for source clauses.
@@ -73,6 +151,10 @@ pub struct FnEffects {
     /// The subset of `ground` reached through an ambient primitive, however its closure was held or passed.
     pub ambient: EffectSet,
     pub origins: OrderedSet<CaptureOrigin>,
+    /// Where each effect enters a body or a function value; a function's own are kept apart from its summary.
+    pub sources: OrderedSet<EffectSource>,
+    /// For a function value, the effects of a value it may be that no source places, so its call or argument does.
+    pub unplaced: EffectSet,
     pub params: OrderedSet<u32>,
     pub cleanup_params: OrderedSet<u32>,
     /// Bit `n` is set when parameter `n`'s default builds a heap value at every call that omits it; every parameter past 63 shares bit 63.
@@ -115,6 +197,14 @@ impl FnEffects {
                     provenance: origin.provenance,
                 },
             )?;
+        }
+        for source in &self.sources {
+            budget.work(1)?;
+            rebound.sources.insert_in(budget, source.rebound(rebind)?)?;
+        }
+        for effect in self.unplaced.iter() {
+            budget.work(1)?;
+            rebound.unplaced.insert_in(budget, rebind.effect(effect)?)?;
         }
         for param in &self.params {
             budget.work(1)?;
@@ -196,6 +286,8 @@ impl FnEffects {
         let ground = EffectSet::new_with(meter)?;
         let ambient = EffectSet::new_with(meter)?;
         let origins = OrderedSet::new_with(meter)?;
+        let sources = OrderedSet::new_with(meter)?;
+        let unplaced = EffectSet::new_with(meter)?;
         let params = OrderedSet::new_with(meter)?;
         let cleanup_params = OrderedSet::new_with(meter)?;
         let facets = FacetSet::new_with(meter)?;
@@ -207,6 +299,8 @@ impl FnEffects {
             ground,
             ambient,
             origins,
+            sources,
+            unplaced,
             params,
             cleanup_params,
             default_builds: 0,
@@ -236,6 +330,9 @@ impl FnEffects {
             .extend_with(meter, &other.origins, origin_compare)?;
         if !direct {
             changed |= self
+                .sources
+                .extend_with(meter, &other.sources, scalar_compare)?;
+            changed |= self
                 .params
                 .extend_with(meter, &other.params, scalar_compare)?;
             changed |=
@@ -257,13 +354,14 @@ impl FnEffects {
         Ok(changed)
     }
 
-    /// Folds `other` into a value's summary, which also keeps what the value holds; a call never passes that on.
+    /// Folds `other` into a value's summary, which also keeps what the value holds and leaves unplaced; a call never passes those on.
     pub(super) fn absorb_value_with<M: Producer>(
         &mut self,
         meter: &M,
         other: &Self,
     ) -> Result<bool, M::Error> {
         let mut changed = self.absorb_with(meter, other, false)?;
+        changed |= self.unplaced.extend_with(meter, &other.unplaced)?;
         meter.work(1)?;
         if self.holds.is_none() && other.holds.is_some() {
             self.holds = other.holds;
@@ -283,6 +381,10 @@ impl FnEffects {
             && self
                 .origins
                 .equal_with(meter, &other.origins, origin_compare)?
+            && self
+                .sources
+                .equal_with(meter, &other.sources, scalar_compare)?
+            && self.unplaced.equal_with(meter, &other.unplaced)?
             && self
                 .params
                 .equal_with(meter, &other.params, scalar_compare)?
@@ -311,6 +413,8 @@ impl FnEffects {
         let mut work = meter.add(1, self.ground.retirement_work_with(meter)?)?;
         work = meter.add(work, self.ambient.retirement_work_with(meter)?)?;
         work = meter.add(work, self.origins.retirement_work_with(meter)?)?;
+        work = meter.add(work, self.sources.retirement_work_with(meter)?)?;
+        work = meter.add(work, self.unplaced.retirement_work_with(meter)?)?;
         work = meter.add(work, self.params.retirement_work_with(meter)?)?;
         work = meter.add(work, self.cleanup_params.retirement_work_with(meter)?)?;
         work = meter.add(work, self.facets.retirement_work_with(meter)?)?;
@@ -339,6 +443,8 @@ impl FnEffects {
         } else {
             self.origins.copy_with(meter)?
         };
+        let sources = self.sources.copy_with(meter)?;
+        let unplaced = self.unplaced.copy_with(meter)?;
         let params = self.params.copy_with(meter)?;
         let cleanup_params = self.cleanup_params.copy_with(meter)?;
         let facets = self.facets.copy_with(meter)?;
@@ -350,6 +456,8 @@ impl FnEffects {
             ground,
             ambient,
             origins,
+            sources,
+            unplaced,
             params,
             cleanup_params,
             default_builds: self.default_builds,

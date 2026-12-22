@@ -248,6 +248,63 @@ fn main(caps: Caps) uses fs.read, io {
 }
 
 #[test]
+fn a_close_that_nests_without_end_stops_at_the_memory_limit() {
+    let source = r"resource Fuse {}
+
+fn close(fuse: Fuse) {
+    let _next = Fuse()
+    match fuse {
+        Fuse() => {}
+    }
+}
+
+fn main() {
+    let _first = Fuse()
+}
+";
+    let modules = analyzed(source);
+    let checked = project::check_modules(&modules, 0).unwrap();
+    assert!(
+        !checked.has_errors(),
+        "{:?}",
+        checked.module_tables()[0].diagnostics
+    );
+    let units = units(&modules);
+    let profile = ExecutionOptions {
+        max_memory: 1 << 20,
+        ..ExecutionOptions::default()
+    }
+    .validate()
+    .unwrap();
+    let mut driver = SimulationDriver::with_profile(0, profile);
+    let stopped = wizc::vm::run_main_with_profile(
+        &checked,
+        &units,
+        &Launch::unflagged(&checked, &units).unwrap(),
+        &mut driver,
+        profile,
+    );
+    let FailureCause::ResourceLimit(limit) = stopped.failure_detail.unwrap().cause else {
+        panic!("the closes stop at a resource limit");
+    };
+    assert_eq!((limit.budget, limit.limit), (Budget::Memory, 1 << 20));
+
+    let mono = wizc::vm::compile_mono(&checked, &units).unwrap();
+    let record = wizexec::authority::record::LaunchRecord {
+        launch: Launch::unflagged_for(&mono),
+        profile,
+    };
+    let loaded = wizgen::load(&mono, &record).unwrap();
+    let stopped = loaded.run(&mut SimulationDriver::with_profile(0, profile));
+    let failure = stopped.failure.unwrap();
+    assert!(
+        failure.starts_with("panic: host allocation failed\n"),
+        "{failure}"
+    );
+    assert_eq!(failure.matches("guest-memory").count(), 1, "{failure}");
+}
+
+#[test]
 fn a_seed_is_the_whole_of_a_run() {
     // Scheduling is deterministic already, so randomness is the only other input ([ADR-0030]).
     let source =

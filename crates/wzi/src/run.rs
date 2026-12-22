@@ -184,17 +184,9 @@ impl Admitted<'_> {
                 wizexec::runtime::Sink::attached(&mut stderr, &std::io::stderr()),
             );
             if let Some(destination) = &destination {
-                use wizexec::runtime::observations::{
-                    Backend, Collector, Limits, ObservedDriver, Timing,
-                };
-                let collector = Collector::new(
-                    units,
-                    Backend::Vm,
-                    seed,
-                    profile,
-                    Timing::Monotonic,
-                    Limits::default(),
-                );
+                use wizexec::runtime::observations::{Collector, Limits, ObservedDriver, Timing};
+                let collector =
+                    Collector::new(units, seed, profile, Timing::Monotonic, Limits::default());
                 let mut observed = ObservedDriver::new(&mut driver, collector);
                 let outcome = audited(&mut observed, log.as_mut(), |driver| {
                     wizvm::run_compiled_main(program, &launch, driver, profile)

@@ -900,8 +900,7 @@ fn host(case: &Case, mut driver: SimulationDriver) -> SimulationDriver {
 }
 
 fn scheduled_by(strategy: ScheduleStrategy) -> SimulationDriver {
-    let mut driver =
-        SimulationDriver::with_profile(interp::eval::TEST_SEED, ExecutionProfile::default());
+    let mut driver = SimulationDriver::with_profile(interp::TEST_SEED, ExecutionProfile::default());
     driver.strategy = strategy;
     driver
 }
@@ -1085,13 +1084,16 @@ fn check_case(case: &Case, bless: bool, peaks: &GuestPeaks) -> Outcome {
         .copied()
         .filter(|rule| case.mode == Mode::Run || rule.is_static())
         .collect();
+    let expected = match case.mode {
+        Mode::Check => Vec::new(),
+        _ => annotated(&case.source),
+    };
+    let actual: Vec<_> = analysis
+        .found
+        .iter()
+        .map(|(line, level, code)| (*line, (*level).to_string(), (*code).to_string()))
+        .collect();
     if case.mode == Mode::CheckFail {
-        let expected = annotated(&case.source);
-        let actual: Vec<_> = analysis
-            .found
-            .iter()
-            .map(|(line, level, code)| (*line, (*level).to_string(), (*code).to_string()))
-            .collect();
         let failures = if expected.is_empty() || expected != actual {
             vec![format!("expected {expected:?}, found {actual:?}")]
         } else {
@@ -1099,9 +1101,9 @@ fn check_case(case: &Case, bless: bool, peaks: &GuestPeaks) -> Outcome {
         };
         return (failures, written);
     }
-    if !analysis.found.is_empty() {
+    if expected != actual {
         return (
-            vec![format!("unexpected diagnostics {:?}", analysis.found)],
+            vec![format!("expected {expected:?}, found {actual:?}")],
             written,
         );
     }
@@ -1128,7 +1130,7 @@ fn execute(
 ) -> Vec<String> {
     let units: Vec<_> = built.modules.iter().map(|module| module.unit()).collect();
     let (tests, counters) =
-        measured(|| vm::run_tests(&built.checked, &units, interp::eval::TEST_SEED, None));
+        measured(|| vm::run_tests(&built.checked, &units, interp::TEST_SEED, None));
     let tests = tests.expect("program is executable");
     if !tests.tests.is_empty() {
         peaks.record("vm-tests", &case.label, &counters);

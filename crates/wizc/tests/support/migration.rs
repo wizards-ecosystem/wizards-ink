@@ -162,7 +162,7 @@ fn run_at(source: &str, level: Level) -> Result<(String, String), String> {
             &checked,
             &units,
             vec!["main.wzi".to_string()],
-            wizc::interp::eval::TEST_SEED,
+            wizc::interp::TEST_SEED,
             &mut out,
         )
         .err()

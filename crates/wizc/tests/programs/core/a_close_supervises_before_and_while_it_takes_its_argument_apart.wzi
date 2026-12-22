@@ -1,0 +1,33 @@
+// run
+// rules: R-CLEAN, S-SUPERVISE
+resource Soft {
+    n: Int
+}
+
+fn close(it: Soft) uses io {
+    let _ = supervise {
+        print("before")
+    }
+    scope {
+        print("scope before")
+    }
+    match it {
+        Soft(n) if (
+            {
+                let _ = supervise {
+                    print("in guard {n}")
+                }
+                scope {
+                    print("scope in guard")
+                }
+                n > 1
+            }
+        ) => print("one")
+        Soft(n: _) => print("two")
+    }
+}
+
+fn main() uses io {
+    let a = Soft(n: 1)
+    let b = Soft(n: 2)
+}
