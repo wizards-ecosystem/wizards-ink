@@ -73,6 +73,17 @@ fn term(term: Term) -> T {
     Rc::new(term)
 }
 
+fn panic_with(text: T, site: Site) -> T {
+    term(Term::Primitive(
+        Prim::Panic,
+        vec![Arg {
+            param: 0,
+            kind: ArgKind::Value(text),
+        }],
+        site,
+    ))
+}
+
 fn unit() -> T {
     term(Term::Value(Value::unit()))
 }
@@ -448,7 +459,7 @@ fn integer_bits(value: numeric::Exact) -> i128 {
 fn integer(ty: Option<&Ty>, value: numeric::Exact) -> Done<Value> {
     match ty {
         Some(Ty::Fixed(kind)) => Ok(Value::of_integer(width(*kind), integer_bits(value))),
-        Some(Ty::Raw(_)) => outside("a raw float"),
+        Some(Ty::Raw(_)) => stuck("an integer literal typed as a float"),
         _ => match value.as_i64() {
             Some(number) => Ok(Value::Int(number)),
             None => outside("an Int literal past Int"),
@@ -610,7 +621,7 @@ fn primitive(kind: Builtin) -> Done<Prim> {
             match target {
                 Target::Int(kind) => Encoding::Int(width(kind)),
                 Target::Raw(kind) => Encoding::Raw(raw(kind)),
-                Target::Float => return outside("a Float at an offset"),
+                Target::Float => return stuck("a Float at an offset"),
             },
             match endian {
                 bytes::Endian::Little => Endian::Little,
@@ -661,6 +672,7 @@ fn primitive(kind: Builtin) -> Done<Prim> {
         Builtin::TimeNowMs => Prim::Now,
         Builtin::TimeSleepMs => Prim::Sleep,
         Builtin::RandomInt => Prim::RandomInt,
+        Builtin::RandomFloat => Prim::RandomFloat,
         Builtin::Cap(CapOp::IoConsole) => Prim::Mint(Mint::Console),
         Builtin::Cap(CapOp::EnvVars) => Prim::Mint(Mint::Vars),
         Builtin::Cap(CapOp::TimeClock) => Prim::Mint(Mint::Clock),
@@ -682,6 +694,7 @@ fn primitive(kind: Builtin) -> Done<Prim> {
         Builtin::Cap(CapOp::TimeMonotonic) => Prim::Through(Held::Monotonic),
         Builtin::Cap(CapOp::TimeSleep) => Prim::Through(Held::Sleep),
         Builtin::Cap(CapOp::RandomInt) => Prim::Through(Held::RandomInt),
+        Builtin::Cap(CapOp::RandomFloat) => Prim::Through(Held::RandomFloat),
         Builtin::Cap(CapOp::EnvOnly) => Prim::EnvOnly,
         Builtin::Cap(CapOp::EnvGet) => Prim::EnvGet,
         Builtin::Cap(CapOp::EnvNames) => Prim::EnvNames,
@@ -1488,7 +1501,18 @@ impl<'checked> Elaborator<'checked> {
             return Ok(self.read_or_move(body, id, payload));
         }
         Ok(match &expr.kind {
-            ExprKind::Missing(_) | ExprKind::Hole => return outside("a hole"),
+            ExprKind::Missing(_) => return outside("an unparsed expression"),
+            ExprKind::Hole => {
+                let hole = body.tables.holes.iter().find(|hole| hole.expr == id);
+                let Some(hole) = hole else {
+                    return stuck("a hole the checker did not record");
+                };
+                let text = hole.expected.as_ref().map_or_else(
+                    || "reached a hole".to_string(),
+                    |ty| format!("reached a hole: `???` here has to be {ty}"),
+                );
+                panic_with(term(Term::Value(Value::str(&text))), site)
+            }
             ExprKind::Break => term(Term::Break),
             ExprKind::Continue => term(Term::Continue),
             ExprKind::Return(value) => {
@@ -2543,20 +2567,10 @@ impl<'checked> Elaborator<'checked> {
         message: Option<ExprId>,
         site: Site,
     ) -> Done<T> {
-        let panic = |text: T| {
-            term(Term::Primitive(
-                Prim::Panic,
-                vec![Arg {
-                    param: 0,
-                    kind: ArgKind::Value(text),
-                }],
-                site,
-            ))
-        };
         if let Some(message) = message {
             let condition = self.operand(body, condition)?;
             let message = self.operand(body, message)?;
-            return Ok(term(Term::If(condition, unit(), panic(message))));
+            return Ok(term(Term::If(condition, unit(), panic_with(message, site))));
         }
         if let ExprKind::Binary { op, lhs, rhs } = &body.ast.expr(condition).kind
             && op.is_comparison()
@@ -2605,7 +2619,7 @@ impl<'checked> Elaborator<'checked> {
                     Stmt::Bind(Pat::temporary(left), lhs, site),
                     Stmt::Bind(Pat::temporary(right), rhs, site),
                 ],
-                term(Term::If(test, unit(), panic(message))),
+                term(Term::If(test, unit(), panic_with(message, site))),
                 site,
             )));
         }
@@ -2613,7 +2627,7 @@ impl<'checked> Elaborator<'checked> {
         Ok(term(Term::If(
             condition,
             unit(),
-            panic(term(Term::Value(Value::str("assertion failed")))),
+            panic_with(term(Term::Value(Value::str("assertion failed"))), site),
         )))
     }
 

@@ -1,0 +1,22 @@
+// run
+// rules: R-UNWIND
+resource Lamp {}
+
+fn close(lamp: Lamp) uses io {
+    match lamp {
+        Lamp() => print("lamp out")
+    }
+}
+
+fn rate(plan: String) -> Int {
+    match plan {
+        "basic" => 10
+        _ => ??? //~ WARNING hole
+    }
+}
+
+fn main() uses io {
+    let _lamp = Lamp()
+    print("{rate("basic")}")
+    print("{rate("plus")}")
+}

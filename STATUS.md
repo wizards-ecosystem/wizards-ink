@@ -242,8 +242,8 @@ plugins, `supervise` and graph domains.
   panics, resource limits (call depth, the guest memory budget and component fuel) and component
   traps. A supervised child can still hold its parent open through a `close` that blocks, and memory
   the budget does not count, such as a native library's, or a failed host allocation still ends the
-  process. Containing a guest memory limit is `implemented`: no test exceeds the budget inside a
-  `supervise`.
+  process. Containing a guest memory limit is `tested` on the VM and as native code by one corpus
+  program.
 - **WIR-M images run inside the toolchain.** A launch is derived from the verified image's own code:
   the effects of the host operations and the native bindings it can reach from its entry
   ([ADR-0237](docs/decisions/0237-a-launch-is-derived-from-the-verified-image-it-runs.md)); no command

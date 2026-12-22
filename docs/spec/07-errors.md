@@ -292,8 +292,8 @@ crosses the way a `spawn`ed expression does ([chapter 11](11-concurrency.md#supe
 a `Copy` capture is copied, a `Transfer` capture is moved, and the body has a fresh
 guest-call count. A deep recursion in the body spends the body's budget, not the caller's.
 
-When the body returns, the value is `Ok(value)`. When it panics or reaches the call-depth
-limit, the body's stack is unwound and never resumed, every owner it held is closed in
+When the body returns, the value is `Ok(value)`. When it panics or reaches a
+resource limit, the body's stack is unwound and never resumed, every owner it held is closed in
 reverse order in the one shielded unwind, and the value is `Err(fault)` once the domain is
 quiet. Cleanup failures during that unwind are suppressed on the fault. The code that
 holds the `Fault` is the supervisor, outside the failed stack; it cannot catch or resume

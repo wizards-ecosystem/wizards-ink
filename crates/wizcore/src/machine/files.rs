@@ -413,7 +413,7 @@ impl Machine<'_> {
                     match &mut outcome {
                         Outcome::Done { inout, .. } => inout.push(values[0].clone()),
                         Outcome::Failed { rest, .. } => rest.push(values[0].clone()),
-                        Outcome::Undefined(_) => {}
+                        Outcome::Undefined(_) | Outcome::Outside(_) => {}
                     }
                 }
                 Ok(outcome)

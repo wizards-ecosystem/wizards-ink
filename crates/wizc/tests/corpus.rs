@@ -1065,14 +1065,17 @@ fn check_case(case: &Case, bless: bool, peaks: &GuestPeaks) -> Outcome {
         .iter()
         .copied()
         .filter(|rule| case.mode == Mode::Run || rule.is_static())
+    let expected = match case.mode {
+        Mode::Check => Vec::new(),
+        _ => annotated(&case.source),
+    };
+    let actual: Vec<_> = analysis
+        .found
+        .iter()
+        .map(|(line, level, code)| (*line, (*level).to_string(), (*code).to_string()))
+        .collect();
         .collect();
     if case.mode == Mode::CheckFail {
-        let expected = annotated(&case.source);
-        let actual: Vec<_> = analysis
-            .found
-            .iter()
-            .map(|(line, level, code)| (*line, (*level).to_string(), (*code).to_string()))
-            .collect();
         let failures = if expected.is_empty() || expected != actual {
             vec![format!("expected {expected:?}, found {actual:?}")]
         } else {
@@ -1080,9 +1083,9 @@ fn check_case(case: &Case, bless: bool, peaks: &GuestPeaks) -> Outcome {
         };
         return (failures, written);
     }
-    if !analysis.found.is_empty() {
+    if expected != actual {
         return (
-            vec![format!("unexpected diagnostics {:?}", analysis.found)],
+            vec![format!("expected {expected:?}, found {actual:?}")],
             written,
         );
     }

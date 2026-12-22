@@ -1,0 +1,5 @@
+panic: reached a hole: `???` here has to be Int
+  --> a_hole_reached_at_run_time_panics_with_its_type.wzi:14:14
+  in rate at a_hole_reached_at_run_time_panics_with_its_type.wzi:21:13
+  in main at a_hole_reached_at_run_time_panics_with_its_type.wzi:18:1
+
