@@ -1,0 +1,6 @@
+panic: boom
+  --> a_cancelled_owner_reports_the_failure_its_scope_stored.wzi:4:5
+  in boom at a_cancelled_owner_reports_the_failure_its_scope_stored.wzi:9:23
+  in own at a_cancelled_owner_reports_the_failure_its_scope_stored.wzi:19:27
+  in main at a_cancelled_owner_reports_the_failure_its_scope_stored.wzi:15:1
+

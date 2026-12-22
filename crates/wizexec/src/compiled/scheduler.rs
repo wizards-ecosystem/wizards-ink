@@ -768,7 +768,7 @@ impl Scheduler<'_, '_> {
                 TaskState::Cancelled
             };
         }
-        let failed = self.exit.is_none() && !failures.is_empty();
+        let first = self.exit.is_none() && !failures.is_empty() && scope.failure.is_none();
         for error in failures {
             if let Some(exit) = &mut self.exit {
                 exit.retire(key, error);
@@ -777,7 +777,7 @@ impl Scheduler<'_, '_> {
             }
         }
         let quiescent = scope.children.is_empty();
-        if failed {
+        if first {
             let siblings: Vec<_> = scope.children.values().copied().collect();
             for sibling in siblings {
                 self.cancel(sibling);
@@ -787,7 +787,7 @@ impl Scheduler<'_, '_> {
             .tasks
             .get_task_mut(parent.owner)
             .expect("a child has a live scope owner");
-        if failed
+        if first
             && owner.held.is_none()
             && let Place::Open(index) = parent.place
             && owner.reaches(index)

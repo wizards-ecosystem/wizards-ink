@@ -31,11 +31,16 @@ fn main() uses io {
         supervisor.cancel()
     }
     print("the contained panic is dropped")
-    scope {
-        let supervisor = spawn supervise { hold(never) }
-        let _ = spawn ready.send(1)
-        let _ = ready.receive()
-        supervisor.cancel()
+    let outcome = supervise {
+        scope {
+            let supervisor = spawn supervise { hold(never) }
+            let _ = spawn ready.send(1)
+            let _ = ready.receive()
+            supervisor.cancel()
+        }
     }
-    print("not reached")
+    match outcome {
+        Ok(_) => print("not reached")
+        Err(fault) => print("reported: {fault.message()}")
+    }
 }

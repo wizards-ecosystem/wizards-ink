@@ -571,6 +571,7 @@ impl Vm<'_> {
             let scope = self.task(id).scope.expect("a spawned task has a scope");
             // A cancelled child is no failure of its scope; only what its cleanup raised is.
             let entry = self.scope_mut(scope);
+            let first = entry.failure.is_none();
             let failed = if panic.cause.is_cancellation() {
                 let failed = !panic.suppressed.is_empty();
                 for failure in panic.suppressed {
@@ -582,7 +583,7 @@ impl Vm<'_> {
                 entry.record(panic, contained);
                 true
             };
-            if failed {
+            if first && failed {
                 for child in self.scope(scope).living_children() {
                     if child != key {
                         self.cancel_task(child);

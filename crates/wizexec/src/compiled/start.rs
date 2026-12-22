@@ -853,19 +853,25 @@ pub unsafe extern "C" fn wizzy_checkpoint(
             return abi::RETURNED;
         }
         let yield_turn = (*context).fuel == 0;
+        let suspends = !(*context).yielder.is_null();
+        if suspends
+            && std::mem::take(&mut (*context).interrupt) != 0
+            && matches!(entry, abi::Admission::Guest)
+            && active(context, |task| task.state.scope_failed)
+        {
+            let status = super::tasks::checkpoint(context, SiteId::CALLER, false);
+            if status != abi::RETURNED {
+                // The call never runs, so the unit its entry took is not spent.
+                (*context).fuel += 1;
+            }
+            if status != abi::RETURNED || !yield_turn {
+                return status;
+            }
+        }
         if yield_turn {
             (*context).fuel = FUEL;
         }
-        if !(*context).yielder.is_null() {
-            let before_call = std::mem::take(&mut (*context).interrupt) != 0
-                && matches!(entry, abi::Admission::Guest)
-                && active(context, |task| task.state.scope_failed);
-            if before_call {
-                let status = super::tasks::checkpoint(context, SiteId::CALLER, false);
-                if status != abi::RETURNED || !yield_turn {
-                    return status;
-                }
-            }
+        if suspends {
             return super::tasks::checkpoint(context, site, yield_turn);
         }
         active(context, |task| {

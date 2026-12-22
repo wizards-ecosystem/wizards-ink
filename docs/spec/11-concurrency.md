@@ -98,9 +98,9 @@ to its owner as a value once the child has retired:
    `n` times. Incarnations never overlap, because the next one starts only after the
    previous one has retired.
 4. Cancellation is not a fault. A supervisor that is cancelled cancels its body and
-   the expression yields no value, as any other wait does. A fault the body already ended with
-   is contained and goes unreported; a `close` that panics while the cancelled body unwinds is
-   reported.
+   the expression yields no value, as any other wait does. A supervisor that unwinds for any
+   reason before it takes a fault its domain already holds drops that fault, with every `close`
+   panic suppressed on it. A failure that had not reached the domain is reported.
 
 A `supervise` inside a task is an ordinary expression there, so a supervisor can run in a
 `spawn`ed task or inside another supervised body.
@@ -285,7 +285,9 @@ fn find_shard(shards: List<List<Int>>, wanted: Int) -> Int? {
    a failure: the scope records nothing, no sibling is cancelled and nothing is reported. A
    `close` that panics during the cancelled unwind is a failure, and its scope handles it as a
    child's panic. So is a child's panic that a `scope` of the cancelled task had recorded and not
-   yet raised: nothing contained it, so it is reported. A fault its `supervise` had contained is not.
+   yet raised, also when a `supervise` encloses that `scope`: the failure had not reached the
+   domain, so nothing contained it. A fault a domain already holds is dropped
+   ([supervised domains](#supervised-domains)).
 5. The canceller gets nothing back, and the handle is gone, so a cancelled task is never joined:
    `join` after `cancel` is `use-after-move`. A result the task had already delivered stays with
    the scope, which closes it as it leaves. The scope's exit waits for the cancelled task to
