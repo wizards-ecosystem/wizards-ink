@@ -105,7 +105,9 @@ impl Vm<'_> {
         }
         let result = self.push_owned_frame(body, args, captures, ret, site, permit);
         if admission == CallAdmission::Cleanup {
-            self.frames.last_mut().expect("close frame").observed_call = None;
+            let frame = self.frames.last_mut().expect("close frame");
+            frame.observed_call = None;
+            frame.ownership = CallOwnership::Cleanup;
         }
         result
     }
@@ -215,18 +217,27 @@ impl Vm<'_> {
         let task = self.current_key();
         let ownership = depth.map_err(|refusal| self.depth_failure(refusal, task, body, site))?;
         let registers = self.program.body(body).registers as usize;
-        let bytes = if matches!(&ownership, CallOwnership::Cleanup) {
-            0
-        } else {
-            size_of::<Frame>()
-                .saturating_add(registers.saturating_mul(size_of::<Slot>()))
-                .saturating_add(captures.saturating_mul(size_of::<Capture>()))
-        };
-        let cells = if matches!(&ownership, CallOwnership::Cleanup) {
-            0
-        } else {
-            self.program.body(body).cells.len()
-        };
+        let bytes = size_of::<Frame>()
+            .saturating_add(registers.saturating_mul(size_of::<Slot>()))
+            .saturating_add(captures.saturating_mul(size_of::<Capture>()));
+        if matches!(&ownership, CallOwnership::Cleanup) {
+            return match self.close_frames.reserve(task, bytes) {
+                Ok(memory) => Ok(FramePermit {
+                    ownership,
+                    memory,
+                    cells: Nodes::default(),
+                }),
+                Err(refusal) => Err(self.limit_failure(
+                    MemoryLimit {
+                        limit: self.memory.limit(),
+                        attempted: self.memory.live() + refusal.attempted,
+                        task,
+                    }
+                    .at(site, self.callee_identity(body)),
+                )),
+            };
+        }
+        let cells = self.program.body(body).cells.len();
         let reserve = || {
             let memory = self.memory.reserve(task, bytes)?;
             let cells = Heap::<RefCell<Value>>::reserve_nodes(&self.memory, task, cells)?;

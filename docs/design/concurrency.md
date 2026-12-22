@@ -40,8 +40,7 @@ fuel cost; none declares one today.
 The VM and native code implement those checkpoints. The compiler marks each loop's one
 back-edge in WIR-M (`BackEdge`, or `IncrementInt` for an exclusive range), both engines charge
 fuel there and at function entries only, and the verifier refuses a body with a cycle that passes
-no back-edge. The tree walker is a sequential test-only reference and does not expose the
-concurrency surface.
+no back-edge.
 
 Foreign calls run "dirty": unpreemptible, not a cancellation point, with a cancellation requested
 during one delivered at the next checkpoint after it. A native binding call and a component call
@@ -191,8 +190,7 @@ host-result mapping, and unwind machine.
   task blocks while an unwind waits for children, the deadlock panic still lets the
   unwinding frames close the results already delivered. A join on an exited handle panics
   instead of closing anything.
-- Constant initializers use VM data frames and remain scheduler-atomic. The tree-walker
-  evaluates their checked dependency plan iteratively.
+- Constant initializers use VM data frames and remain scheduler-atomic.
 - Driver effects, scheduler choices, and host faults share indexed traces. Simulation is
   seeded, PCT scheduling is available for exploration, and replay rejects the first
   byte-visible divergence.
@@ -209,7 +207,7 @@ do not strengthen the scheduler's guarantees. The static `suspend` fact covers e
 observed park: a function that evaluates `spawn` carries it because its scope waits
 for the task, and the runtime tests check each park observed on the bytecode VM and on
 the native tier against the summary of the function that contains it, on a run that
-succeeds and on one that panics. The tree walker refuses tasks, so it observes no park.
+succeeds and on one that panics.
 
 ## Host waits
 
@@ -230,8 +228,7 @@ Production drives completions with `poll(2)` on Unix (`runtime/host/unix.rs`) an
 port over overlapped named pipes on Windows (`runtime/host/windows.rs`); timers are the same
 contract, so `sleep_ms` parks the task. The simulation driver completes scripted operations
 from `SimulationWorld.processes` and `SimulationWorld.network` in virtual time, records each submit and completion as a trace
-event, and replays them; a `ScriptedFault` can shorten, fail or delay a completion. The tree
-walker has no scheduler and runs a wait to completion on the spot. Closing a child terminates its
+event, and replays them; a `ScriptedFault` can shorten, fail or delay a completion. Closing a child terminates its
 process group (`PR_SET_PDEATHSIG` on Linux) or kill-on-close job object (Windows), escalates to a
 kill after 500 ms where the platform has the distinction, and reaps descendants.
 

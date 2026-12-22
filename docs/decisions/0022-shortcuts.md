@@ -51,3 +51,8 @@ fixed-size type later.
 No revisits anticipated. `?.` on `Result` (error chaining) is deliberately excluded —
 `try` owns that lane; corpus evidence of `Result`-chaining pain would reopen it as a
 separate ADR.
+
+**Amended 2026-12-22 (item 4).** The native milestone came and went without a fixed-size array, and nothing
+measured there asked for one. The type is deferred from active scope and sits in the
+[roadmap's deferred list](../../ROADMAP.md#roadmap-subtraction) with no milestone. The name `Array` stays free
+for it.

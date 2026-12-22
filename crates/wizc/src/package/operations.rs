@@ -9,12 +9,13 @@ use wizexec::foreign::sources::{self, LockedComponent, LockedLibrary, Sources};
 use super::activation::{self, Graph, Reach};
 use super::assess::assess;
 use super::build::{self, Trusted, check_plugins};
+use super::compare::judge;
 use super::diff::{Report, fact_digest, package_diff, standing};
 use super::fields::PACKAGE_FILE_CODES;
 use super::graph::{Loaded, Member};
 use super::lock::{Acknowledgment, Lock, LockSource, Trust};
 use super::policy::Fact;
-use super::registry::{self, Keys, Registry};
+use super::registry::{self, Judged, Keys, Registry};
 use super::resolution::{Online, Resolution, enforce_evidence, from_lock, resolve, stale};
 use super::schema::{
     DEFAULT_REGISTRY, PackageFile, Requirement, Target, Version, parse_package_file,
@@ -187,13 +188,13 @@ pub fn load_graph(
     .map(Some)
 }
 
-/// The `.wzi` files of a member's `src/` as its tree digest covered them: file name and text.
+/// The `.wzi` files of a tree's `src/` as its digest covered them: file name and text.
 pub(super) fn sources_of(
-    member: &super::resolution::Member,
+    files: &Files,
     directory: &str,
 ) -> Result<Vec<(String, String)>, CompilerError> {
     let mut sources = Vec::new();
-    for (name, content) in source_files(&member.files) {
+    for (name, content) in source_files(files) {
         let text = std::str::from_utf8(content).map_err(|error| {
             refuse(
                 "cannot-read",
@@ -222,7 +223,7 @@ pub(super) fn finish(
             .path
             .clone()
             .unwrap_or_else(|| Project::cache_path(&member.tree));
-        let sources = sources_of(member, &directory)?;
+        let sources = sources_of(&member.files, &directory)?;
         members.push(Member {
             name: member.identity.name.clone(),
             version: member.version,
@@ -882,7 +883,20 @@ pub fn publish(
     registry: &Path,
     keys: Option<&Keys<'_>>,
 ) -> Result<Published, CompilerError> {
-    let published = registry::publish(request, package, registry, keys)?;
+    let judged = judge(request, package, registry)?;
+    publish_judged(request, package, registry, keys, &judged)
+}
+
+/// Publishes the tree `judged` compared, unless the registry has gained a release between it and the one it was
+/// compared with.
+pub fn publish_judged(
+    request: &CompilerRequest,
+    package: &Path,
+    registry: &Path,
+    keys: Option<&Keys<'_>>,
+    judged: &Judged,
+) -> Result<Published, CompilerError> {
+    let published = registry::publish(request, package, registry, keys, judged)?;
     Ok(Published {
         name: published.file.name,
         version: published.file.version,

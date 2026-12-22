@@ -94,25 +94,6 @@ pub fn scheduling(kind: Builtin) -> bool {
     ) || wait_kind(kind).is_some()
 }
 
-pub fn component_operation(kind: Builtin) -> bool {
-    matches!(
-        kind,
-        Builtin::ComponentInstantiate | Builtin::ComponentCall | Builtin::ComponentClose
-    )
-}
-
-/// A foreign call can reenter compiled code. Dispatch it outside the
-/// generated register window, after the current entry has returned.
-pub fn foreign_operation(kind: Builtin) -> bool {
-    component_operation(kind) || matches!(kind, Builtin::NativeCall | Builtin::NativeTwin)
-}
-
-/// Whether [`Host::builtin`] runs the builtin to its end by itself: it neither parks nor reaches a
-/// component or a foreign library, which the machine running it dispatches.
-pub fn runs_on_host(kind: Builtin) -> bool {
-    !scheduling(kind) && !foreign_operation(kind)
-}
-
 #[derive(Debug)]
 pub struct BuiltinFailure {
     pub panic: Box<Panic>,
@@ -1028,32 +1009,29 @@ impl dyn Host + '_ {
             }
             B::TimeNowMs => plain(Value::Int(self.driver().now_ms())),
             B::TimeMonotonicMs => plain(Value::Int(self.driver().monotonic_ms())),
-            B::TimeSleepMs => self.sleep_blocking(args.int(0), module, span),
             B::RandomInt => self.random_int(args, module, span),
-            // Only the VM can park the caller.
-            B::TaskJoin
+            B::TimeSleepMs
+            | B::TaskJoin
             | B::TaskCancel
             | B::ChanNew
             | B::ChanSend
             | B::ChanReceive
-            | B::ChanClose => Err(self.panic_at(module, span, crate::interp::VM_ONLY)),
-            B::ComponentInstantiate | B::ComponentCall | B::ComponentClose => {
-                Err(self.panic_at(module, span, crate::interp::COMPONENT_VM_ONLY))
-            }
-            B::NativeCall | B::NativeTwin => {
-                Err(self.panic_at(module, span, crate::interp::NATIVE_VM_ONLY))
+            | B::ChanClose
+            | B::IoReadLine
+            | B::IoReadBytes
+            | B::IoReadUntil => unreachable!("a machine parks {kind:?} itself"),
+            B::ComponentInstantiate
+            | B::ComponentCall
+            | B::ComponentClose
+            | B::NativeCall
+            | B::NativeTwin => {
+                Err(self.panic_at(module, span, "foreign code needs a native build of Wizzy"))
             }
             B::RandomFloat => plain(self.random_unit()),
-            B::IoReadLine => {
-                let read = self.driver().read_line();
-                self.line_read(read, module, span)
-            }
             B::IoEprint => self.output(Output::Error(args.text(0)), module, span),
             B::IoWrite => self.output(Output::Bytes(args.text(0).as_bytes()), module, span),
             B::IoWriteBytes => self.output(Output::Bytes(args.bytes(0).as_slice()), module, span),
             B::IoFlush => self.output(Output::Flush, module, span),
-            B::IoReadBytes => self.read_in(args.int(0), None, module, span),
-            B::IoReadUntil => self.read_in(args.int(1), Some(args[0].as_byte()), module, span),
             B::IoIsTerminal => {
                 let stream = Stream::of_variant(args.variant(0));
                 plain(Value::Bool(self.driver().is_terminal(stream)))
@@ -1102,34 +1080,6 @@ impl dyn Host + '_ {
             .send(self.driver())
             .map_err(|error| self.panic_at(module, span, error))?;
         Ok((Value::unit(), None))
-    }
-
-    /// Exactly `count` bytes of standard input, or through the first `until` among them, fewer only where it ends, `None` once it has ended.
-    fn read_in(
-        &mut self,
-        count: i64,
-        until: Option<u8>,
-        module: ModuleId,
-        span: Span,
-    ) -> RawOutcome {
-        let Ok(count) = usize::try_from(count) else {
-            let call = if until.is_some() {
-                "read_until"
-            } else {
-                "read_bytes"
-            };
-            return Err(self.panic_at(module, span, format!("{call} count {count} is negative")));
-        };
-        match self.driver().read_bytes(count, until) {
-            Ok(None) => Ok((self.none_value(), None)),
-            Ok(Some(bytes)) => Ok((
-                self.some_value(Value::Bytes(WzBytes::try_from_vec(bytes, |n| {
-                    self.reserve(module, span, n)
-                })?)),
-                None,
-            )),
-            Err(_) => Err(self.panic_at(module, span, STDIN_FAILED)),
-        }
     }
 
     /// `read_line`'s answer from one line's octets: its one CR/LF ending removed, text if it is UTF-8 and a `Utf8Error` otherwise.

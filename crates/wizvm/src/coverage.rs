@@ -200,9 +200,6 @@ pub enum HostResult {
     Bytes {
         value: Vec<u8>,
     },
-    Line {
-        value: Option<wizexec::runtime::StdinLine>,
-    },
     Directory {
         entries: Vec<String>,
     },
@@ -697,20 +694,6 @@ impl wizexec::runtime::RuntimeDriver for Driver<'_> {
         );
         result
     }
-    fn read_bytes(&mut self, count: usize, until: Option<u8>) -> std::io::Result<Option<Vec<u8>>> {
-        let result = self.inner.read_bytes(count, until);
-        self.observed(
-            || wizexec::runtime::HostRequest::ReadStdin {
-                count: count as u64,
-                until,
-            },
-            &result,
-            |value| HostResult::Bytes {
-                value: value.clone().unwrap_or_default(),
-            },
-        );
-        result
-    }
     fn stderr(&mut self, text: &str) -> std::io::Result<()> {
         let result = self.inner.stderr(text);
         self.observed(
@@ -719,17 +702,6 @@ impl wizexec::runtime::RuntimeDriver for Driver<'_> {
             },
             &result,
             |()| HostResult::Unit,
-        );
-        result
-    }
-    fn read_line(&mut self) -> std::io::Result<Option<Vec<u8>>> {
-        let result = self.inner.read_line();
-        self.observed(
-            || wizexec::runtime::HostRequest::ReadLine,
-            &result,
-            |value| HostResult::Line {
-                value: value.clone().map(wizexec::runtime::StdinLine),
-            },
         );
         result
     }

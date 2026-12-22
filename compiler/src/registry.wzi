@@ -530,14 +530,17 @@ pub enum Publication {
     Decided(Change)
 }
 
-pub fn publish(
-    registry: Registry,
-    release: Candidate,
-    keys: Keys?,
-) -> Result<Publication, LoadError>
+/// What the registry held for one package when a change was decided.
+pub struct Index {
+    packages: List<String>
+    versions: String?
+    rows: List<Release>
+}
+
+pub fn index(registry: Registry, package: String) -> Result<Index, LoadError>
     uses fs.read
 {
-    let name = release.name
+    try checked_name(package)
     let packages = match fs.list_dir(registry.folder, "index") {
         Ok(names) => names.sorted()
         Err(fs.Error.NotFound(_)) => []
@@ -546,18 +549,34 @@ pub fn publish(
                 loader.cannot_read("{registry.label}/index", manifest.reason(error)),
             )
     }
+    let versions = try index_text(registry, package, versions_file)
+    Ok(Index(packages, versions, rows: try listed(registry, package, versions)))
+}
+
+/// The release a new `version` follows, yanked or not: a yank can be undone.
+pub fn before(rows: List<Release>, version: Version) -> Release? {
+    rows.filter(fn(row) { row.version < version }).last()
+}
+
+pub fn publish(
+    registry: Registry,
+    held: Index,
+    release: Candidate,
+    keys: Keys?,
+) -> Result<Publication, LoadError>
+    uses fs.read
+{
+    let name = release.name
     let refuse =
         fn(code: String, why: String) { manifest.refusal(code, release.label, None, why) }
-    for other in packages {
+    for other in held.packages {
         if manifest.near_name(name, other) {
             let why =
                 "`{name}` reads like or is one edit from `{other}`, which this registry already holds"
             return Err(refuse("confusable-name", why))
         }
     }
-    try checked_name(name)
-    let versions = try index_text(registry, name, versions_file)
-    var rows = try listed(registry, name, versions)
+    var rows = held.rows
     if let Some(row) = rows.filter(fn(row) { row.version == release.version }).get(0) {
         if row.tree == release.tree {
             return Ok(
@@ -572,13 +591,13 @@ pub fn publish(
     let owners = try owners_of(registry, name, owners_text)
     var signed: Signed? = None
     var added: String? = None
-    if let Some(held) = keys {
+    if let Some(signers) = keys {
         let current = match owners {
             Some(found) => owner_of(found, release.version)
             None => None
         }
-        if current != Some(held.publisher.public) {
-            added = Some(try with_owner(registry, release, held, owners))
+        if current != Some(signers.publisher.public) {
+            added = Some(try with_owner(registry, release, signers, owners))
         }
         let message = loader.release_message(
             name,
@@ -588,8 +607,8 @@ pub fn publish(
         )
         signed = Some(
             Signed(
-                publisher: held.publisher.public,
-                signature: signature_of(held.publisher, message),
+                publisher: signers.publisher.public,
+                signature: signature_of(signers.publisher, message),
             ),
         )
     } else if owners.is_some() {
@@ -611,8 +630,11 @@ pub fn publish(
         Publication.Decided(
             Change(
                 package: name,
-                packages: Some(packages),
-                versions: IndexFile(expected: versions, source: Some(index_of(rows))),
+                packages: Some(held.packages),
+                versions: IndexFile(
+                    expected: held.versions,
+                    source: Some(index_of(rows)),
+                ),
                 owners: Some(IndexFile(expected: owners_text, source: added)),
                 tree: Some(release.tree),
             ),

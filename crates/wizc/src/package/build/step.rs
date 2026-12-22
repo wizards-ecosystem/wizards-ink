@@ -20,7 +20,7 @@ pub(super) fn run(
     sources: &[(String, String)],
     inputs: &[(String, Vec<u8>)],
 ) -> Result<Files, CompilerError> {
-    let session = Session::open_project_hashed_with_request(request, root, sources)?;
+    let session = Session::open_project_hashed_with_request(request, root, sources, None)?;
     if let Some(error) = session
         .diagnostics_with_request(request)?
         .iter()

@@ -32,7 +32,8 @@ The hexadecimal name is the package's **tree digest**, a SHA-256 over its `wzi.t
 its `src/` (a `.git/`, `target/`, `tests/` or `.env` beside them is neither hashed nor published), so the
 registry holds `artifacts/eac51252.../` and an index row naming that digest. Publishing the
 same contents again prints `already published`; different contents under a published version
-are refused with `version-exists`.
+are refused with `version-exists`, and a version smaller than its public changes need is refused with
+`mislabelled-version`, which prints the changed items and the version required.
 
 ## Depend on it
 
@@ -310,6 +311,8 @@ in the registry. `--undo` allows the version again.
 | `two-majors-in-one-importer`                                                                                 | One package names a dependency at two major versions                                               |
 | `invalid-package-path`                                                                                       | A file of a package has a name some host cannot hold, or two names that differ only in case        |
 | `registry-busy`                                                                                              | Another publish or yank holds the package's index entry                                            |
+| `mislabelled-version`                                                                                        | A new release changes its public interface more than its version says                              |
+| `incomparable-release`                                                                                       | A new release or the one before it cannot be read, and its major is not raised                     |
 | `reserved-package-name`, `confusable-name`                                                                   | A name is `std`, or reads like another package's or, at four letters or more, is one edit from it  |
 | `owners-missing`, `owners-signature-invalid`, `unsigned-release`, `publisher-not-owner`, `signature-invalid` | A pinned registry serves a release it cannot show was signed by the owner it lists                 |
 | `manifest-digest-missing`, `manifest-mismatch`                                                               | A pinned registry's row lacks the digest of its `wzi.toml`, or a lone `wzi.toml` does not match it |

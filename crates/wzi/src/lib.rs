@@ -848,9 +848,17 @@ fn prepare_request_failure(
     match format {
         Format::Human => {
             let mut output = compiler::Output::new(request)?;
+            let label = match failure {
+                Failure::Compiler(CompilerError::Load(error))
+                    if error.message.starts_with("error[") =>
+                {
+                    ""
+                }
+                _ => "error: ",
+            };
             output
                 .stderr()
-                .push_format(format_args!("error: {}\n", FailureMessage(failure)))?;
+                .push_format(format_args!("{label}{}\n", FailureMessage(failure)))?;
             output.finish().map(PreparedFailure::Output)
         }
         Format::Json => {

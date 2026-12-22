@@ -67,7 +67,12 @@ pub(crate) enum Outcome {
     },
     /// The law gives this step no result: the machine stops on it as a law-text finding.
     Undefined(&'static str),
+    /// Core counts guest memory by an engine's layouts, which this machine has none of.
+    Outside(&'static str),
 }
+
+/// The most live guest bytes a host may allow (`docs/spec/07-errors.md`).
+const GUEST_MEMORY: usize = 1 << 31;
 
 pub(crate) enum Fail {
     Panic(String),
@@ -101,7 +106,8 @@ pub(crate) fn rule(prim: Prim) -> Rule {
         | Prim::Sleep
         | Prim::Monotonic
         | Prim::Now
-        | Prim::RandomInt => Rule::PHost,
+        | Prim::RandomInt
+        | Prim::RandomFloat => Rule::PHost,
         Prim::NativeTwin(_) | Prim::NativeCall => Rule::PNative,
         Prim::Component(..) => Rule::PComponent,
         Prim::Process(_) => Rule::PProcess,
@@ -838,6 +844,11 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
             let drawn = i128::from(low) + i128::from(host.driver().entropy()) % span;
             done(Value::Int(drawn as i64))
         }
+        Prim::RandomFloat => {
+            // The 53 high bits, every one of which a binary64 fraction holds.
+            let drawn = host.driver().entropy() >> 11;
+            done(Value::Float(drawn as f64 / 9_007_199_254_740_992.0))
+        }
         Prim::Mint(mint) => match (mint, next()) {
             (Mint::Vars, Value::Capability(Capability::Root(effects))) => {
                 let names: BTreeSet<_> = program
@@ -1246,9 +1257,10 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
                 return panic(format!("repeat count {count} is negative"));
             };
             match text(&whole).len().checked_mul(times) {
-                Some(length) if isize::try_from(length).is_ok() => {
-                    done(Value::str(&text(&whole).repeat(times)))
+                Some(length) if length > GUEST_MEMORY => {
+                    Outcome::Outside("a string past the guest memory budget")
                 }
+                Some(_) => done(Value::str(&text(&whole).repeat(times))),
                 _ => panic("repeat result is too large".to_string()),
             }
         }

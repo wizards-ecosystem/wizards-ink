@@ -70,7 +70,7 @@ fn run(source: &str, max_call_depth: Option<u32>) -> Run {
         let outcome = {
             let mut driver = ProductionDriver::new(
                 vec!["main.wzi".to_string()],
-                interp::eval::TEST_SEED,
+                interp::TEST_SEED,
                 &mut stdout,
                 &mut stderr,
             );

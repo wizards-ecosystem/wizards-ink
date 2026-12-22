@@ -8,7 +8,6 @@ use crate::diagnostics::{Diagnostic, Severity};
 use crate::project::ModuleData;
 use wizir::span::Span;
 
-use super::const_graph::ConstGraph;
 use super::effects::EffectAnalysis;
 use super::infer::{PreparedDiagnosticCapacity, TableStorage};
 use super::transaction::TransferredVec;
@@ -19,8 +18,8 @@ use super::transaction::retire::{
 use super::types::materialize::Controlled;
 use super::types::{PrepaidTy, Ty};
 use super::world::World;
-use super::{AstIdentity, Checked, ExecutionModule, ModuleTables, replacement};
-use wizir::ids::{FnId, ModuleId};
+use super::{AstIdentity, Checked, ExecutionModule, ModuleTables};
+use wizir::ids::{ConstId, FnId, ModuleId};
 use wizir::ids::{MainAbi, MainEntry};
 
 const MODULE_TABLE_RETIREMENT_WORK: u64 = 29;
@@ -46,7 +45,7 @@ impl CheckedProducer<'_> {
             effects,
             entry,
             main,
-            const_graph,
+            const_order,
         } = parts;
         let checked = PreparedChecked {
             value: self.permit.create(|| PartialChecked {
@@ -57,9 +56,8 @@ impl CheckedProducer<'_> {
                 effects,
                 entry: entry.into_inner(),
                 main: main.into_inner(),
-                const_graph,
+                const_order,
                 execution_modules: None,
-                replacement_plan: None,
                 execution_identity: Arc::new(()),
             }),
         };
@@ -78,7 +76,7 @@ pub(super) struct CheckedParts {
     pub(super) effects: EffectAnalysis,
     pub(super) entry: Transferred<ModuleId>,
     pub(super) main: Transferred<Option<MainEntry>>,
-    pub(super) const_graph: ConstGraph,
+    pub(super) const_order: Vec<ConstId>,
 }
 
 struct PartialChecked {
@@ -89,9 +87,8 @@ struct PartialChecked {
     effects: EffectAnalysis,
     entry: ModuleId,
     main: Option<MainEntry>,
-    const_graph: ConstGraph,
+    const_order: Vec<ConstId>,
     execution_modules: Option<Vec<ExecutionModule>>,
-    replacement_plan: Option<replacement::Plan>,
     execution_identity: Arc<()>,
 }
 
@@ -105,9 +102,8 @@ impl PartialChecked {
             effects: &self.effects,
             entry: &self.entry,
             main: self.main.as_ref(),
-            const_graph: &self.const_graph,
+            const_order: &self.const_order,
             execution_modules: self.execution_modules.as_deref(),
-            replacement_plan: self.replacement_plan.as_ref(),
             execution_identity: &self.execution_identity,
         }
         .prepare_drop(budget)
@@ -137,29 +133,11 @@ impl PreparedChecked {
             Ok(execution) => execution,
             Err(error) => return Err(self.reject_error(budget, error)),
         };
-        let replacement_plan = match replacement::plan(
-            budget,
-            &self.value.as_ref().world,
-            modules,
-            fallback,
-            &self.value.as_ref().module_tables,
-        ) {
-            Ok(replacement_plan) => replacement_plan,
-            Err(error) => {
-                let error = execution.reject_in(budget, error);
-                return Err(self.reject_error(budget, error));
-            }
-        };
         let mut checked = self;
-        let partial = checked.value.as_mut();
         let result = replace_execution_modules(
             budget,
-            ExecutionTargets {
-                modules: &mut partial.execution_modules,
-                replacement_plan: &mut partial.replacement_plan,
-            },
+            &mut checked.value.as_mut().execution_modules,
             execution,
-            replacement_plan,
         );
         match result {
             Ok(()) => Ok(checked),
@@ -229,9 +207,8 @@ impl PreparedChecked {
             effects,
             entry,
             main,
-            const_graph,
+            const_order,
             execution_modules,
-            replacement_plan,
             execution_identity,
         } = self.value.into_inner();
         drop(table_storage);
@@ -242,9 +219,8 @@ impl PreparedChecked {
             effects,
             entry,
             main,
-            const_graph,
+            const_order,
             execution_modules,
-            replacement_plan,
             execution_identity,
         }))
     }
@@ -466,11 +442,6 @@ impl Retirement for FilenameDiagnostic {
     }
 }
 
-pub(super) struct ExecutionTargets<'modules> {
-    pub(super) modules: &'modules mut Option<Vec<ExecutionModule>>,
-    pub(super) replacement_plan: &'modules mut Option<replacement::Plan>,
-}
-
 struct CheckedOwners<'owners> {
     world: &'owners Arc<World>,
     module_tables: &'owners [ModuleTables],
@@ -479,9 +450,8 @@ struct CheckedOwners<'owners> {
     effects: &'owners EffectAnalysis,
     entry: &'owners ModuleId,
     main: Option<&'owners MainEntry>,
-    const_graph: &'owners ConstGraph,
+    const_order: &'owners [ConstId],
     execution_modules: Option<&'owners [ExecutionModule]>,
-    replacement_plan: Option<&'owners replacement::Plan>,
     execution_identity: &'owners Arc<()>,
 }
 
@@ -499,16 +469,11 @@ impl CheckedOwners<'_> {
         work = add(budget, work, self.effects.retirement_work_in(budget)?)?;
         work = add(budget, work, self.entry.retirement_work_in(budget)?)?;
         work = add(budget, work, optional_retirement_work(budget, self.main)?)?;
-        work = add(budget, work, self.const_graph.retirement_work_in(budget)?)?;
+        work = add(budget, work, self.const_order.retirement_work_in(budget)?)?;
         work = add(
             budget,
             work,
             optional_retirement_work(budget, self.execution_modules)?,
-        )?;
-        work = add(
-            budget,
-            work,
-            optional_retirement_work(budget, self.replacement_plan)?,
         )?;
         work = add(
             budget,
@@ -550,9 +515,8 @@ impl Checked {
             effects: &self.effects,
             entry: &self.entry,
             main: self.main.as_ref(),
-            const_graph: &self.const_graph,
+            const_order: &self.const_order,
             execution_modules: self.execution_modules.as_deref(),
-            replacement_plan: self.replacement_plan.as_ref(),
             execution_identity: &self.execution_identity,
         }
         .prepare_drop(budget)
@@ -734,29 +698,20 @@ pub(super) fn execution_modules(
 
 pub(super) fn replace_execution_modules(
     budget: &dyn Budget,
-    ExecutionTargets {
-        modules,
-        replacement_plan: replacement_target,
-    }: ExecutionTargets<'_>,
+    modules: &mut Option<Vec<ExecutionModule>>,
     execution: Transferred<Vec<ExecutionModule>>,
-    replacement_plan: Transferred<replacement::Plan>,
 ) -> Result<(), CompilerError> {
     let prepared = (|| {
         budget.work(1)?;
         if let Some(previous) = modules.as_ref() {
             budget.work(previous.retirement_work_in(budget)?)?;
         }
-        if let Some(previous) = replacement_target.as_ref() {
-            budget.work(previous.retirement_work_in(budget)?)?;
-        }
         budget.poll()
     })();
     if let Err(error) = prepared {
-        let error = execution.reject_in(budget, error);
-        return Err(replacement_plan.reject_in(budget, error));
+        return Err(execution.reject_in(budget, error));
     }
     *modules = Some(execution.into_inner());
-    *replacement_target = Some(replacement_plan.into_inner());
     Ok(())
 }
 

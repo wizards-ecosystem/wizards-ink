@@ -5,6 +5,8 @@ mod activation;
 #[cfg(not(target_family = "wasm"))]
 mod assess;
 mod build;
+#[cfg(not(target_family = "wasm"))]
+mod compare;
 mod diff;
 mod fields;
 mod file;
@@ -29,6 +31,8 @@ use crate::compiler_control::{CompilerError, CompilerRequest};
 use crate::project::LoadError;
 
 pub use build::{BuildStep, Determinism, PluginDecl};
+#[cfg(not(target_family = "wasm"))]
+pub use compare::judge;
 pub use diff::{Change, Delta, Report, fact_digest, package_diff};
 pub use file::{Doc, Section, emit};
 pub(crate) use graph::qualify;
@@ -39,12 +43,12 @@ pub use lock::{
 #[cfg(not(target_family = "wasm"))]
 pub use operations::{
     Audited, Description, Locks, Outcome, Published, TrustedStep, acknowledge, add, audit,
-    describe, launch_sources, level_at, load_graph, prepare, program_identity, publish, raise,
-    trust, update, with_level, yank,
+    describe, launch_sources, level_at, load_graph, prepare, program_identity, publish,
+    publish_judged, raise, trust, update, with_level, yank,
 };
 pub use policy::{Disposition, Fact, Policy};
 #[cfg(not(target_family = "wasm"))]
-pub use registry::Keys;
+pub use registry::{Judged, Keys, Predecessor};
 pub use resolve::{Disagreement, Identity, Need, reachable, select, verify};
 pub use schema::{
     DEFAULT_REGISTRY, Dependency, OpaqueAcknowledgment, PackageFile, Registry, Requirement, Target,

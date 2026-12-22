@@ -18,6 +18,9 @@ use super::frames::FramePermit;
 use super::tasks::{SchedulerTaskHandle, Task, TaskState};
 use super::{FUEL, Frame, MainState, Site, Slot, Teardown, Trap, Vm};
 
+/// Room for implicit closes when the guest itself has none.
+const CLOSE_HEADROOM: u64 = 64 << 10;
+
 impl<'program> Vm<'program> {
     /// A machine for a program that stands alone: one decoded and verified from an image.
     pub fn start(
@@ -265,6 +268,7 @@ impl<'program> Vm<'program> {
         Self {
             _running: heap::RunningMachine::new(heap::DomainLayout::for_world(&program.world)),
             memory: GuestMemory::new(profile.max_memory()),
+            close_frames: GuestMemory::new(profile.max_memory() + CLOSE_HEADROOM),
             linear: program
                 .bodies
                 .iter()

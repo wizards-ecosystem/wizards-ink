@@ -1,9 +1,17 @@
 import std.fs
 import std.io
+import std.json
 import std.secrets
+import entry.Selection
+import interface_diff
 import loader
 import manifest
+import manifest.LoadError
+import manifest.PackageFile
+import query_accounting
+import query_inputs
 import registry
+import resolution
 import tool_args
 import tool_args.Choice
 import tool_args.Parsed
@@ -11,6 +19,7 @@ import tool_args.Requirement
 import tool_args.Spec
 import tool_cli
 import tool_files
+import tool_package
 import tool_paths
 import toolchain
 
@@ -135,15 +144,36 @@ fn publish(caps: Caps, tree: toolchain.Tree, parsed: Parsed) -> Result<String, S
         None => None
     }
     let keys = publisher.map(fn(key) { registry.Keys(publisher: key, operator) })
-    let (files, release) = match candidate(caps, tree) {
+    let (folder, file, files) = match package_here(caps, tree) {
         Ok(found) => found
         Err(error) => return Err(error.message)
     }
+    let release = registry.Candidate(
+        label: package_label,
+        name: file.name,
+        version: file.version,
+        tree: loader.tree_digest(files),
+        manifest: loader.manifest_digest(files),
+    )
     let destination = parsed.values["--registry"].unwrap()
     try tool_files.open_registry(caps, tree, destination, registry.definition())
     let held = try opened(caps, destination)
+    var compared_with: String? = None
     for _ in 0..attempts {
-        let answer = match registry.publish(held, release, keys) {
+        let index = match registry.index(held, file.name) {
+            Ok(index) => index
+            Err(error) => return Err(error.message)
+        }
+        if let Some(row) = registry.before(index.rows, file.version) {
+            let listed = index.rows.any(fn(row) { row.version == file.version })
+            if !listed && compared_with != Some(row.tree) {
+                if let Err(error) = judged(caps, tree, folder, held, row, file, files) {
+                    return Err(error.message)
+                }
+                compared_with = Some(row.tree)
+            }
+        }
+        let answer = match registry.publish(held, index, release, keys) {
             Ok(answer) => answer
             Err(error) => return Err(error.message)
         }
@@ -171,11 +201,12 @@ fn publish(caps: Caps, tree: toolchain.Tree, parsed: Parsed) -> Result<String, S
     Err(busy(destination))
 }
 
-/// This package as a release: its files and what the index says of them.
-fn candidate(
+let package_label = "./wzi.toml"
+
+fn package_here(
     caps: Caps,
     tree: toolchain.Tree,
-) -> Result<(List<loader.TreeFile>, registry.Candidate), manifest.LoadError>
+) -> Result<(fs.Dir, PackageFile, List<loader.TreeFile>), LoadError>
     uses fs.read
 {
     let folder = match fs.read_only(caps, ".") {
@@ -183,23 +214,106 @@ fn candidate(
         Err(error) => return Err(loader.cannot_read(".", manifest.reason(error)))
     }
     let files = try loader.package_tree(folder, ".", ".")
-    let label = "./wzi.toml"
     let entry =
         files.filter(fn(file) { file.path == "wzi.toml" }).get(0)
-            ?? return Err(loader.cannot_read(label, "not found"))
+            ?? return Err(loader.cannot_read(package_label, "not found"))
     let text = match entry.content.decode_utf8() {
         Ok(text) => text
-        Err(_) => return Err(loader.cannot_read(label, manifest.not_utf8))
+        Err(_) => return Err(loader.cannot_read(package_label, manifest.not_utf8))
     }
-    let file = try manifest.read(label, text, false, tree.running)
-    let release = registry.Candidate(
-        label,
-        name: file.name,
-        version: file.version,
-        tree: loader.tree_digest(files),
-        manifest: loader.manifest_digest(files),
+    let file = try manifest.read(package_label, text, false, tree.running)
+    Ok((folder, file, files))
+}
+
+/// Refuses a version smaller than the interface difference from the release before it needs. A new
+/// major satisfies every difference.
+fn judged(
+    caps: Caps,
+    tree: toolchain.Tree,
+    folder: fs.Dir,
+    from: registry.Registry,
+    before: registry.Release,
+    file: PackageFile,
+    files: List<loader.TreeFile>,
+) -> Result<(), LoadError>
+    uses fs.read
+{
+    if before.version.major != file.version.major {
+        return Ok(())
+    }
+    let previous = manifest.shown(before.version)
+    let proposed = manifest.shown(file.version)
+    match compared(caps, tree, folder, from, before, file, files) {
+        Ok(_) => Ok(())
+        Err(interface_diff.Refusal.Mislabelled(why)) =>
+            Err(LoadError(code: "mislabelled-version", path: package_label, message: why))
+        Err(interface_diff.Refusal.Unread(why)) => {
+            let shown =
+                "`{file.name}` {proposed} (the patch) cannot be compared with {previous} (the base), so only a new major version can follow it: {why}"
+            Err(manifest.refusal("incomparable-release", package_label, None, shown))
+        }
+    }
+}
+
+fn compared(
+    caps: Caps,
+    tree: toolchain.Tree,
+    folder: fs.Dir,
+    from: registry.Registry,
+    before: registry.Release,
+    file: PackageFile,
+    files: List<loader.TreeFile>,
+) -> Result<json.Value, interface_diff.Refusal>
+    uses fs.read
+{
+    let input = query_inputs.local(tree, query_accounting.v1)
+    let (standard, language) = match query_inputs.standard_sources(caps, input) {
+        Ok(found) => found
+        Err(error) => {
+            let (_, why) = query_inputs.error_detail(error)
+            return Err(interface_diff.Refusal.Unread(why))
+        }
+    }
+    let program =
+        fn(shown: String, package: PackageFile, held: List<loader.TreeFile>) {
+            var r = resolution.published(folder, package, from, tree.running)
+            let members = try unread(resolution.resolve(&r))
+            let pins = members.map(
+                fn(member) { (tool_package.pin_of(members, member), member.files) },
+            )
+            let loaded = try unread(
+                loader.tree_program(
+                    shown,
+                    package,
+                    held,
+                    pins,
+                    standard,
+                    tree.running,
+                    language.names,
+                ),
+            )
+            query_inputs.snapshot(loaded, language, Selection.ProjectMain, false)
+        }
+    let shown = tool_paths.under(from.label, "artifacts/{before.tree}")
+    let held = try unread(registry.artifact(from, before.tree))
+    let previous = try unread(
+        loader.member_file(held, shown, file.name, Some(before.version), tree.running),
     )
-    Ok((files, release))
+    let base = try program(shown, previous, held)
+    let patch = try program(".", file, files)
+    interface_diff.version(
+        base,
+        patch,
+        manifest.shown(before.version),
+        manifest.shown(file.version),
+    )
+}
+
+fn unread<T>(found: Result<T, LoadError>) -> Result<T, String> {
+    match found {
+        Ok(value) => Ok(value)
+        Err(error) => Err(error.message)
+    }
 }
 
 fn busy(path: String) -> String {

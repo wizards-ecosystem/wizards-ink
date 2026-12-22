@@ -15,8 +15,6 @@ pub mod linear;
 mod module_names;
 mod naming;
 mod output;
-mod plan_walk;
-mod replacement;
 mod standalone;
 pub mod traits;
 mod transaction;
@@ -46,7 +44,6 @@ use crate::compiler_control::materialize::{RetirementPermit, reserve_vec};
 use crate::compiler_control::{CompilerError, CompilerProfile};
 use crate::diagnostics::{Diagnostic, Severity};
 
-use const_graph::ConstGraph;
 use definitions::components::{BindingContext, BodySite, Coordinates};
 use definitions::outline::Catalog;
 use definitions::rebind::Bindings;
@@ -67,9 +64,8 @@ pub struct Checked {
     pub(super) effects: effects::EffectAnalysis,
     pub(super) entry: ModuleId,
     main: Option<MainEntry>,
-    const_graph: ConstGraph,
+    const_order: Vec<ConstId>,
     execution_modules: Option<Vec<ExecutionModule>>,
-    replacement_plan: Option<replacement::Plan>,
     execution_identity: Arc<()>,
 }
 
@@ -121,43 +117,9 @@ impl Checked {
         &self.execution_identity
     }
 
-    pub(super) fn replacement_read(
-        &self,
-        module: ModuleId,
-        body: wizir::ids::ExprId,
-        read: wizir::ids::ExprId,
-        slot: u32,
-    ) -> bool {
-        self.replacement_plan
-            .as_ref()
-            .is_some_and(|plan| plan.contains(module, body, read, slot))
-    }
-
     /// Every constant after those its initialiser reads.
     pub(crate) fn const_order(&self) -> &[ConstId] {
-        &self.const_graph.order
-    }
-
-    pub(super) fn const_plan(
-        &self,
-        target: ConstId,
-        mut resolved: impl FnMut(ConstId) -> bool,
-    ) -> Vec<ConstId> {
-        let mut seen = HashSet::from([target]);
-        let mut stack = vec![(target, 0usize)];
-        let mut order = Vec::new();
-        while let Some((current, next)) = stack.last_mut() {
-            if let Some(dependency) = self.const_graph.dependencies[current.0 as usize].get(*next) {
-                *next += 1;
-                if seen.insert(*dependency) && !resolved(*dependency) {
-                    stack.push((*dependency, 0));
-                }
-                continue;
-            }
-            let (finished, _) = stack.pop().expect("a constant plan frame");
-            order.push(finished);
-        }
-        order
+        &self.const_order
     }
 }
 
@@ -1040,7 +1002,7 @@ fn check_all(
     };
 
     // Consts first, in dependency order: their types feed everything else.
-    let const_graph =
+    let const_order =
         const_graph::check(budget, &world, modules, phase.tables, phase.table_storage)?;
     let mut const_tys = output::const_tys(budget, world.consts.len())?;
     let mut recording = inference
@@ -1059,7 +1021,7 @@ fn check_all(
         .as_mut()
         .map(|recording| recording.bodies(budget, &world))
         .transpose()?;
-    phase.check_constants(&const_graph.order, &mut const_tys, &mut bodies)?;
+    phase.check_constants(&const_order, &mut const_tys, &mut bodies)?;
     for index in 0..world.fns.len() {
         let function = linear::Definition::Function(FnId(index as u32));
         phase.check_definition(function, const_tys.as_ref(), &mut bodies)?;
@@ -1098,7 +1060,7 @@ fn check_all(
         effects,
         entry: entry_id,
         main,
-        const_graph,
+        const_order,
     })
 }
 

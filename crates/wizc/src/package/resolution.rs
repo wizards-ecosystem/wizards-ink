@@ -254,6 +254,9 @@ pub(super) struct Online<'run> {
     registries: Vec<(String, Registry)>,
     rows: HashMap<(String, String), Vec<Row>>,
     paths: BTreeMap<String, (String, Fetched)>,
+    /// The one registry that answers for every name, yanked versions included, when a published release is read
+    /// back: nothing is installed, so nothing is cached.
+    published: bool,
 }
 
 impl<'run> Online<'run> {
@@ -271,6 +274,19 @@ impl<'run> Online<'run> {
             registries: Vec::new(),
             rows: HashMap::new(),
             paths: BTreeMap::new(),
+            published: false,
+        }
+    }
+
+    pub(super) fn published(
+        project: &'run Project,
+        root: &'run PackageFile,
+        registry: Registry,
+    ) -> Self {
+        Self {
+            registries: vec![(String::new(), registry)],
+            published: true,
+            ..Self::new(project, root, None, false)
         }
     }
 
@@ -279,6 +295,9 @@ impl<'run> Online<'run> {
         request: &CompilerRequest,
         name: &str,
     ) -> Result<usize, CompilerError> {
+        if self.published {
+            return Ok(0);
+        }
         if let Some(index) = self.registries.iter().position(|(held, _)| held == name) {
             return Ok(index);
         }
@@ -382,8 +401,10 @@ impl<'run> Online<'run> {
         }
         let index = self.registry(request, &identity.registry)?;
         let files = self.registries[index].1.artifact(request, &row.tree)?;
-        let cache = trees::cache_dir(&self.project.dir)?;
-        trees::place_tree(&meter(request), &cache, &row.tree, trees::CACHE_DIR, &files)?;
+        if !self.published {
+            let cache = trees::cache_dir(&self.project.dir)?;
+            trees::place_tree(&meter(request), &cache, &row.tree, trees::CACHE_DIR, &files)?;
+        }
         Ok(files)
     }
 
@@ -414,20 +435,24 @@ impl<'run> Online<'run> {
                 .iter()
                 .map(|row| row.version.to_string())
                 .collect();
+            let listed = if available.is_empty() {
+                " (it has no versions)".to_string()
+            } else {
+                format!(" (it has {})", available.join(", "))
+            };
+            let missing = format!("no {} {version}{listed}", identity.name);
+            let why = if self.published {
+                format!(
+                    "the registry this release goes to has {missing}: publish that release there first"
+                )
+            } else {
+                format!("registry `{}` has {missing}", identity.registry)
+            };
             return Err(refuse(
                 "unknown-version",
                 PACKAGE_FILE,
                 None,
-                format_args!(
-                    "registry `{}` has no {} {version}{}",
-                    identity.registry,
-                    identity.name,
-                    if available.is_empty() {
-                        " (it has no versions)".to_string()
-                    } else {
-                        format!(" (it has {})", available.join(", "))
-                    }
-                ),
+                format_args!("{why}"),
             ));
         };
         let locked = self.previous.is_some_and(|lock| {
@@ -437,7 +462,7 @@ impl<'run> Online<'run> {
                     && package.source == LockSource::Registry(identity.registry.clone())
             })
         });
-        if row.yanked && !locked {
+        if row.yanked && !locked && !self.published {
             return Err(refuse(
                 "yanked-version",
                 PACKAGE_FILE,
