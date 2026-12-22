@@ -9,7 +9,6 @@ use wizc::authority::CheckedLaunch;
 
 use wizc::check::Checked;
 use wizc::project::{self, ModuleData};
-use wizc::vm::fault_matrix::SimulationWorld;
 use wizc::{interp, vm};
 use wizexec::authority::Allowance;
 use wizexec::authority::Launch;
@@ -17,6 +16,7 @@ use wizexec::execution::ExecutionProfile;
 use wizexec::runtime::{
     EffectEvent, ProductionDriver, RuntimeDriver, ScheduleStrategy, SimulationDriver,
 };
+use wizhost::fault_matrix::SimulationWorld;
 
 fn units(modules: &[ModuleData]) -> Vec<interp::ModuleUnit<'_>> {
     modules.iter().map(ModuleData::unit).collect()

@@ -8,7 +8,6 @@ mod build;
 #[cfg(not(target_family = "wasm"))]
 mod compare;
 mod diff;
-mod digest;
 mod fields;
 mod file;
 mod graph;
@@ -33,11 +32,8 @@ use crate::project::LoadError;
 
 pub use build::{BuildStep, Determinism, PluginDecl};
 #[cfg(not(target_family = "wasm"))]
-pub use build::{executable_digests, run_image_plugin};
-#[cfg(not(target_family = "wasm"))]
 pub use compare::judge;
 pub use diff::{Change, Delta, Report, fact_digest, package_diff};
-pub use digest::{is_digest, tree_digest};
 pub use file::{Doc, Section, emit};
 pub(crate) use graph::qualify;
 pub use graph::{Loaded, Member, PackageScope, Packages};
@@ -46,8 +42,8 @@ pub use lock::{
 };
 #[cfg(not(target_family = "wasm"))]
 pub use operations::{
-    Audited, Description, Launched, Locks, Outcome, Published, TrustedStep, acknowledge, add,
-    audit, describe, launch_sources, level_at, load_graph, prepare, program_identity, publish,
+    Audited, Description, Locks, Outcome, Published, TrustedStep, acknowledge, add, audit,
+    describe, launch_sources, level_at, load_graph, prepare, program_identity, publish,
     publish_judged, raise, trust, update, with_level, yank,
 };
 pub use policy::{Disposition, Fact, Policy};
@@ -61,10 +57,9 @@ pub use schema::{
 #[cfg(not(target_family = "wasm"))]
 pub use sign::{Signer, seed_text};
 #[cfg(not(target_family = "wasm"))]
-pub use store::{Project, cache_artifact};
+pub use store::Project;
 use wizir::toml::Pos;
 
-pub const PACKAGE_FILE: &str = "wzi.toml";
 pub const LOCK_FILE: &str = "wzi.lock";
 
 pub(crate) fn refuse(

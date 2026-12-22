@@ -1,17 +1,20 @@
+use std::io::{BufRead, Read};
 use std::process::ExitCode;
 
-#[cfg(target_family = "wasm")]
-fn main() -> ExitCode {
-    eprintln!("file transactions require a native host");
-    ExitCode::FAILURE
-}
+use wizhost::trees::{self, Files};
+use wizhost::unmetered;
 
-#[cfg(not(target_family = "wasm"))]
+mod registry;
+
+const MAX_HEADER_BYTES: u64 = 16 << 20;
+const MAX_PACKAGE_BYTES: u64 = 128 << 20;
+const MAX_TRANSACTION_BYTES: u64 = 256 << 20;
+
 fn run() -> Result<(), String> {
     use std::path::PathBuf;
 
     use serde::Deserialize;
-    use wzi::transaction::{CommitChange, commit_changes};
+    use wizhost::transaction::{CommitChange, commit_changes};
 
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
@@ -37,6 +40,8 @@ fn run() -> Result<(), String> {
         path: PathBuf,
         source: String,
         expected: Option<String>,
+        #[serde(default)]
+        private: bool,
     }
 
     #[derive(Deserialize)]
@@ -67,7 +72,7 @@ fn run() -> Result<(), String> {
         (None, None) => {}
         (Some(name), Some(directory)) if name == "canonical" && args.next().is_none() => {
             let path = std::path::Path::new(&directory);
-            let reply = match wzi::transaction::scaffold::canonical_directory(path) {
+            let reply = match wizhost::transaction::scaffold::canonical_directory(path) {
                 Ok(resolved) => match resolved.to_str() {
                     Some(path) => serde_json::json!({ "path": path }),
                     None => serde_json::json!({ "error": "the directory name is not UTF-8" }),
@@ -94,10 +99,7 @@ fn run() -> Result<(), String> {
         (Some(name), None) if name == "resolve" => return resolve(),
         (Some(name), None) if name == "install" => return install(),
         (Some(name), None) if name == "registry" => {
-            return wzi::transaction::registry::transact(
-                std::io::stdin().lock(),
-                std::io::stdout().lock(),
-            );
+            return registry::transact();
         }
         _ => return Err("expected one file transaction on stdin".to_string()),
     }
@@ -114,10 +116,10 @@ fn run() -> Result<(), String> {
         request.copy,
     ) {
         (None, None, None, Some(tree)) => {
-            wzi::transaction::scaffold::copy(&tree.from, &tree.root, &tree.changes)
+            wizhost::transaction::scaffold::copy(&tree.from, &tree.root, &tree.changes)
         }
         (None, Some(project), None, None) => {
-            use wzi::transaction::scaffold::{self, File};
+            use wizhost::transaction::scaffold::{self, File};
             let files: Vec<_> = project
                 .files
                 .into_iter()
@@ -140,7 +142,17 @@ fn run() -> Result<(), String> {
                 .collect();
             commit_changes(&changes)
         }
-        (None, None, Some(file), None) => wzi::transaction::publish(
+        (None, None, Some(file), None) if file.private => {
+            if file.expected.is_some() {
+                return Err("a private file is written once, never replaced".to_string());
+            }
+            #[cfg(unix)]
+            let mode = Some(std::os::unix::fs::PermissionsExt::from_mode(0o600));
+            #[cfg(not(unix))]
+            let mode = None;
+            wizhost::transaction::publish_new(&file.path, file.source.as_bytes(), mode)
+        }
+        (None, None, Some(file), None) => wizhost::transaction::publish(
             &file.path,
             file.source.as_bytes(),
             file.expected.as_deref().map(str::as_bytes),
@@ -150,7 +162,6 @@ fn run() -> Result<(), String> {
     report(result)
 }
 
-#[cfg(not(target_family = "wasm"))]
 fn resolve() -> Result<(), String> {
     use std::path::Path;
     use wizexec::io::{fs_reason, identity::file_key};
@@ -203,8 +214,7 @@ fn resolve() -> Result<(), String> {
     serde_json::to_writer(std::io::stdout().lock(), &results).map_err(|error| error.to_string())
 }
 
-#[cfg(not(target_family = "wasm"))]
-fn report(result: Result<(), wzi::transaction::Failure>) -> Result<(), String> {
+fn report(result: Result<(), wizhost::transaction::Failure>) -> Result<(), String> {
     if let Err(failure) = result {
         let reply = serde_json::json!({ "code": failure.code, "message": failure.message });
         serde_json::to_writer(std::io::stdout().lock(), &reply)
@@ -213,7 +223,6 @@ fn report(result: Result<(), wzi::transaction::Failure>) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(not(target_family = "wasm"))]
 fn input() -> std::io::Result<()> {
     use std::io::Write;
 
@@ -264,18 +273,15 @@ fn read_input(
     Ok(Some(rustix::io::read(input, buffer)?))
 }
 
-#[cfg(not(any(unix, target_family = "wasm")))]
+#[cfg(not(unix))]
 fn read_input(
     input: &mut std::io::StdinLock<'_>,
     buffer: &mut [u8],
     wait: bool,
 ) -> std::io::Result<Option<usize>> {
-    use std::io::Read;
-
     wait.then(|| input.read(buffer)).transpose()
 }
 
-#[cfg(not(target_family = "wasm"))]
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Payload {
@@ -283,11 +289,7 @@ struct Payload {
     length: u64,
 }
 
-#[cfg(not(target_family = "wasm"))]
 fn cache() -> Result<(), String> {
-    use std::io::{BufRead, Read};
-    use wizc::compiler_control::{CompilerProfile, CompilerRequest};
-
     #[derive(serde::Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Header {
@@ -296,47 +298,72 @@ fn cache() -> Result<(), String> {
         files: Vec<Payload>,
     }
 
-    let profile = CompilerProfile::default();
     let mut input = std::io::stdin().lock();
+    let request: Header = read_header(&mut input, "package")?;
+    let files = read_package(&mut input, request.files)?;
+    place(&request.root, &request.tree, &files).map_err(|refusal| refusal.message)
+}
+
+fn place(
+    root: &std::path::Path,
+    tree: &str,
+    files: &[(String, Vec<u8>)],
+) -> Result<(), wizhost::Refusal> {
+    let label = format!("{}/{tree}", trees::CACHE_DIR);
+    trees::verify_artifact(tree, &label, files)?;
+    let project = cap_std::fs::Dir::open_ambient_dir(root, cap_std::ambient_authority())
+        .map_err(|error| trees::unreadable_package(root, &error))?;
+    trees::place_tree(
+        &unmetered,
+        &trees::cache_dir(&project)?,
+        tree,
+        &label,
+        files,
+    )
+}
+
+fn read_header<T: serde::de::DeserializeOwned>(
+    input: &mut impl BufRead,
+    what: &str,
+) -> Result<T, String> {
     let mut header = Vec::new();
-    (&mut input)
-        .take(profile.limits().answer_bytes)
+    input
+        .take(MAX_HEADER_BYTES)
         .read_until(b'\n', &mut header)
         .map_err(|error| error.to_string())?;
     if header.last() != Some(&b'\n') {
-        return Err("missing or oversized package header".to_string());
+        return Err(format!("missing or oversized {what} header"));
     }
-    let request: Header = serde_json::from_slice(&header)
-        .map_err(|error| format!("invalid package header: {error}"))?;
-    let mut remaining = profile.limits().source_bytes;
-    let mut files = Vec::with_capacity(request.files.len());
-    for entry in request.files {
+    serde_json::from_slice(&header).map_err(|error| format!("invalid {what} header: {error}"))
+}
+
+fn read_package(input: &mut impl BufRead, entries: Vec<Payload>) -> Result<Files, String> {
+    let mut remaining = MAX_PACKAGE_BYTES;
+    let mut files = Vec::new();
+    for entry in entries {
         remaining = remaining
             .checked_sub(entry.length)
             .ok_or("package exceeds the source byte limit")?;
-        let bytes = read_payload(&mut input, entry.length)?;
-        files.push((entry.path, bytes));
+        files.push((entry.path, read_payload(input, entry.length)?));
     }
-    if !input
+    finish(input, "package")?;
+    Ok(files)
+}
+
+fn finish(input: &mut impl BufRead, what: &str) -> Result<(), String> {
+    if input
         .fill_buf()
         .map_err(|error| error.to_string())?
         .is_empty()
     {
-        return Err("extra bytes after the package".to_string());
+        Ok(())
+    } else {
+        Err(format!("extra bytes after the {what}"))
     }
-    wizc::package::cache_artifact(
-        &CompilerRequest::new(profile),
-        &request.root,
-        &request.tree,
-        &files,
-    )
-    .map_err(|error| error.to_string())
 }
 
-#[cfg(not(target_family = "wasm"))]
 fn install() -> Result<(), String> {
-    use std::io::{BufRead, Read};
-    use wzi::transaction::{InstallChange, InstallInput, commit_installs_with_inputs};
+    use wizhost::transaction::{InstallChange, InstallInput, commit_installs_with_inputs};
 
     #[derive(serde::Deserialize)]
     #[serde(deny_unknown_fields)]
@@ -354,22 +381,12 @@ fn install() -> Result<(), String> {
         original_length: Option<u64>,
     }
 
-    let profile = wizc::compiler_control::CompilerProfile::default();
     let mut input = std::io::stdin().lock();
-    let mut header = Vec::new();
-    (&mut input)
-        .take(profile.limits().answer_bytes)
-        .read_until(b'\n', &mut header)
-        .map_err(|error| error.to_string())?;
-    if header.last() != Some(&b'\n') {
-        return Err("missing or oversized file transaction header".to_string());
-    }
-    let request: Header = serde_json::from_slice(&header)
-        .map_err(|error| format!("invalid file transaction header: {error}"))?;
+    let request: Header = read_header(&mut input, "file transaction")?;
     if request.files.len() + request.inputs.len() > 4096 {
         return Err("file transaction exceeds the file count limit".to_string());
     }
-    let mut remaining = profile.limits().operation_source_bytes;
+    let mut remaining = MAX_TRANSACTION_BYTES;
     let mut changes = Vec::with_capacity(request.files.len());
     for entry in request.files {
         let combined = entry
@@ -400,20 +417,11 @@ fn install() -> Result<(), String> {
             bytes: read_payload(&mut input, entry.length)?,
         });
     }
-    if !input
-        .fill_buf()
-        .map_err(|error| error.to_string())?
-        .is_empty()
-    {
-        return Err("extra bytes after the file transaction".to_string());
-    }
+    finish(&mut input, "file transaction")?;
     report(commit_installs_with_inputs(&changes, &inputs))
 }
 
-#[cfg(not(target_family = "wasm"))]
-fn read_payload(input: &mut impl std::io::Read, length: u64) -> Result<Vec<u8>, String> {
-    use std::io::Read;
-
+fn read_payload(input: &mut impl Read, length: u64) -> Result<Vec<u8>, String> {
     let mut bytes = Vec::new();
     input
         .take(length)
@@ -425,7 +433,6 @@ fn read_payload(input: &mut impl std::io::Read, length: u64) -> Result<Vec<u8>, 
     Ok(bytes)
 }
 
-#[cfg(not(target_family = "wasm"))]
 fn main() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,

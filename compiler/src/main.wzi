@@ -26,7 +26,7 @@ fn arguments() -> List<String> uses env {
     if all.len() == 0 { [] } else { all[1..all.len()] }
 }
 
-fn main(caps: Caps) uses env, fs, io, proc, process, random, time {
+fn main(caps: Caps) uses env, fs, io, proc, process, random, secrets, time {
     let all = arguments()
     let (named, args) = match (all.get(0), all.get(1)) {
         (Some("--toolchain"), Some(root)) => (Some(root), all[2..all.len()])

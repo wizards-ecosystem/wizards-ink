@@ -30,6 +30,9 @@ REQUIRED = (
     "third-party-notices.txt",
 )
 
+# The Rust frontend's panic locations name its source, and only the compiler written in Wizzy has this command.
+RUST_FRONTEND = b"crates/wizc/src/"
+WIZZY_FRONTEND = b"project-image"
 EXECUTABLES = ("bin/wzi", "bin/wizrun", "bin/wizfiles", "lib/wizzy/bin/wizhost", "lib/wizzy/bin/rust-lld")
 TOOLCHAIN = (
     "lib/wizzy/toolchain.toml",
@@ -79,6 +82,11 @@ def verify(archive_path: Path, stem: str, source: Path) -> int:
         for name in EXECUTABLES:
             if not members[name].mode & stat.S_IXUSR:
                 raise VerificationError(f"{archive_path.name}: {name} is not executable by its owner")
+            content = archive.extractfile(members[name]).read()
+            if RUST_FRONTEND in content:
+                raise VerificationError(f"{archive_path.name}: {name} holds the Rust frontend")
+            if name == "bin/wzi" and WIZZY_FRONTEND not in content:
+                raise VerificationError(f"{archive_path.name}: {name} is not the compiler written in Wizzy")
     return len(copies) + len(EXECUTABLES) + len(TOOLCHAIN)
 
 

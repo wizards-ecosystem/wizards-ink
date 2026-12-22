@@ -46,7 +46,7 @@ PORTABLE = (
     "crates/wizc/tests/fixtures/embedded/programs/artifact/"
     "compiler_vm_and_detached_runtime_agree_on_the_scalar_contract-01.wzi"
 )
-PUBLISHED = ("wizrt", "wizir", "wizexec", "wizcomp", "wizgen", "wizvm", "wizc", "wizwasm", "wizrun", "wzi")
+PUBLISHED = ("wizrt", "wizir", "wizexec", "wizcomp", "wizgen", "wizvm", "wizwasm", "wizhost", "wizc", "wizrun", "wzi")
 LICENCE_FILES = ("LICENSE-MIT", "LICENSE-APACHE", "NOTICE", "TRADEMARK.md")
 WRANGLER = "wrangler@4.129.0"
 
@@ -305,7 +305,7 @@ DEEP: dict[str, tuple[Step, ...]] = {
     "bodies-stage": (sweep("every_input_types_its_bodies_alike"),),
     "rules": (sweep("every_rule_violation_is_refused_with_its_code"),),
     "frontends": (
-        (*RELEASE_WZI, "--features", "wzi/image-host"),
+        (*RELEASE_WZI, "-p", "wizhost"),
         tool_frontends,
     ),
     "seam": ((PY, "scripts/os_handoff_gate.py"),),
@@ -393,9 +393,15 @@ PATHS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Cargo.toml", ("seam",)),
     ("crates/*/Cargo.toml", ("seam",)),
     ("crates/wizc/src/package*", ("packages",)),
+    ("crates/wizexec/src/package.rs", ("packages",)),
+    ("crates/wizhost/src/registry.rs", ("packages",)),
+    ("crates/wizhost/src/bin/wizfiles/registry.rs", ("packages",)),
+    ("crates/wizhost/src/trees.rs", ("packages",)),
+    ("crates/wizhost/src/plugin.rs", ("packages",)),
     ("crates/wizc/src/project*", ("packages",)),
     ("crates/wzi/src/package*", ("packages",)),
     ("compiler/src/manifest.wzi", ("packages",)),
+    ("compiler/src/registry.wzi", ("packages",)),
     ("compiler/src/lock.wzi", ("packages",)),
     ("compiler/src/toml.wzi", ("packages",)),
     ("compiler/src/loader.wzi", ("packages",)),

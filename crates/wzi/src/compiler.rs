@@ -1,6 +1,6 @@
 use std::fmt;
 
-use super::console::WriteFailure;
+use wizhost::console::WriteFailure;
 
 use wizc::compiler_control::{
     CompilerAnswer, CompilerError, CompilerLimits, CompilerProfile, CompilerRequest,
@@ -42,8 +42,8 @@ pub(super) struct PreparedOutput {
 
 impl PreparedOutput {
     pub(super) fn print(self) -> Result<(), WriteFailure> {
-        super::console::out!("{}", self.stdout)?;
-        super::console::eout!("{}", self.stderr)
+        wizhost::console::out!("{}", self.stdout)?;
+        wizhost::console::eout!("{}", self.stderr)
     }
 }
 
