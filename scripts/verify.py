@@ -3,6 +3,7 @@
 `changed` maps the paths a change touched to the deep checks that cover them and runs only those.
 `bootstrap` builds the compiler through three generations in a fresh directory.
 `generations` compares retained compilers with each other and with the VM.
+`seed` rebuilds a retained bootstrap from archives of its source, crates and Rust installers.
 `gates` runs the `wzi` suites, the native, component and package gates and a short image mutation run against
 a staged Wizzy compiler.
 `land` is the landing check a batch passes before `main` moves: every Cargo step uses the `fuzz`
@@ -35,6 +36,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import bootstrap_artifacts
+import seed
+import seed_inputs
 
 ROOT = Path(__file__).resolve().parent.parent
 # Defaults for the site build; a caller that sets one, such as a promoted build, wins.
@@ -462,6 +465,16 @@ def bootstrap_job(evidence: Path, _: Path) -> tuple[Command, ...]:
     )
 
 
+def seed_job(evidence: Path, temporary: Path) -> tuple[Command, ...]:
+    reference = evidence / "bootstrap" / "manifest.json"
+    first: tuple[Command, ...] = ()
+    if not reference.is_file():
+        built = temporary / "seed-reference"
+        reference = built / "manifest.json"
+        first = ((PY, "scripts/verify.py", "bootstrap", "--out", str(built)),)
+    return (*first, (PY, "scripts/verify.py", "seed", "--against", str(reference), "--out", str(evidence / "seed")))
+
+
 # A job that writes files takes the retained evidence directory and the run's temporary one.
 Job = tuple[Command, ...] | Callable[[Path, Path], tuple[Command, ...]]
 
@@ -469,6 +482,7 @@ NIGHT: dict[str, Job] = {
     "fuzz": fuzz_job,
     "soak": soak_job,
     "bootstrap": bootstrap_job,
+    "seed": seed_job,
     "asan": (ASAN,),
     "miri": MIRI,
     "compiler-memory": ((PY, "scripts/compiler_memory_gate.py"),),
@@ -737,6 +751,33 @@ def generations(args: argparse.Namespace) -> int:
         return execute("generations", plan, after_step=recheck)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         raise VerifyError(str(error)) from error
+
+
+def replay_seed(args: argparse.Namespace) -> int:
+    if args.dry:
+        print(f"collect the source, crates and Rust installers of the revision {args.against} records")
+        print(f"rebuild its bootstrap offline, compare every artifact and keep the two records in {args.out}")
+        return 0
+    require_unfiltered()
+    if args.out.exists():
+        raise VerifyError(f"{args.out} already exists; choose a new directory")
+    try:
+        revision = bootstrap_artifacts.read_manifest(args.against)["source"]["revision"]
+        with TemporaryDirectory(prefix="wizzy-seed-") as temporary:
+            inputs, rebuilt = Path(temporary) / "inputs", Path(temporary) / "replay"
+            seed_inputs.collect(inputs, revision)
+            manifest = inputs / "seed.json"
+            seed.replay(
+                manifest, rebuilt, args.against, manifest_sha256=seed.digest(manifest),
+                reference_sha256=seed.digest(args.against), hops=[], record=None,
+            )
+            args.out.mkdir(parents=True)
+            shutil.copyfile(manifest, args.out / "seed.json")
+            shutil.copyfile(rebuilt / "replay.json", args.out / "replay.json")
+    except (OSError, ValueError, KeyError, tarfile.TarError, subprocess.CalledProcessError) as error:
+        raise VerifyError(f"seed: {error}") from error
+    print("seed: pass")
+    return 0
 
 
 def land(args: argparse.Namespace) -> int:
@@ -1010,6 +1051,10 @@ def main(argv: list[str] | None = None) -> int:
     one.add_argument("retained", type=Path, help="output directory from a successful bootstrap")
     one.add_argument("--asan", action="store_true", help="run the corpus comparison under AddressSanitizer on Linux")
     one.set_defaults(run=generations)
+    one = moments.add_parser("seed", parents=[dry], help="rebuild a retained bootstrap offline from verified archives")
+    one.add_argument("--against", type=Path, required=True, help="manifest.json of a clean bootstrap")
+    one.add_argument("--out", type=Path, required=True, help="new directory for the seed manifest and the replay receipt")
+    one.set_defaults(run=replay_seed)
     one = moments.add_parser("gates", parents=[dry], help="run stage 0's CLI, LSP, package, native and component gates on the Wizzy compiler")
     one.add_argument("toolchain", type=Path, help="toolchain staged by scripts/toolchain.py --frontend wizzy")
     one.set_defaults(run=gates)

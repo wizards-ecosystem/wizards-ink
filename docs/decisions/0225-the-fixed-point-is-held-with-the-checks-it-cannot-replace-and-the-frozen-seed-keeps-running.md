@@ -190,3 +190,8 @@ the [rustc-dev-guide on bootstrapping](https://rustc-dev-guide.rust-lang.org/bui
 executable is a function of its image, the runtime archive and the target, so a seeded build whose image
 has the same bytes would link the same executable. [Reproducing the compiler](../design/compiler-architecture.md#reproducing-the-compiler)
 gives the reading of the code behind this.
+
+**Amended 2026-12-21 for [ADR-0235](0235-the-repository-goes-public-when-a-checklist-holds-and-work-lands-on-main-continuously.md).**
+Builds do not run at every merge, so the two jobs of item 3 run each night and not at every merge to
+`main`: `seed` in `verify.py night` is the replay, and `bootstrap` there is the two-frontend
+differential. A night that fails either one blocks holding a milestone, not a merge.

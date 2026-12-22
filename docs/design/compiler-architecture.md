@@ -1477,6 +1477,17 @@ seed, reference and rebuilt manifests. Cargo offline mode
 alone leaves build scripts able to use the network. Run replay in a new network
 namespace when checking network independence.
 
+The night's `seed` job collects the archives and replays them on one connected
+machine, against that night's bootstrap. It shows that the archives still rebuild the
+same bytes. It does not replace a run on a clean, disconnected machine. To
+repeat it for a retained bootstrap, run
+
+```sh
+python3 scripts/verify.py seed --against ../wizzy-bootstrap/manifest.json --out ../seed-check
+```
+
+The command replays the commit the manifest names and keeps `seed.json` and `replay.json`.
+
 #### Rebuilding later compilers
 
 Keep the original seed and reference when a compiler starts using a feature
