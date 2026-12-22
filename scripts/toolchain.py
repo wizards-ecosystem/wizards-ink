@@ -231,9 +231,13 @@ def stage(
     else:
         # Keep checkout and vendor paths out of Cargo's unit hashes as well as
         # rustc's source locations. The wrapper also remaps each generated OUT_DIR.
+        # Cargo reads neither, so a flag names the mapping and an archive built under another is rebuilt.
+        wrapper = ROOT / "scripts" / "runtime_rustc.py"
+        names = json.dumps(sorted({name for _, name in prefixes})).encode()
+        mapping = hashlib.sha256(wrapper.read_bytes() + names).hexdigest()
         runtime_env.update({
-            "CARGO_ENCODED_RUSTFLAGS": "-Ctarget-cpu=x86-64",
-            "RUSTC_WRAPPER": str(ROOT / "scripts" / "runtime_rustc.py"),
+            "CARGO_ENCODED_RUSTFLAGS": f'-Ctarget-cpu=x86-64\x1f--cfg=wizzy_paths="{mapping}"',
+            "RUSTC_WRAPPER": str(wrapper),
             "WIZZY_RUNTIME_PREFIXES": json.dumps(prefixes),
         })
     for package in RUNTIME_ARCHIVES:

@@ -215,7 +215,8 @@ def record(out, source, reference):
             if name not in items or name not in reference or items[name] != reference[name]
         )
         if differences:
-            raise ValueError("bootstrap differs from the retained run: " + ", ".join(differences))
+            raise ValueError("bootstrap differs from the retained run: " + ", ".join(differences) + "; a run retained before "
+                             "the standard library's paths were remapped cannot match")
     path = out / "manifest.json"
     with path.open("x", encoding="utf-8", newline="\n") as file:
         json.dump(data, file, indent=2, sort_keys=True)
