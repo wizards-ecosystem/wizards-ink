@@ -165,9 +165,8 @@ its second copy, and the levels a toolchain reads depend on how stage 0 was buil
 `rehearsal-level` feature adds one). So the facts stay where stage 0 has them, the workspace version
 (`TOOLCHAIN`) and `Level::SUPPORTED`, and the toolchain that launches the Wizzy compiler hands both
 over as arguments of a project mode: the release as named, and the levels it reads, the current one
-first. The Wizzy compiler keeps no copy. A package at a level it reads but whose switches it does not
-implement yet loads as `not-yet`. This holds while stage 0 launches the Wizzy compiler; once the Wizzy
-compiler is built on its own, the release it names is its own package manifest's version.
+first. The Wizzy compiler keeps no copy. This holds while stage 0 launches the Wizzy compiler; once the
+Wizzy compiler is built on its own, the release it names is its own package manifest's version.
 
 **Amended 2026-12-07 (decisions 2 and 3).** Both compilers build the compiler-owned and host types
 from the `[[type]]` rows alone, in row order: a row without `module` is named bare in every module,
