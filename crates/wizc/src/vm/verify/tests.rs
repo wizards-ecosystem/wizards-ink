@@ -942,6 +942,10 @@ const SIBLINGS: &str = "struct Pair {\n left: List<Int>\n right: List<Int>\n}\n\
      fn both(a: inout List<Int>, b: inout Int, f: fn()) {\n f()\n a.push(1)\n b = 2\n}\n\
      fn main() uses io {\n var p = Pair(left: [1], right: [2])\n var ys = [5]\n\
      both(&p.left, &ys[0], fn() { p.right.push(p.right.len()) })\n print(\"{p.left} {p.right} {ys}\")\n}\n";
+const ENTRIES: &str = "let entries = [1]\n\nfn table() -> List<Int> {\n var out: List<Int> = []\n for i in 0..20000 {\n out.push(i)\n }\n out\n}\n\
+     fn size() -> Int {\n entries.len()\n}\n\
+     fn main() uses io {\n print(\"{table().len()}\")\n scope {\n let a = spawn size()\n let b = spawn size()\n\
+     print(\"{a.join()} {b.join()}\")\n }\n}\n";
 
 /// The function an image's code calls by `name`.
 fn function_of(program: &Program, name: &str) -> FnId {
@@ -1735,6 +1739,15 @@ fn every_route_to_a_mistyped_register_is_refused() {
             Prints("[1, 1] [2, 1] [2]\n"),
         ),
         (
+            "a constant two tasks fill, whose first value is freed",
+            ENTRIES,
+            Changes(|program| {
+                let table = function_of(program, "table");
+                program.consts[0] = program.fns[table.0 as usize];
+            }),
+            Prints("20000\n20000 20000\n"),
+        ),
+        (
             "an image runs to its output",
             "fn main() uses io {\n print(\"hello\")\n}\n",
             Changes(|_| {}),
@@ -1828,10 +1841,14 @@ fn ran(
     let profile = wizexec::execution::ExecutionProfile::default();
     let mut driver =
         wizexec::runtime::SimulationDriver::with_profile(crate::interp::eval::TEST_SEED, profile);
+    wizexec::interp::heap::reset_counters();
     let outcome = run(&mut driver, profile);
+    let counted = wizexec::interp::heap::counters();
+    let kept = counted.allocations - counted.logical_frees;
+    let leak = (kept != 0).then(|| format!("{kept} objects never freed"));
     (
         driver.stdout_text(),
-        outcome.failure.or(outcome.entry_error),
+        leak.or(outcome.failure).or(outcome.entry_error),
     )
 }
 
