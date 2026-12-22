@@ -116,6 +116,7 @@ jobs:
           name: third-party-notices
           path: third-party-notices.txt
           if-no-files-found: error
+          retention-days: 1
 
   agent-rehearsal:
     needs: metadata
@@ -161,6 +162,7 @@ jobs:
           name: agent-rehearsal-identity
           path: agent-rehearsal-summary.json
           if-no-files-found: error
+          retention-days: 1
 
   build-site:
     needs: [metadata, verify, agent-rehearsal]
@@ -260,6 +262,7 @@ jobs:
           name: release-skill
           path: dist/wizzy-language-skill-*.zip
           if-no-files-found: error
+          retention-days: 1
 
   # Both archives hold the same compiler, which a glibc host builds for musl.
   build:
@@ -337,6 +340,7 @@ jobs:
           name: release-${{ matrix.target }}
           path: dist/*
           if-no-files-found: error
+          retention-days: 1
 
   publish:
     needs: [metadata, build, build-site, agent-rehearsal]
@@ -412,6 +416,7 @@ jobs:
             dist/*
             candidate-build.json
           if-no-files-found: error
+          retention-days: 7
 
       # A manual run stops at the retained bundle and cannot create a tag.
       - name: publish the pushed tag
