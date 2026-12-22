@@ -207,3 +207,11 @@ build. `libwizbin_component.a` is not among them: Wasmtime's helper in it is bui
 compiler, which no archive of the seed holds, and the compiler does not link it. A difference in it is
 reported with both compilers and does not fail the check. The receipt of the other machine is not
 authenticated, so it is taken from the workflow run that made it.
+
+**Amended 2026-12-22 (item 1.8).** B is a program that writes images, not a library, so it produces the
+programs only where a check runs an image it is given. Those are the executable comparison, the programs with
+unreached statements deleted, the slow benchmarks, the generated programs of every party, the native regions
+and the rewritten programs, whose native code comes from B's images while the VM they are compared with
+runs stage 0's, and the seeds of the `wirm_image` fuzz target. The generation comparison runs B's images
+over the whole corpus under the engine settings and the PCT schedules. The other sweeps, soaks and fuzz
+targets call the compiler as a library and stay on stage 0.

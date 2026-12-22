@@ -1338,19 +1338,24 @@ python3 scripts/verify.py generations ../wizzy-bootstrap
 
 To run all eleven checks of
 [ADR-0225](../decisions/0225-the-fixed-point-is-held-with-the-checks-it-cannot-replace-and-the-frozen-seed-keeps-running.md)
-at one clean commit on Linux, use
+at one commit, run the jobs of the night that decide them, one hosted runner each, and
+read what they kept.
 
 ```sh
-python3 scripts/verify.py fixed-point --out ../fixed-point
+gh workflow run verify.yml --ref main -f checks=fixed-point -f ref=<full commit SHA>
+gh run download <run id> --dir parts
+mkdir ../night && for part in parts/*/night.tar.gz; do tar -xzf "$part" -C ../night; done
+python3 scripts/verify.py fixed-point ../night --revision <full commit SHA>
 ```
 
-It bootstraps, stages a toolchain whose `wzi` must equal that B, and tests it with the
-generation, CLI, native, component, mutation, soak, fuzz and seed jobs. A failed
-bootstrap ends the run. After any other failure the remaining jobs still run.
-`<commit>-fixed-point/manifest.json` lists each check with its commands and `pass`,
-`fail` or `not run`. A failed job fails every check it decides, and a run whose
-checkout moved proves none. The run replays the seed on its own machine, so check 11
-stays `not run` and the whole run `incomplete` until it gets the receipt of
+The jobs that decide the checks are jobs of the night, so a whole night at the commit
+holds them too, and `verify.py night --job NAME` runs one. `fixed-point` runs nothing. It reads the
+parts, compares every retained file with its digest and prints `pass`, `fail` or `not run`
+for each check, which it writes with the commands behind it to
+`fixed-point-<commit>.json` beside the parts. Every part records the digest of each compiler B
+it built, and different digests fail all the checks. If a job ran twice, both results count.
+A part that was interrupted or whose checkout moved proves none. The night replays the seed on
+its own machine, so check 11 needs the receipt of
 [a clean machine](#replaying-on-a-clean-machine).
 
 The generation comparison requires a bootstrap from a clean Git checkout.
@@ -1404,14 +1409,14 @@ On Linux, `generations --asan` builds the comparison harness and runtime with
 AddressSanitizer, and `--part K/N` compares every Nth case from the Kth without the
 frontend sessions. The night's `bootstrap` job compares the whole corpus without the
 sanitizer and keeps the compilers, images, toolchain and bootstrap manifest under
-`bootstrap/` beside the run logs. Its `bootstrap-asan` jobs each bootstrap again and
-compare one part with the sanitizer; the floors on oracle and schedule coverage are
+`bootstrap/` beside the run logs. Its `bootstrap-asan` jobs each compare one part with the
+sanitizer, on that bootstrap or, when run alone, on their own; the floors on oracle and schedule coverage are
 checked only where the whole corpus is compared.
 The outer manifest includes the digest of the bootstrap manifest. The separate
 stage 0 sanitizer job still covers the corpus and generated programs.
 
-`verify.py` refuses `WIZZY_CASES`, `WIZZY_PART`, `WIZZY_COMPILER`, `WIZZY_BLESS` and `WIZZY_FRONTEND`
-during checks. Use `WIZZY_CASES` with Cargo directly to debug a subset.
+`verify.py` refuses `WIZZY_CASES`, `WIZZY_PART`, `WIZZY_COMPILER`, `WIZZY_BLESS` and
+`WIZZY_FRONTEND` during checks. Use `WIZZY_CASES` with Cargo directly to debug a subset.
 
 `WIZZY_FRONTEND` names a toolchain staged with `--frontend wizzy`. The checks that
 read it take every image from that toolchain's `bin/wzi` and run its `wzi` where they
@@ -1425,9 +1430,10 @@ python3 scripts/verify.py gates ../wizzy-toolchain
 `gates` runs the CLI, language server, package, native library and component tests
 this way, then two minutes of random image mutants. A mutant the verifier accepts
 must end the same way on the VM and as native code. The mutants run last, with 3 GiB of
-memory and their own log, `image-mutants.log` in the target directory. The night adds the executable
+memory. They follow a seed taken from the revision, and the run prints it. The night runs the
+tests as its `gates` job and 50 minutes of mutants as `mutants`. Its `soak` job adds the executable
 comparison, programs with their unreached statements deleted, the slow benchmarks, the
-generated and rewritten programs and the seeds of the image fuzz target. The generation
+generated and rewritten programs, and its `fuzz` job the seeds of the image fuzz target. The generation
 comparison sweeps these images under the engine settings and the schedules.
 
 The executable comparison builds each selected run program twice from source and
@@ -1525,19 +1531,18 @@ Without `--against` it rebuilds `HEAD` and records the digests for another host 
 Run the [seed replay workflow](../../.github/workflows/seed-replay.yml) on the tag. It
 starts a fresh GitHub-hosted runner, collects the archives from the tag's checkout,
 replays them and uploads `replay.json` with the address of the run. It runs only while
-the repository is public. Download the file from that run and give it to the finished
-run at the same commit. The file is not authenticated, so the command cannot tell an edited one.
+the repository is public. Download the file from that run and give it with the parts of the
+night at the same commit. The file is not authenticated, so the command cannot tell an edited one.
 
 ```sh
-python3 scripts/verify.py fixed-point --out ../fixed-point --replay ../replay.json
+python3 scripts/verify.py fixed-point ../night --revision <full commit SHA> --replay ../replay.json
 ```
 
-This decides check 11 without repeating the others. It passes when the file holds another
-machine id and the same source, crates, Rust installers and artifact digests as the run's
-own replay. The finding names the workflow run. One artifact may differ:
+Check 11 passes when the file names a workflow run, holds another machine id and has the same
+source, crates, Rust installers and artifact digests as the night's own replay. The result
+names the workflow run. One artifact may differ:
 `libwizbin_component.a` holds an object that the host's musl compiler builds, and A, B and C
-do not link it. The finding then names the archive and both compilers. Each file you give is
-kept in the evidence with its result.
+do not link it. The result then names the archive and both compilers.
 
 #### Rebuilding later compilers
 

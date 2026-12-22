@@ -24,7 +24,7 @@ The commit tier runs a few cases a seed; each has an ignored larger corpus the n
 
 `examples/image_mutants.rs` changes one field of a valid image at random. Each mutant the verifier accepts runs on
 the VM and, if its `main` ended within the step bound, as native code, which must show the same output, failure and
-exit code. `verify.py gates` and the nightly soak run it on images the Wizzy compiler wrote.
+exit code. `verify.py gates` and the night's `mutants` job run it on images the Wizzy compiler wrote.
 
 ## Tracked seed corpora
 
