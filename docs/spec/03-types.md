@@ -74,7 +74,9 @@ and `[1, 256].to_bytes()` is `int-literal-range`; when more than one function co
 take the receiver, it keeps its default type.
 A literal with no such context is an `Int`. The value must fit the type it gets, or the
 literal is `int-literal-range`; a `-` written flush against the digits is part of the
-literal, so `-128` is the smallest `Int8`. There are no type suffixes. Integer literals are
+literal, so `-128` is the smallest `Int8`. Parentheses pass the context on to the literal
+inside them but end what the `-` is part of: `-(5)` is an `Int8` where one is expected,
+and `-(128)` is out of its range. There are no type suffixes. Integer literals are
 decimal, `0x` hexadecimal, or `0b` binary, with `_` separators ([chapter 1](01-lexical.md)).
 
 ```wzi

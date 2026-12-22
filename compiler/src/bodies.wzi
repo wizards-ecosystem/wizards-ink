@@ -2444,20 +2444,25 @@ fn is_numeric_literal(c: Checker, node: NodeId) -> Bool {
         || negated_int(c, node)
 }
 
+/// What a literal is written with, in parentheses or not.
 fn literal_token(c: Checker, node: NodeId) -> TokenKind? {
-    if view.kind(c.s, node) != LiteralExpr {
+    let inner = view.unwrapped(c.s, node)
+    if view.kind(c.s, inner) != LiteralExpr {
         return None
     }
-    view.tokens_of(c.s, node).get(0).map(fn(token) { c.s.tokens.kinds[token] })
+    view.tokens_of(c.s, inner).get(0).map(fn(token) { c.s.tokens.kinds[token] })
 }
 
 /// `-` before an integer literal, which stage 0 reads as one negative literal.
 fn negated_int(c: Checker, node: NodeId) -> Bool {
-    if view.kind(c.s, node) != UnaryExpr || operator(c, node) != Minus {
+    let inner = view.unwrapped(c.s, node)
+    if view.kind(c.s, inner) != UnaryExpr || operator(c, inner) != Minus {
         return false
     }
-    match view.children(c.s, node).get(0) {
-        Some(operand) => literal_token(c, operand) == Some(IntLiteral)
+    match view.children(c.s, inner).get(0) {
+        Some(operand) =>
+            view.kind(c.s, operand) == LiteralExpr
+                && literal_token(c, operand) == Some(IntLiteral)
         None => false
     }
 }
@@ -2528,7 +2533,8 @@ fn binary(
     if is_comparison_node(c, node) && is_comparison_node(c, lhs) {
         return chain(&c, node)
     }
-    let lhs_hint = if literal_lhs && is_numeric_operator(op) {
+    let lhs_hint = if literal_lhs && !logical && op != QuestionQuestion
+        && (shift || !is_comparison(op)) {
         literal_hint(&c, expected)
     } else {
         None
