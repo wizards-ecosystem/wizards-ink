@@ -185,9 +185,25 @@ pub fn arguments(s: Syntax, call: NodeId) -> List<Written> {
     found
 }
 
+/// An expression without the parentheses around it.
+pub fn unwrapped(s: Syntax, node: NodeId) -> NodeId {
+    var found = node
+    while kind(s, found) == ParenExpr {
+        found = children(s, found).get(0) ?? break
+    }
+    found
+}
+
+/// What a call calls, through parentheses, except that a parenthesized field is a value, not a method.
+pub fn callee(s: Syntax, call: NodeId) -> NodeId? {
+    let written = children(s, call).get(0) ?? return None
+    let inner = unwrapped(s, written)
+    Some(if kind(s, inner) == FieldExpr { written } else { inner })
+}
+
 /// What a dot call is made on: the expression before its `.`.
 pub fn receiver(s: Syntax, call: NodeId) -> NodeId? {
-    let callee = children(s, call).get(0) ?? return None
+    let callee = callee(s, call) ?? return None
     if kind(s, callee) != FieldExpr {
         return None
     }

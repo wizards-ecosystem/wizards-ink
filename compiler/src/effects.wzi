@@ -911,7 +911,7 @@ fn receiver_of(s: Syntax, node: NodeId) -> NodeId? {
     if view.kind(s, node) != CallExpr {
         return None
     }
-    let callee = view.children(s, node).get(0) ?? return None
+    let callee = view.callee(s, node) ?? return None
     if view.kind(s, callee) != FieldExpr {
         return None
     }
@@ -991,7 +991,7 @@ fn called(r: Reading, w: inout Walk, node: NodeId, frame: Int, call: typed.Call)
         }
         CallsValue(ty) => {
             absorb(&w, frame, allocation())
-            let callee = view.children(s, node).get(0)
+            let callee = view.callee(s, node)
             let summary =
                 valued(r, w, callee)
                     ?? (structural(r.p.found, Some(ty), w.rows) ?? nothing())
@@ -1034,10 +1034,7 @@ fn default_value(r: Reading, callee: Int, param: Int) -> Summary {
 /// A slot lent to an `inout` parameter may hold whatever its row admits when the call writes it
 /// back.
 fn lend(r: Reading, w: inout Walk, frame: Int, arg: NodeId, ty: TypeId) {
-    var place = arg
-    while view.kind(r.site.s, place) == ParenExpr {
-        place = view.children(r.site.s, place).get(0) ?? return
-    }
+    let place = view.unwrapped(r.site.s, arg)
     let row = place.index - r.site.body.first
     let target = place_of(r.site, frame, r.site.body.names[row]) ?? return
     if let Some(found) = structural(r.p.found, Some(ty), w.rows) {

@@ -167,7 +167,7 @@ fn read_by(
                 pending.extend(holes.reversed())
             }
             CallExpr => {
-                let callee = expressions(s, node).get(0) ?? continue
+                let callee = view.callee(s, node) ?? continue
                 var head: NodeId? = Some(callee)
                 if view.kind(s, callee) == FieldExpr {
                     if view.words(s, callee).len() == 0 {

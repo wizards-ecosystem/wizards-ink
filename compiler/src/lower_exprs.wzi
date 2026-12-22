@@ -1136,10 +1136,7 @@ fn assertion(l: inout Lowering, node: NodeId) -> Value? {
 
 /// The comparison an `assert` condition is, through parentheses, unless it chains.
 fn comparison_in(l: Lowering, condition: NodeId) -> NodeId? {
-    var node = condition
-    while view.kind(l.s, node) == ParenExpr {
-        node = lower.first_child(l, node) ?? return None
-    }
+    let node = view.unwrapped(l.s, condition)
     if !is_comparison(l, node) {
         return None
     }

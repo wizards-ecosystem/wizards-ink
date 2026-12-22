@@ -644,7 +644,7 @@ fn call_occurrences(
     found: inout List<Occurrence>,
 ) {
     let s = unit.syntax
-    let callee = view.children(s, node).get(0) ?? return
+    let callee = view.callee(s, node) ?? return
     let target = match call.callee {
         Callee.CallsFunction(id) => Some((function(unit, id), NameClass.Snake))
         Callee.Constructs(id) | Callee.Updates(id) =>

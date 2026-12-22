@@ -21,6 +21,9 @@ struct Lowering {
 }
 
 /// Every lowering complaint about a tree with no syntax diagnostics, in tree order.
+pub let invalid_assign_target =
+    "only a variable, a field path, an index, or a tuple of those can be assigned"
+
 pub fn diagnostics(s: Syntax) -> List<Diagnostic> {
     var l = Lowering(s, found: [])
     for index in 0..l.s.tree.kinds.len() {
@@ -110,9 +113,7 @@ fn assignment(l: inout Lowering, at: NodeId) {
             }
             LiteralExpr if !literal_lowers(l, target) => {}
             _ => {
-                let message =
-                    "only a variable, a field path, an index, or a tuple of those can be assigned"
-                complain(&l, "invalid-assign-target", target, message)
+                complain(&l, "invalid-assign-target", target, invalid_assign_target)
             }
         }
         tuple_allowed = true

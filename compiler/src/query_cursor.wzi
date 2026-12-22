@@ -232,13 +232,10 @@ fn callee(s: Syntax, call: NodeId) -> Called? {
     if view.kind(s, call) != CallExpr {
         return None
     }
-    var head = expressions(s, call).get(0) ?? return None
+    let head = view.callee(s, call) ?? return None
     if view.kind(s, head) == FieldExpr {
         let name = view.first_word(s, head) ?? return None
         return Some(Called(call, member: Some(name), start: name.start, end: name.end))
-    }
-    while view.kind(s, head) == ParenExpr {
-        head = expressions(s, head).get(0) ?? return None
     }
     Some(Called(call, member: None, start: view.start(s, head), end: view.end(s, head)))
 }
@@ -260,7 +257,7 @@ fn is_empty(s: Syntax, node: NodeId) -> Bool {
         Block | ErrorTree => true
         NameExpr | FieldExpr => view.first_word(s, node).is_none()
         RejectedStringExpr => view.child(s, node, RejectedStringHole).is_none()
-        CallExpr => match expressions(s, node).get(0) {
+        CallExpr => match view.callee(s, node) {
             Some(head) =>
                 view.kind(s, head) == FieldExpr && view.first_word(s, head).is_none()
             None => false

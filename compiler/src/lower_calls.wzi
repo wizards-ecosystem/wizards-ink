@@ -59,7 +59,7 @@ pub fn call(l: inout Lowering, node: NodeId, want: Want) -> Value? {
         None if l.typed.unreached[at] => return unreached_call(&l, node, want)
         None => return lower.stop(&l, "a call the check left unresolved")
     }
-    let callee = lower.first_child(l, node) ?? return lower.stop(&l, "a call")
+    let callee = view.callee(l.s, node) ?? return lower.stop(&l, "a call")
     let field = view.kind(l.s, callee) == FieldExpr
     let optional = field && view.has_token(l.s, callee, QuestionDot)
     let items = match plan(&l, node, found, include_receiver: !optional) {
@@ -78,7 +78,7 @@ pub fn call(l: inout Lowering, node: NodeId, want: Want) -> Value? {
 /// A call no dispatch reaches, since its selecting operand never gives a value: its operands are
 /// evaluated in order, one of them leaving, and nothing is called.
 fn unreached_call(l: inout Lowering, node: NodeId, want: Want) -> Value? {
-    if let Some(callee) = lower.first_child(l, node) {
+    if let Some(callee) = view.callee(l.s, node) {
         if view.kind(l.s, callee) == FieldExpr {
             if let Some(base) = view.children(l.s, callee).get(0) {
                 let _ = lower.expr(&l, base, ForEffect) ?? return None
@@ -387,7 +387,7 @@ fn plan(
     var next_temp = found.sources.len() + dictionary_count(l, found)
     if include_receiver {
         if let Some(param) = found.sources.index_of(FromReceiver) {
-            let callee = lower.first_child(l, node) ?? return Err("a call")
+            let callee = view.callee(l.s, node) ?? return Err("a call")
             let receiver = lower.first_child(l, callee) ?? return Err("a call's receiver")
             items.push(item(&l, found, passing, receiver, param, &next_temp))
         }

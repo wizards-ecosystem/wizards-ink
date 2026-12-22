@@ -126,7 +126,7 @@ fn context(found: World, shapes: Shapes, s: Syntax, body: Body) -> Context {
         }
         let parts = view.children(s, node)
         let pattern = parts.get(0) ?? continue
-        let value = unwrapped(s, parts.last() ?? continue)
+        let value = view.unwrapped(s, parts.last() ?? continue)
         if let Some(BindsSlot(slot)) = body.matched[pattern.index - body.first] {
             immutable[(frames[row], slot)] = value.index - body.first
         }
@@ -403,17 +403,9 @@ fn delegated_in(c: Context, begin: Int, end: Int) -> Set<Int> {
                 _ => None
             }
             if let Some(value) = argument {
-                delegated.add(unwrapped(c.s, value).index)
+                delegated.add(view.unwrapped(c.s, value).index)
             }
         }
     }
     delegated
-}
-
-fn unwrapped(s: Syntax, node: NodeId) -> NodeId {
-    var found = node
-    while view.kind(s, found) == ParenExpr {
-        found = view.children(s, found).get(0) ?? break
-    }
-    found
 }

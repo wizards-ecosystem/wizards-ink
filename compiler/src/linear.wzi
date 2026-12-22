@@ -1096,7 +1096,7 @@ fn walk_statement(w: inout Walk, node: NodeId) {
         AssignStmt => {
             let target = parts.get(0) ?? return
             let value = parts.get(1) ?? return
-            let tuple = view.kind(w.s, unwrap_place(w, target)) == TupleExpr
+            let tuple = view.kind(w.s, view.unwrapped(w.s, target)) == TupleExpr
             if !tuple {
                 expr(&w, target, Place)
                 match operator(w, node) {
@@ -1144,14 +1144,6 @@ fn walk_statement(w: inout Walk, node: NodeId) {
         ErrorTree | RejectedFunction => {}
         _ => panic("a block holds only statements, refused functions and error trees")
     }
-}
-
-fn unwrap_place(w: Walk, node: NodeId) -> NodeId {
-    var at = node
-    while view.kind(w.s, at) == ParenExpr {
-        at = view.children(w.s, at).get(0) ?? return at
-    }
-    at
 }
 
 fn assign(w: inout Walk, target: NodeId, tuple: Bool) {
@@ -1664,7 +1656,7 @@ fn optional_read(w: Walk, base: NodeId) -> Use {
 }
 
 fn call(w: inout Walk, node: NodeId, parts: List<NodeId>) {
-    let callee = parts.get(0) ?? return
+    let callee = view.callee(w.s, node) ?? return
     let found = w.body.calls[row(w, node)] ?? return unfacted_call(&w, node, callee)
     let args = view.arguments(w.s, node)
     if let CallsBuiltin(index) = found.callee {
@@ -1807,7 +1799,7 @@ fn call(w: inout Walk, node: NodeId, parts: List<NodeId>) {
 }
 
 fn lint_send(w: inout Walk, call: NodeId, payload: NodeId) {
-    let payload = unwrap_place(w, payload)
+    let payload = view.unwrapped(w.s, payload)
     let ty = w.body.types[row(w, payload)] ?? return
     if is_linear(&w, ty) {
         return
@@ -1875,7 +1867,7 @@ fn send_place(w: Walk, payload: NodeId) -> NodeId? {
                 }
             FieldExpr if !view.has_token(w.s, node, QuestionDot)
                 && w.body.fields[row(w, node)].is_some() => {
-                node = unwrap_place(w, view.children(w.s, node).get(0) ?? return None)
+                node = view.unwrapped(w.s, view.children(w.s, node).get(0) ?? return None)
             }
             _ => return None
         }

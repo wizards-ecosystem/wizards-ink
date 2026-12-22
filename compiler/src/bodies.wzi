@@ -1022,7 +1022,7 @@ fn finish(c: inout Checker) {
             continue
         }
         let ty = infer.resolved_in(c.infer, &c.world.types, &memo, binding.ty)
-        if !is_failed(&c, ty) && traits.holds(c.world, copy, ty, c.bounds) {
+        if traits.holds(c.world, copy, ty, c.bounds) {
             let name = binding.name
             c
                 .diagnostics
@@ -1707,7 +1707,7 @@ fn cannot_infer_at(c: inout Checker, start: Int, end: Int, message: String) {
             ErrorTree | RejectedFunction | RejectedStringExpr if start <= from
                 && to <= end => return
             CallExpr if from <= start && end <= to => {
-                let callee = view.children(c.s, node).get(0) ?? continue
+                let callee = view.callee(c.s, node) ?? continue
                 if view.kind(c.s, callee) != FieldExpr {
                     continue
                 }
@@ -1919,14 +1919,6 @@ fn option_inner(c: inout Checker, ty: TypeId) -> TypeId? {
     }
 }
 
-fn unwrapped(s: Syntax, node: NodeId) -> NodeId {
-    var found = node
-    while view.kind(s, found) == ParenExpr {
-        found = view.children(s, found).get(0) ?? break
-    }
-    found
-}
-
 fn const_expression(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
     let outer = c.const_mode
     c.const_mode = true
@@ -2016,6 +2008,7 @@ fn expect(c: inout Checker, node: NodeId, found: TypeId, wanted: TypeId, what: S
 
 /// `type-mismatch` over `node`: what it has and, unless that holds a failed part, what is required.
 fn mismatch(c: inout Checker, node: NodeId, found: TypeId, wanted: TypeId, what: String) {
+    let node = view.unwrapped(c.s, node)
     let names = types.Names(..c.world.labels, params: c.generics)
     let found = infer.resolved(c.infer, &c.world.types, found)
     let wanted = infer.resolved(c.infer, &c.world.types, wanted)
@@ -2109,7 +2102,7 @@ fn synthesize(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
                 if expected_item.is_none() {
                     let found = shallow(&c, ty)
                     if let Callable(_, _, _) = c.world.types.kind(found) {
-                        c.infer.flows.push((unwrapped(c.s, parts[at]), None))
+                        c.infer.flows.push((view.unwrapped(c.s, parts[at]), None))
                     }
                 }
                 items.push(ty)
@@ -2907,7 +2900,7 @@ fn let_statement(
     }
     let written = match found.get(0) {
         Some(value) if annotation.is_none() =>
-            infer.flowing(&c.infer, &c.world.types, unwrapped(c.s, value), value_ty)
+            infer.flowing(&c.infer, &c.world.types, view.unwrapped(c.s, value), value_ty)
         _ => annotation ?? value_ty
     }
     let bound = bounded(&c, written, statement, "this name's type")
@@ -2945,7 +2938,8 @@ fn assign(c: inout Checker, statement: NodeId, parts: List<NodeId>) {
     let _ = infer_expr(&c, value, Some(ty))
 }
 
-fn assignment_target(c: inout Checker, target: NodeId) -> TypeId {
+fn assignment_target(c: inout Checker, written: NodeId) -> TypeId {
+    let target = view.unwrapped(c.s, written)
     if view.kind(c.s, target) == TupleExpr {
         var items = List<TypeId>()
         for part in view.children(c.s, target) {
@@ -2955,7 +2949,14 @@ fn assignment_target(c: inout Checker, target: NodeId) -> TypeId {
         record(&c, target, false, ty)
         return ty
     }
-    let ty = place(&c, target)
+    let ty = match view.kind(c.s, target) {
+        NameExpr | FieldExpr | IndexExpr | ErrorTree => place(&c, target)
+        UnaryExpr if operator(c, target) == Star => place(&c, target)
+        _ => {
+            error_at(&c, "invalid-assign-target", target, lowering.invalid_assign_target)
+            c.world.types.failed()
+        }
+    }
     record(&c, target, false, ty)
     ty
 }
@@ -3521,7 +3522,8 @@ fn bind_local(c: inout Checker, node: NodeId, name: String, ty: TypeId) -> Int {
     let slot = new_slot(&c, ty)
     let word = view.words(c.s, node).get(0)
     var use_index: Int? = None
-    if !c.parameter && !name.starts_with("_") && !name.starts_with("#") {
+    if !c.parameter && !name.starts_with("_") && !name.starts_with("#")
+        && !is_failed(&c, ty) {
         if let Some(word) = word {
             use_index = Some(c.local_uses.len())
             c
@@ -4905,7 +4907,7 @@ fn call_at(
     parts: List<NodeId>,
     expected: TypeId?,
 ) -> TypeId {
-    let callee = parts.get(0) ?? return c.world.types.failed()
+    let callee = view.callee(c.s, node) ?? return c.world.types.failed()
     let args = arguments(&c, view.child(c.s, node, ArgList))
     match view.kind(c.s, callee) {
         FieldExpr => method(&c, node, callee, args, expected)
@@ -5743,7 +5745,7 @@ fn call_typed(
                     infer.flowing(
                         &c.infer,
                         &c.world.types,
-                        unwrapped(c.s, given.node),
+                        view.unwrapped(c.s, given.node),
                         given.ty,
                     )
                 } else {
@@ -7420,7 +7422,7 @@ fn thunk(c: inout Checker, node: NodeId, body: NodeId) -> TypeId {
     let returned = fresh(&c)
     c.returns = returned
     let ty = infer_expr(&c, body, None)
-    let flowed = infer.flowing(&c.infer, &c.world.types, unwrapped(c.s, body), ty)
+    let flowed = infer.flowing(&c.infer, &c.world.types, view.unwrapped(c.s, body), ty)
     expect(&c, body, flowed, returned, "this closure's body")
     c.returns = outer_returns
     c.scope_depth = outer_scopes
@@ -7780,9 +7782,10 @@ fn check_builtin_use(c: inout Checker, node: NodeId, id: Int) {
 }
 
 fn error_at(c: inout Checker, code: String, node: NodeId, message: String) {
+    let at = view.unwrapped(c.s, node)
     c
         .diagnostics
-        .push(report.error(code, view.start(c.s, node), view.end(c.s, node), message))
+        .push(report.error(code, view.start(c.s, at), view.end(c.s, at), message))
 }
 
 /// Over a failed value stage 0 types nothing inside a variant pattern's arguments: each lowercase
