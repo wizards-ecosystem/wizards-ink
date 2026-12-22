@@ -5436,8 +5436,9 @@ fn struct_shaped(c: Checker, def: Int, args: List<Argument>) -> Bool {
         if arg.update || arg.label.is_some() {
             return true
         }
-        if view.kind(c.s, arg.value) == NameExpr {
-            let written = view.text(c.s, arg.value)
+        let value = view.unwrapped(c.s, arg.value)
+        if view.kind(c.s, value) == NameExpr {
+            let written = view.text(c.s, value)
             if fields.any(fn(field) { field.name == written }) {
                 return true
             }
@@ -6110,8 +6111,9 @@ fn argument_slot(
             let label = match arg.label {
                 Some(word) => word
                 None => {
-                    let text = view.text(c.s, arg.value)
-                    if view.kind(c.s, arg.value) != NameExpr
+                    let value = view.unwrapped(c.s, arg.value)
+                    let text = view.text(c.s, value)
+                    if view.kind(c.s, value) != NameExpr
                         || labeled(c, slots, text).is_none() {
                         error_at(
                             &c,
@@ -6123,8 +6125,8 @@ fn argument_slot(
                     }
                     view.Word(
                         text,
-                        start: view.start(c.s, arg.value),
-                        end: view.end(c.s, arg.value),
+                        start: view.start(c.s, value),
+                        end: view.end(c.s, value),
                     )
                 }
             }
