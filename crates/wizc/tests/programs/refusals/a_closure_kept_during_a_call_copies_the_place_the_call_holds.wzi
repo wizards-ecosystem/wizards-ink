@@ -1,0 +1,42 @@
+// check-fail
+// rules: S-READS, S-CLOSURE
+struct Pair {
+    left: List<Int>
+    right: List<Int>
+}
+
+fn both(a: inout List<Int>, f: fn(), g: fn()) {
+    f()
+    g()
+    a.push(9)
+}
+
+fn main() uses io {
+    var p = Pair(left: [1], right: [2])
+    var kept = fn() -> Int { 0 }
+    both( //~ ERROR exclusivity
+        &p.left,
+        fn() {
+            let size = fn() -> Int { p.right.len() }
+            let _ = size()
+        },
+        fn() {},
+    )
+    both( //~ ERROR exclusivity
+        &p.left,
+        fn() {
+            kept = fn() -> Int { p.right.len() }
+        },
+        fn() { p.right.push(5) },
+    )
+    both( //~ ERROR exclusivity
+        &p.left,
+        fn() {
+            scope {
+                let _ = spawn p.right.len()
+            }
+        },
+        fn() {},
+    )
+    print("{p.left} {p.right} {kept()}")
+}

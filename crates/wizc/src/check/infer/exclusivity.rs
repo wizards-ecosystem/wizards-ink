@@ -26,6 +26,7 @@ pub(super) struct AccessPath {
 enum Access {
     Expr(ExprId),
     Path(ExprId),
+    Copied(ExprId),
 }
 
 pub(super) struct Exclusivity<'budget> {
@@ -203,9 +204,9 @@ impl<'budget> Exclusivity<'budget> {
         held: &[&AccessPath],
         span: Span,
     ) -> CheckResult<Transferred<Vec<Diagnostic>>> {
-        let mut hits: Vec<(StorageRoot, String)> = Vec::new();
+        let mut hits: Vec<(StorageRoot, String, bool)> = Vec::new();
         let mut capacity = 0;
-        self.accesses(expr, &mut |root, _name, segments| {
+        self.accesses(expr, &mut |root, segments, copied| {
             let mut matching = None;
             for taken in held {
                 self.budget.work(1)?;
@@ -215,7 +216,7 @@ impl<'budget> Exclusivity<'budget> {
                 }
             }
             if let Some(taken) = matching {
-                for (seen, _) in &hits {
+                for (seen, ..) in &hits {
                     self.budget.work(1)?;
                     if *seen == root {
                         return Ok(());
@@ -223,22 +224,32 @@ impl<'budget> Exclusivity<'budget> {
                 }
                 self.budget.nodes(1)?;
                 let name = copy_text(self.budget, &taken.name)?;
-                self.push(&mut hits, &mut capacity, (root, name))?;
+                self.push(&mut hits, &mut capacity, (root, name, copied))?;
             }
             Ok(())
         })?;
         let mut reports = TransferredVec::new(self.budget)?;
-        for (_, name) in hits {
+        for (_, name, copied) in hits {
             self.budget.work(1)?;
-            let diagnostic = retire::diagnostic(
+            let verb = if copied { "copy" } else { "access" };
+            let mut diagnostic = retire::diagnostic(
                 self.budget,
                 Severity::Error,
                 "exclusivity",
                 span,
                 format_args!(
-                    "`{name}` is passed inout in this call, so a closure in its arguments cannot access it"
+                    "`{name}` is passed inout in this call, so a closure in its arguments cannot {verb} it"
                 ),
             )?;
+            if copied {
+                retire::push_lone_fixit(
+                    self.budget,
+                    &mut diagnostic,
+                    format_args!(
+                        "a closure that is kept copies the whole of `{name}`: bind the part it reads before the call, and use that binding in the closure"
+                    ),
+                )?;
+            }
             reports.push(self.budget, diagnostic)?;
         }
         self.budget.poll()?;
@@ -248,14 +259,23 @@ impl<'budget> Exclusivity<'budget> {
     fn accesses(
         &self,
         expr: ExprId,
-        visit: &mut impl FnMut(StorageRoot, &str, &[Seg]) -> CheckResult<()>,
+        visit: &mut impl FnMut(StorageRoot, &[Seg], bool) -> CheckResult<()>,
     ) -> CheckResult<()> {
+        let runs_during_call = !self.escapes(expr)?;
         let mut pending = Vec::new();
         let mut capacity = 0;
         self.step(&mut pending, &mut capacity, Access::Expr(expr))?;
         while let Some(step) = pending.pop() {
             self.budget.work(1)?;
             let expr = match step {
+                Access::Copied(expr) => {
+                    self.budget.lookup(4)?;
+                    if let Some(root) = self.tables.storage_roots.get(&expr) {
+                        visit(*root, &[], true)?;
+                    }
+                    self.children(expr, Access::Copied, &mut pending, &mut capacity)?;
+                    continue;
+                }
                 Access::Expr(expr) => expr,
                 Access::Path(expr) => {
                     match &self.ast.expr(expr).kind {
@@ -272,21 +292,24 @@ impl<'budget> Exclusivity<'budget> {
                 }
             };
             match &self.ast.expr(expr).kind {
-                ExprKind::Name(name) => {
+                ExprKind::Closure { .. } if runs_during_call && self.escapes(expr)? => {
+                    self.children(expr, Access::Copied, &mut pending, &mut capacity)?;
+                }
+                ExprKind::Name(_) => {
                     self.budget.lookup(4)?;
                     if let Some(root) = self.tables.storage_roots.get(&expr) {
-                        visit(*root, name, &[])?;
+                        visit(*root, &[], false)?;
                     }
                 }
                 ExprKind::Field { .. } | ExprKind::Index { .. } => {
                     if let Some(path) = self.path(expr)? {
-                        visit(path.storage, &path.name, &path.segments)?;
+                        visit(path.storage, &path.segments, false)?;
                         self.step(&mut pending, &mut capacity, Access::Path(expr))?;
                     } else {
-                        self.children(expr, &mut pending, &mut capacity)?;
+                        self.children(expr, Access::Expr, &mut pending, &mut capacity)?;
                     }
                 }
-                _ => self.children(expr, &mut pending, &mut capacity)?,
+                _ => self.children(expr, Access::Expr, &mut pending, &mut capacity)?,
             }
         }
         self.budget.poll()
@@ -297,9 +320,16 @@ impl<'budget> Exclusivity<'budget> {
         self.push(pending, capacity, step)
     }
 
+    fn escapes(&self, closure: ExprId) -> CheckResult<bool> {
+        self.budget.lookup(4)?;
+        let made = self.tables.closures.get(&closure);
+        Ok(made.is_some_and(|made| made.escaping))
+    }
+
     fn children(
         &self,
         expr: ExprId,
+        step: impl Fn(ExprId) -> Access,
         pending: &mut Vec<Access>,
         capacity: &mut u64,
     ) -> CheckResult<()> {
@@ -309,7 +339,7 @@ impl<'budget> Exclusivity<'budget> {
             .into_iter()
             .rev()
         {
-            self.step(pending, capacity, Access::Expr(child))?;
+            self.step(pending, capacity, step(child))?;
         }
         Ok(())
     }

@@ -1151,8 +1151,11 @@ refused, or runs on the VM and as native code to one outcome (`tested`):
   name, and nothing writes a snapshot or lends one `inout`, since every run of the closure
   reads it (`verify.rs`). A closure that shares a cell is only called, or passed to code that
   only calls it, while the cell lives. For a requirement that is every implementation the call
-  may enter, and a function value is never passed one. None passed to a call reaches one of the call's `inout` places. A
-  closure never writes a cell that holds its own copy (`verify/sharing.rs`).
+  may enter, and a function value is never passed one. No closure passed to a call reaches one
+  of the call's `inout` places, and taking a snapshot of a cell counts as reaching all of it,
+  because the copy makes the next write move the value the address points into. The checker
+  refuses the same programs (`exclusivity`). A closure never writes a cell that holds its own
+  copy (`verify/sharing.rs`).
 - **Calls and closures.** `verify.rs` checks call windows, arities, writeback sets and
   dictionary declarations, and `verify/types.rs` checks arguments and each bound call's
   arms. A function value's type has no parameter modes, so a closure body takes every

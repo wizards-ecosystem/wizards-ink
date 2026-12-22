@@ -1,0 +1,35 @@
+// run
+// rules: S-READS, S-CLOSURE, S-CALL
+struct Pair {
+    left: List<Int>
+    right: List<Int>
+}
+
+fn both(a: inout List<Int>, f: fn(), g: fn()) {
+    f()
+    g()
+    a.push(9)
+}
+
+fn keep(a: inout List<Int>, f: fn() -> Int) -> fn() -> Int {
+    a.push(7)
+    f
+}
+
+fn main() uses io {
+    var p = Pair(left: [1], right: [2])
+    var kept = fn() -> Int { 0 }
+    let right = p.right
+    both(
+        &p.left,
+        fn() {
+            kept = fn() -> Int { right.len() }
+        },
+        fn() { p.right.push(5) },
+    )
+    print("{p.left} {p.right} {kept()}")
+    // An argument is copied before the call takes `p.left`, so the kept closure has its own `p`.
+    let before = keep(&p.left, fn() -> Int { p.right.len() })
+    p.right.push(6)
+    print("{p.left} {p.right} {before()}")
+}

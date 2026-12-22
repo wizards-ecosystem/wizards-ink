@@ -471,7 +471,7 @@ it, makes it escaping. A closure is nonescaping exactly when it is written direc
 argument for a nonescaping parameter of a directly resolved declaration; every other closure,
 a spawn thunk and a `supervise` body included, is escaping. A nonescaping closure may retain
 ordinary captured cells in the current task, so it may write a captured `var`. An escaping
-closure requires every capture to satisfy `Copy`; capture copies its value at creation, and
+closure requires every capture to satisfy `Copy`; capture copies the whole binding at creation, and
 writing a captured `var` is rejected (`escaping-capture`). No closure other than a spawn
 thunk or a `supervise` body captures a live value whose type is not `Copy`, a linear value or
 a `Delegated<C>` (`resource-captured`); those two
@@ -743,7 +743,9 @@ messages, defaults, and interpolation expressions are children after elaboration
 access. `read(p)`, `move(p)`, `loan(p)`, a place argument `p` and an assignment target `p`
 contribute `p` plus the places read in its indices, so a write counts as an access of its
 target. A closure value contributes every place its body, and every closure written in it,
-accesses through a capture. All immediate children of calls, guards, assertions, scopes, and
+accesses through a capture; but when that value is nonescaping, an escaping closure written
+in it contributes the whole of every binding it captures, since creating it copies them
+(`[S-CLOSURE]`). All immediate children of calls, guards, assertions, scopes, and
 spawn thunks are visited. This definition is total because `[G-TERM]` has no residual
 case.
 

@@ -18,6 +18,13 @@ import typed.Source
 import view
 import view.Syntax
 
+/// A held place a closure reaches, by the name the call passes it under.
+struct Reached {
+    name: String
+    /// Whether a closure kept past this one copies it.
+    copied: Bool
+}
+
 /// A place a call holds or a closure reaches, with the name its path starts from.
 struct Access {
     place: Int
@@ -96,10 +103,17 @@ fn call_site(
     for arg in args {
         if !arg.by_ref {
             for closure in closures(w.s, arg.value) {
-                for name in reached(&w, closure, held) {
+                for hit in reached(&w, closure, held) {
+                    let verb = if hit.copied { "copy" } else { "access" }
                     let message =
-                        "`{name}` is passed inout in this call, so a closure in its arguments cannot access it"
-                    found.push(report.error("exclusivity", start, end, message))
+                        "`{hit.name}` is passed inout in this call, so a closure in its arguments cannot {verb} it"
+                    var refusal = report.error("exclusivity", start, end, message)
+                    if hit.copied {
+                        let help =
+                            "a closure that is kept copies the whole of `{hit.name}`: bind the part it reads before the call, and use that binding in the closure"
+                        refusal = report.with_fix(refusal, report.suggest(help, []))
+                    }
+                    found.push(refusal)
                 }
             }
         }
@@ -190,25 +204,32 @@ fn closures(s: Syntax, value: NodeId) -> List<NodeId> {
     found
 }
 
-/// The names of the held places a closure reaches, one for each storage root, in the order the
-/// closure first reaches them.
-fn reached(w: inout Walk, closure: NodeId, held: List<Access>) -> List<String> {
+/// The held places a closure reaches, one for each storage root, in the order the closure first
+/// reaches them. An escaping closure it creates copies the whole of each binding it names.
+fn reached(w: inout Walk, closure: NodeId, held: List<Access>) -> List<Reached> {
     var roots = List<Int>()
-    var names = List<String>()
-    var pending = [closure]
-    while let Some(node) = pending.pop() {
+    var hits = List<Reached>()
+    let runs_during_call = view.kind(w.s, closure) == ClosureExpr && !escapes(w.body, closure)
+    var pending = [(closure, false)]
+    while let Some((node, copied)) = pending.pop() {
         var parts = view.children(w.s, node)
+        var copies = copied
         match view.kind(w.s, node) {
+            ClosureExpr | SpawnExpr => {
+                copies = copied || runs_during_call && escapes(w.body, node)
+            }
             NameExpr => {
                 if let Some(seen) = named(&w, node, []) {
-                    reach(w.places, held, seen, &roots, &names)
+                    reach(w.places, held, seen, copied, &roots, &hits)
                 }
                 parts = []
             }
             FieldExpr | IndexExpr => {
-                if let Some(seen) = access(&w, node) {
-                    reach(w.places, held, seen, &roots, &names)
-                    parts = indexes(w.s, node)
+                if !copied {
+                    if let Some(seen) = access(&w, node) {
+                        reach(w.places, held, seen, false, &roots, &hits)
+                        parts = indexes(w.s, node)
+                    }
                 }
             }
             CallExpr => {
@@ -219,10 +240,21 @@ fn reached(w: inout Walk, closure: NodeId, held: List<Access>) -> List<String> {
             _ => {}
         }
         for back in 0..parts.len() {
-            pending.push(parts[parts.len() - 1 - back])
+            let at = parts.len() - 1 - back
+            let thunk = view.kind(w.s, node) == SuperviseExpr && at == parts.len() - 1
+            pending.push((parts[at], copies || thunk && runs_during_call))
         }
     }
-    names
+    hits
+}
+
+fn escapes(body: Body, closure: NodeId) -> Bool {
+    if let Some(row) = typed.row(body, closure) {
+        if let Some(made) = body.closures[row] {
+            return made.escaping
+        }
+    }
+    false
 }
 
 /// The index expressions along a place's path, its root's first.
@@ -249,15 +281,16 @@ fn reach(
     places: Places,
     held: List<Access>,
     seen: Access,
+    copied: Bool,
     roots: inout List<Int>,
-    names: inout List<String>,
+    hits: inout List<Reached>,
 ) {
     for taken in held {
         if storage.overlap(places, taken.place, seen.place) {
             let root = storage.root_of(places, seen.place)
             if !roots.contains(root) {
                 roots.push(root)
-                names.push(taken.name)
+                hits.push(Reached(name: taken.name, copied))
             }
             return
         }
