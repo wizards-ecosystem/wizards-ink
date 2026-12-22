@@ -8,31 +8,31 @@ struct Suite {
 }
 
 fn close(room: Room) uses io {
-    match room {
-        Room(name) => print("close {name}")
-    }
+    let Room(name) = room
+    print("lock the {name}")
 }
 
-fn let_out(room: Room) uses io {
-    match room {
-        Room(name) => print("let out {name}")
-    }
+fn relabel(room: Room) -> Room {
+    let Room(name) = room
+    Room(name: "former {name}")
+}
+
+fn visit() uses io {
+    let suite = Suite(hall: Room(name: "hall"), study: relabel(Room(name: "office")))
+    let lofts = [Room(name: "east loft"), Room(name: "west loft")]
+    print("visiting the {suite.hall.name} and {lofts.len()} lofts")
 }
 
 fn flood(room: inout Room) uses io {
-    panic("pipe burst in {room.name}")
+    panic("a pipe burst in the {room.name}")
 }
 
 fn main() uses io {
     let attic = Room(name: "attic")
     let _ = attic
-    print("the attic is closed already")
+    print("the attic is locked already")
 
-    let suite = Suite(hall: Room(name: "hall"), study: Room(name: "study"))
-    let rooms = [Room(name: "one"), Room(name: "two")]
-    print("{suite.hall.name} and {rooms.len()} rooms are open")
-
-    let_out(Room(name: "cellar"))
+    visit()
 
     let outcome: Result<(), Fault> = supervise {
         var kitchen = Room(name: "kitchen")
@@ -41,5 +41,4 @@ fn main() uses io {
     if let Err(fault) = outcome {
         print(fault.message())
     }
-    print("end of main")
 }

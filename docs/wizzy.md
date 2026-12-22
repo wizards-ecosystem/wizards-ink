@@ -263,9 +263,9 @@ sorted, and `uses fs` stands for every effect under `fs`.
 You rarely write a clause: `wzi fix` writes and corrects them for the functions of the
 root package. A function type's clause, its row, is written by hand:
 `fn() -> Bool uses time`. The clause belongs to the nearest function type on its left, so
-in `fn loud() -> fn(Int) uses io`, calling `loud` exercises nothing and calling what it
+in `fn greeter() -> fn(String) uses io`, calling `greeter` exercises nothing and calling what it
 returns exercises `io`. When the outer function has effects of its own, its clause comes
-second: `fn loud() -> fn(Int) uses io uses fs.read`.
+second: `fn greeter() -> fn(String) uses io uses fs.read`.
 
 `wzi effects` prints under each function the line where each effect enters it. Waiting is
 not an effect and no signature shows it, so the same command prints a `suspend:` line for a
@@ -322,8 +322,8 @@ reach, and it is not a sandbox.
 
 ## Resources and cleanup
 
-A `resource` is a struct the world holds once: a file, a socket, a ledger. Using it by
-value moves it, and a later use is `use-after-move`. Lend it with `inout` (`&ledger`) or
+A `resource` is a struct the world holds once: a file, a socket, a notebook. Using it by
+value moves it, and a later use is `use-after-move`. Lend it with `inout` (`&notebook`) or
 to a `read` parameter. Its module declares exactly one `fn close(r: T)`, which takes the
 value apart with its constructor pattern. A function that takes a resource `inout`
 declares the effects of its `close`: if that function panics it never writes the value
@@ -532,7 +532,7 @@ program in the corpus, and each "write" line comes from
 | [line](../crates/wizc/tests/programs/faucet/loop_labels-01.wzi#no-loop-labels) | error[no-loop-labels]: Wizzy has no loop labels: `break` and `continue` apply to the nearest loop, and leaving an outer loop is a `return` from a function that holds the loops | [line](../examples/site/idioms.wzi#no-loop-labels) |
 | [line](../crates/wizc/tests/programs/resilience/a_rejected_named_function_keeps_its_scope-02.wzi#local-named-function), inside a body | error[local-named-function]: named functions are declared at module scope; a local function value uses `let name = fn(...) { ... }` | [line](../examples/site/idioms.wzi#local-named-function) |
 | [line](../crates/wizc/tests/programs/refusals/a_function_without_uses_reaches_no_effect.wzi#missing-effect), calling `fs.exists` | error[missing-effect]: `cached` uses fs.read but its signature does not say so | [line](../examples/v0.2/effects.wzi#cached), or run `wzi fix` |
-| [line](../crates/wizc/tests/programs/refusals/a_resource_is_closed_once.wzi#use-after-move), a second time | error[use-after-move]: this linear value was already moved | Lend it instead: [line](../examples/site/resources.wzi#record) |
+| [line](../crates/wizc/tests/programs/refusals/a_resource_is_closed_once.wzi#use-after-move), a second time | error[use-after-move]: this linear value was already moved | Lend it instead: [line](../examples/site/resources.wzi#write) |
 | [line](../crates/wizc/tests/programs/core/overlapping_inout_places_are_refused.wzi#exclusivity) | error[exclusivity]: `xs` is passed inout twice with overlapping paths: two inout paths must be statically disjoint fields | [line](../examples/site/idioms.wzi#exclusivity) |
 | [line](../crates/wizc/tests/programs/capabilities/an_authority_free_closure_carries_a_capability_it_cannot_use.wzi#capability-crossing), with `work: fn() -> Int` | error[capability-crossing]: this function value holds `caps`, a capability, but a function type with no `uses` holds none: delegate it first and hand over the value, as `let handed = delegate(caps)`, pass `caps` in as a parameter, or write the authority it is for into the type with `uses` | [line](../examples/site/idioms.wzi#capability-crossing) |
 | [line](../crates/wizc/tests/programs/refusals/spawn_needs_a_scope.wzi#spawn-outside-scope) | error[spawn-outside-scope]: `spawn` needs an enclosing `scope` | [line](../examples/site/idioms.wzi#spawn-outside-scope) |
@@ -543,12 +543,12 @@ Other habits compile and mean something else here:
 
 | Code | What it does |
 | --- | --- |
-| `let _ = lock` | Closes the lock now. Name the binding to hold it to the end of the block |
+| `let _ = file` | Closes the file now. Name the binding to hold it to the end of the block |
 | `let pair = Pair(first: a, second: b)`, or `[a, b]` | At the end of the block closes `b`, then `a` |
 | `match file { File(name) => ... }` | Ends the resource. Its `close` does not run as well |
-| `fn total(ledger: inout Ledger) -> Int uses io` | Closes the ledger if it panics, which is why it needs the effects of `close`. The caller gets the ledger back only when the call returns |
-| `fn count(files: List<File>) -> Int uses io` | Takes the files and closes them when it returns. Write `read` to look without taking |
+| `fn stamp(parcel: inout Parcel) uses io` | Closes the parcel if it panics, which is why it needs the effects of `close`. The caller gets the parcel back only when the call returns |
+| `fn upload(file: File) uses io` | Takes the file and closes it when it returns. Write `read File` to look without taking |
 | `panic("bad")` with files open | Closes them on the way out, and cancels the sibling tasks, which close theirs |
-| `loop { n = (n + 1) % 10 }` in a task | Is still cancelled when a sibling panics or its owner cancels it |
+| `loop {}` in a task | Is still cancelled when a sibling panics or its owner cancels it |
 | `scope { let _ = spawn work() }` | Waits for `work` at the closing brace |
 | `jobs.send(1)` | Needs no effect. Sending a resource needs the effects of its `close`, which runs if the send fails |

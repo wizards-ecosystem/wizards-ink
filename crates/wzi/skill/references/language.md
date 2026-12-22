@@ -16,12 +16,12 @@ Sections, by the line of this file each starts on:
 - 817: Effects and `uses`
 - 864: Capabilities and `main(caps: Caps)`
 - 974: Resources and cleanup
-- 1117: Tasks: `scope`, `spawn`, channels and `supervise`
-- 1283: Tests
-- 1324: Modules and packages
-- 1385: The standard library
-- 1543: The command line
-- 1559: Habits from other languages
+- 1111: Tasks: `scope`, `spawn`, channels and `supervise`
+- 1277: Tests
+- 1318: Modules and packages
+- 1379: The standard library
+- 1537: The command line
+- 1553: Habits from other languages
 
 # Writing Wizzy
 
@@ -851,9 +851,9 @@ fn main() uses env, fs.read, io, time {
 You rarely write a clause: `wzi fix` writes and corrects them for the functions of the
 root package. A function type's clause, its row, is written by hand:
 `fn() -> Bool uses time`. The clause belongs to the nearest function type on its left, so
-in `fn loud() -> fn(Int) uses io`, calling `loud` exercises nothing and calling what it
+in `fn greeter() -> fn(String) uses io`, calling `greeter` exercises nothing and calling what it
 returns exercises `io`. When the outer function has effects of its own, its clause comes
-second: `fn loud() -> fn(Int) uses io uses fs.read`.
+second: `fn greeter() -> fn(String) uses io uses fs.read`.
 
 `wzi effects` prints under each function the line where each effect enters it. Waiting is
 not an effect and no signature shows it, so the same command prints a `suspend:` line for a
@@ -973,8 +973,8 @@ reach, and it is not a sandbox.
 
 ## Resources and cleanup
 
-A `resource` is a struct the world holds once: a file, a socket, a ledger. Using it by
-value moves it, and a later use is `use-after-move`. Lend it with `inout` (`&ledger`) or
+A `resource` is a struct the world holds once: a file, a socket, a notebook. Using it by
+value moves it, and a later use is `use-after-move`. Lend it with `inout` (`&notebook`) or
 to a `read` parameter. Its module declares exactly one `fn close(r: T)`, which takes the
 value apart with its constructor pattern. A function that takes a resource `inout`
 declares the effects of its `close`: if that function panics it never writes the value
@@ -983,41 +983,38 @@ back, so it closes the value itself.
 ```wzi title="examples/site/resources.wzi"
 import std.io
 
-resource Ledger {
-    name: String
-    entries: List<Int>
+resource Notebook {
+    title: String
+    pages: List<String>
 }
 
-fn close(ledger: Ledger) uses io {
-    match ledger {
-        Ledger(name: name, entries: entries) => {
-            print("closed {name} with {entries.len()} entries")
-        }
-    }
+fn close(notebook: Notebook) uses io {
+    let Notebook(title, pages) = notebook
+    print("shelved {title}: {pages.len()} pages")
 }
 
-fn record(ledger: inout Ledger, amount: Int) uses io {
-    ledger.entries.push(amount)
+fn write(notebook: inout Notebook, page: String) uses io {
+    notebook.pages.push(page)
 }
 
 fn main() uses io {
-    var ledger = Ledger(name: "audit", entries: [])
-    record(&ledger, 42)
-    close(ledger)
+    var notebook = Notebook(title: "field notes", pages: [])
+    write(&notebook, "a heron at dawn")
+    close(notebook)
 }
 
 test "the owner can mutate then consume a resource" {
-    var ledger = Ledger(name: "test", entries: [])
-    record(&ledger, 7)
-    assert ledger.entries == [7]
-    close(ledger)
+    var notebook = Notebook(title: "test", pages: [])
+    write(&notebook, "one")
+    assert notebook.pages == ["one"]
+    close(notebook)
 }
 ```
 
 It prints:
 
 ```text title="examples/site/expected/resources.stdout"
-closed audit with 1 entries
+shelved field notes: 1 pages
 ```
 
 A named binding holds its value until its block ends, and a by-value parameter until its
@@ -1040,31 +1037,31 @@ struct Suite {
 }
 
 fn close(room: Room) uses io {
-    match room {
-        Room(name) => print("close {name}")
-    }
+    let Room(name) = room
+    print("lock the {name}")
 }
 
-fn let_out(room: Room) uses io {
-    match room {
-        Room(name) => print("let out {name}")
-    }
+fn relabel(room: Room) -> Room {
+    let Room(name) = room
+    Room(name: "former {name}")
+}
+
+fn visit() uses io {
+    let suite = Suite(hall: Room(name: "hall"), study: relabel(Room(name: "office")))
+    let lofts = [Room(name: "east loft"), Room(name: "west loft")]
+    print("visiting the {suite.hall.name} and {lofts.len()} lofts")
 }
 
 fn flood(room: inout Room) uses io {
-    panic("pipe burst in {room.name}")
+    panic("a pipe burst in the {room.name}")
 }
 
 fn main() uses io {
     let attic = Room(name: "attic")
     let _ = attic
-    print("the attic is closed already")
+    print("the attic is locked already")
 
-    let suite = Suite(hall: Room(name: "hall"), study: Room(name: "study"))
-    let rooms = [Room(name: "one"), Room(name: "two")]
-    print("{suite.hall.name} and {rooms.len()} rooms are open")
-
-    let_out(Room(name: "cellar"))
+    visit()
 
     let outcome: Result<(), Fault> = supervise {
         var kitchen = Room(name: "kitchen")
@@ -1073,24 +1070,21 @@ fn main() uses io {
     if let Err(fault) = outcome {
         print(fault.message())
     }
-    print("end of main")
 }
 ```
 
 It prints:
 
 ```text title="examples/site/expected/cleanup.stdout"
-close attic
-the attic is closed already
-hall and 2 rooms are open
-let out cellar
-close kitchen
-pipe burst in kitchen
-end of main
-close two
-close one
-close study
-close hall
+lock the attic
+the attic is locked already
+visiting the hall and 2 lofts
+lock the west loft
+lock the east loft
+lock the former office
+lock the hall
+lock the kitchen
+a pipe burst in the kitchen
 ```
 
 Hover, and `wzi query hover`, say of any name that holds a resource who closes it and when.
@@ -1583,7 +1577,7 @@ program in the corpus, and each "write" line comes from
 | `'rows: for row in grid {` | error[no-loop-labels]: Wizzy has no loop labels: `break` and `continue` apply to the nearest loop, and leaving an outer loop is a `return` from a function that holds the loops | `return Some(n)` |
 | `fn helper(x: Int) -> Int {`, inside a body | error[local-named-function]: named functions are declared at module scope; a local function value uses `let name = fn(...) { ... }` | `let double = fn(x: Int) -> Int { x * 2 }` |
 | `fn cached(path: String) -> Bool {`, calling `fs.exists` | error[missing-effect]: `cached` uses fs.read but its signature does not say so | `fn cached(path: String) -> Bool uses fs.read {`, or run `wzi fix` |
-| `close(t)`, a second time | error[use-after-move]: this linear value was already moved | Lend it instead: `fn record(ledger: inout Ledger, amount: Int) uses io {` |
+| `close(t)`, a second time | error[use-after-move]: this linear value was already moved | Lend it instead: `fn write(notebook: inout Notebook, page: String) uses io {` |
 | `swap(&xs[0], &xs[1])` | error[exclusivity]: `xs` is passed inout twice with overlapping paths: two inout paths must be statically disjoint fields | `items.swap(0, 1)` |
 | `let job = Job(work: fn() -> Int { pass_on(caps, out) })`, with `work: fn() -> Int` | error[capability-crossing]: this function value holds `caps`, a capability, but a function type with no `uses` holds none: delegate it first and hand over the value, as `let handed = delegate(caps)`, pass `caps` in as a parameter, or write the authority it is for into the type with `uses` | `speak: fn() uses io` |
 | `let t = spawn work()` | error[spawn-outside-scope]: `spawn` needs an enclosing `scope` | `scope {`<br>`let page = spawn fetch(1)` |
@@ -1594,12 +1588,12 @@ Other habits compile and mean something else here:
 
 | Code | What it does |
 | --- | --- |
-| `let _ = lock` | Closes the lock now. Name the binding to hold it to the end of the block |
+| `let _ = file` | Closes the file now. Name the binding to hold it to the end of the block |
 | `let pair = Pair(first: a, second: b)`, or `[a, b]` | At the end of the block closes `b`, then `a` |
 | `match file { File(name) => ... }` | Ends the resource. Its `close` does not run as well |
-| `fn total(ledger: inout Ledger) -> Int uses io` | Closes the ledger if it panics, which is why it needs the effects of `close`. The caller gets the ledger back only when the call returns |
-| `fn count(files: List<File>) -> Int uses io` | Takes the files and closes them when it returns. Write `read` to look without taking |
+| `fn stamp(parcel: inout Parcel) uses io` | Closes the parcel if it panics, which is why it needs the effects of `close`. The caller gets the parcel back only when the call returns |
+| `fn upload(file: File) uses io` | Takes the file and closes it when it returns. Write `read File` to look without taking |
 | `panic("bad")` with files open | Closes them on the way out, and cancels the sibling tasks, which close theirs |
-| `loop { n = (n + 1) % 10 }` in a task | Is still cancelled when a sibling panics or its owner cancels it |
+| `loop {}` in a task | Is still cancelled when a sibling panics or its owner cancels it |
 | `scope { let _ = spawn work() }` | Waits for `work` at the closing brace |
 | `jobs.send(1)` | Needs no effect. Sending a resource needs the effects of its `close`, which runs if the send fails |
