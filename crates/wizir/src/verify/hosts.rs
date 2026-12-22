@@ -13,6 +13,7 @@ pub(crate) type Lead = [Option<i64>; 3];
 #[derive(Clone, Copy, Default, Debug)]
 pub(crate) struct Operands {
     pub(crate) lead: Lead,
+    #[cfg_attr(target_family = "wasm", allow(dead_code))]
     made: Option<usize>,
 }
 

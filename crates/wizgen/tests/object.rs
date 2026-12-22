@@ -61,8 +61,7 @@ fn main() uses io {
 ";
     let program = mono_of(source.to_owned());
     let refused = wizgen::object(&program, &launch(&program), wizgen::Target::LinuxMusl)
-        .err()
-        .expect("no finite set of conversions holds this type");
+        .expect_err("no finite set of conversions holds this type");
     assert!(
         refused
             .to_string()

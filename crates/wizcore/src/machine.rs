@@ -523,7 +523,7 @@ enum Frame {
     Unary(UnOp, Site),
     BinaryLeft(T),
     BinaryRight(T, Value),
-    Field(u32),
+    Field(u32, Site),
     RangeStart(T),
     RangeEnd(T, Value),
     If(T),
