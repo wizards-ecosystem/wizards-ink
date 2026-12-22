@@ -363,6 +363,16 @@
   "stdin": "let names = [\"a\", \"b\"]\nlet count = fn() { names.len() }\nlet copy = names\nprint(\"{count()} {copy.len()} {names.len()}\")\nnames\n:q\n"
 },
 {
+  "name": "the session refuses a declaration that changes a retained value",
+  "args": ["repl"],
+  "stdin": "let n = sum([1, 2])\nfn sum(xs: List<Int>) -> String {\n    \"mine\"\n}\nprint(\"after\")\nprint(\"{n}\")\nlet f = fn() { any([1], fn(v) { v > 0 }) }\nfn any(xs: List<Int>, holds: fn(Int) -> Bool) -> Int { 7 }\nf()\nlet g = fn() { max(1, 2) }\nfn max(a: Int, b: Int) -> Int { 9 }\ng()\nfn twice() -> Int { min(4, 5) * 2 }\nlet h = fn() { twice() }\nfn min(a: Int, b: Int) -> Int { 0 }\nh()\n:q\n"
+},
+{
+  "name": "the session accepts a declaration no retained closure calls",
+  "args": ["repl"],
+  "stdin": "fn mine() -> Int { 1 }\nlet f = fn() { mine() }\nf()\nfn other(text: String) -> Int { text.len() }\nfn mine() -> Int { 2 }\nprint(\"{f()} {mine()} {other(\"abc\")}\")\nlet n = max(1, 2)\nfn max(a: Int, b: Int) -> Int { 9 }\nprint(\"{n} {max(1, 2)}\")\n:q\n"
+},
+{
   "name": "new project",
   "tree": true,
   "cwd": "{dir}",

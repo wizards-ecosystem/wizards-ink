@@ -5,6 +5,8 @@
 - Amended by: [ADR-0147](0147-an-abnormal-exit-plan-follows-the-frame.md) (section 7, the
   fifth bullet of section 8, migration step 1 and acceptance: a call holds one plan before
   it dispatches and another after, and a writeback names its return plan)
+- Amended on 2026-12-22 by the note at its end: a REPL entry also keeps each retained local's type
+  and what each retained closure calls (section 6)
 - Date: 2026-09-13
 - Extends: [ADR-0086](0086-native-execution-holds-the-performance-gate.md), the sentence
   "The native tier consumes the same ownership-explicit WIR-M as the VM": this record
@@ -491,3 +493,31 @@ Costs are recorded here rather than argued away.
   trigger; ownership would then belong on values, as in Ownership SSA, rather than on places.
 - A portable major 2 design shows that this record's place and plan encoding cannot be
   validated within ADR-0115's budgets.
+
+**Amended 2026-12-22 by this note.** Section 6 compared closure sites only. A session renames what
+its own declarations held, so a later entry can still change what the session kept in one way: by
+taking a name the prelude held. After `let n = sum([1, 2])` and a `fn sum` that returns a `String`,
+stage 0 read the kept `Int` as a `String` and crashed, and a kept closure that called `sum` answered
+from the new function. One change.
+
+- The first sentence of section 6 reads: before a REPL entry's program executes, the machine checks
+  it against the last published program, in this order.
+  1. Every session local the last program had is still there with the same type, a declared type's
+     fields, variants and `close` included. Otherwise the entry is refused with "a retained local's
+     type changed".
+  2. Every closure site registered there is registered in the new program with an identical
+     declaration: parameter modes and classes, parameter and result types, and capture arity,
+     storage, classes and types.
+  3. Every session closure, and every session function, constant and default it reaches, names the
+     same functions, builtins and constructors in the same order. A failure of 2 or 3 is "a retained
+     closure's declaration changed".
+
+  A function is the same when its module, item and instance are, since a program numbers only the
+  functions it reaches. The new program's launch is decided before this check. A declaration no
+  retained closure reaches may still come to call the new function, as it would in a file.
+- Both compilers' sessions run the one check, `verify_successor` in `crates/wizir/src/session.rs`.
+  The Wizzy compiler wrote the session's `main` as a numbered item, so each declaration after a
+  closure changed that closure's site and was refused; it writes the `main` marker now.
+- The Acceptance gains the REPL sessions "the session refuses a declaration that changes a retained
+  value" and "the session accepts a declaration no retained closure calls" in
+  `compiler/frontends.json`, and `a_retained_local_keeps_its_type` in `crates/wzi/tests/cli.rs`.

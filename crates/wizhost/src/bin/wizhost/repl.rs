@@ -1,5 +1,4 @@
 use std::cell::RefCell;
-use std::collections::HashSet;
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -13,7 +12,7 @@ use wizexec::interp::report::render_with;
 use wizexec::runtime::{ProductionDriver, RuntimeDriver};
 use wizhost::run::{allowance_error, warn_unconfined_child};
 use wizhost::{ExecutionArgs, audit, console, fail};
-use wizir::code::{Program, Shape, Type, TypeId};
+use wizir::code::Program;
 use wizir::image::{MAX_IMAGE_BYTES, decode};
 use wizvm::{MainState, Vm};
 
@@ -196,15 +195,15 @@ impl Session {
         if self.audit.is_some() && !entry.manifest.as_ref().is_some_and(Json::is_object) {
             return Err(rejected("the session entry needs a static audit manifest"));
         }
-        if let Some(previous) = &self.previous {
-            compatible(previous, &program)?;
-        }
         let launch = match Launch::derive(&program, &self.allowance) {
             Ok(launch) => launch,
             Err(refusal) => {
                 return Err(format!("{}\n", refusal.withheld.explain_session()));
             }
         };
+        if let Some(previous) = &self.previous {
+            wizir::session::verify_successor(previous, &program).map_err(rejected)?;
+        }
         let from = match entry.start {
             None => None,
             Some(start) => {
@@ -289,138 +288,4 @@ fn modules(program: &Program) -> Vec<Module<'_>> {
 
 fn rejected(error: impl std::fmt::Display) -> String {
     format!("error: {error}\n")
-}
-
-fn compatible(previous: &Program, next: &Program) -> Result<(), String> {
-    let old = previous
-        .main_fn()
-        .and_then(|main| previous.fn_body(main))
-        .map(|id| previous.body(id))
-        .ok_or_else(|| rejected("the previous session main is missing"))?;
-    let new = next
-        .main_fn()
-        .and_then(|main| next.fn_body(main))
-        .map(|id| next.body(id))
-        .ok_or_else(|| rejected("the new session main is missing"))?;
-    let mut compared = HashSet::new();
-    if old.persistent > new.persistent
-        || old.entry[..old.persistent as usize]
-            .iter()
-            .zip(&new.entry[..old.persistent as usize])
-            .any(|(&left, &right)| !same_type(previous, left, next, right, &mut compared))
-    {
-        return Err(rejected("a retained local's type changed"));
-    }
-    for body in &previous.bodies {
-        let Some((module, site, instance)) = body.site else {
-            continue;
-        };
-        let Some(id) = next.closure_bodies.get(&(module.0, site, instance)) else {
-            return Err(rejected("a retained closure's declaration changed"));
-        };
-        let next_body = next.body(*id);
-        if body.params != next_body.params
-            || body.generics != next_body.generics
-            || !same_shape(previous, body.result, next, next_body.result, &mut compared)
-            || body.entry.len() != next_body.entry.len()
-            || body
-                .entry
-                .iter()
-                .zip(&next_body.entry)
-                .any(|(&a, &b)| !same_type(previous, a, next, b, &mut compared))
-            || body.captures.len() != next_body.captures.len()
-            || body
-                .captures
-                .iter()
-                .zip(&next_body.captures)
-                .any(|(left, right)| {
-                    left.storage != right.storage
-                        || left.ownership != right.ownership
-                        || !same_shape(previous, left.ty, next, right.ty, &mut compared)
-                })
-        {
-            return Err(rejected("a retained closure's declaration changed"));
-        }
-    }
-    Ok(())
-}
-
-fn same_type(
-    old: &Program,
-    left: Type,
-    new: &Program,
-    right: Type,
-    compared: &mut HashSet<(TypeId, TypeId)>,
-) -> bool {
-    match (left, right) {
-        (Type::Void, Type::Void) => true,
-        (Type::Owned(left), Type::Owned(right)) | (Type::Lent(left), Type::Lent(right)) => {
-            same_shape(old, left, new, right, compared)
-        }
-        _ => false,
-    }
-}
-
-fn same_shape(
-    old: &Program,
-    left: TypeId,
-    new: &Program,
-    right: TypeId,
-    compared: &mut HashSet<(TypeId, TypeId)>,
-) -> bool {
-    let mut pending = vec![(left, right)];
-    while let Some((a, b)) = pending.pop() {
-        if !compared.insert((a, b)) {
-            continue;
-        }
-        let (left, right) = (old.types.shape(a), new.types.shape(b));
-        let head = match (left, right) {
-            (Shape::Struct(a, _), Shape::Struct(b, _)) if a == b => {
-                let left = &old.world.structs[a.0 as usize];
-                let right = &new.world.structs[b.0 as usize];
-                if left.generics != right.generics
-                    || left.fields != right.fields
-                    || left.close != right.close
-                    || left.field_types.len() != right.field_types.len()
-                {
-                    return false;
-                }
-                pending.extend(
-                    left.field_types
-                        .iter()
-                        .copied()
-                        .zip(right.field_types.iter().copied()),
-                );
-                true
-            }
-            (Shape::Enum(a, _), Shape::Enum(b, _)) if a == b => {
-                let left = &old.world.enums[a.0 as usize];
-                let right = &new.world.enums[b.0 as usize];
-                if left.generics != right.generics
-                    || left.variants != right.variants
-                    || left.labels != right.labels
-                    || left.payloads.len() != right.payloads.len()
-                {
-                    return false;
-                }
-                for (old_fields, new_fields) in left.payloads.iter().zip(&right.payloads) {
-                    if old_fields.len() != new_fields.len() {
-                        return false;
-                    }
-                    pending.extend(old_fields.iter().copied().zip(new_fields.iter().copied()));
-                }
-                true
-            }
-            (Shape::Struct(..) | Shape::Enum(..), _) => false,
-            (Shape::Dict(a, _), Shape::Dict(b, _)) | (Shape::Param(a), Shape::Param(b)) => a == b,
-            (Shape::Fixed(a), Shape::Fixed(b)) => a == b,
-            (Shape::Raw(a), Shape::Raw(b)) => a == b,
-            _ => std::mem::discriminant(left) == std::mem::discriminant(right),
-        };
-        if !head || left.components().count() != right.components().count() {
-            return false;
-        }
-        pending.extend(left.components().zip(right.components()));
-    }
-    true
 }
