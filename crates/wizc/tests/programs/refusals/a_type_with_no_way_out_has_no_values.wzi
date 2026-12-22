@@ -3,5 +3,11 @@ struct Node { //~ ERROR unconstructible-type
     next: Node
 }
 
+fn walk(node: Node) -> Int {
+    match node {
+        Node(next) => walk(next)
+    }
+}
+
 fn main() {
 }

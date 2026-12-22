@@ -606,11 +606,7 @@ fn wild(
                 }
                 let ctor = if truth { Truth(index != 0) } else { VariantCtor(index) }
                 if !heads_with(&search, node, ctor) {
-                    let arity = field_types(&world, ty, ctor).len()
-                    let rest = child(&search, &world, node, None, 0)
-                    search.steps.push(Missing(ty, ctor, arity))
-                    search.steps.push(Eval(rest, tail(patterns), tail(types)))
-                    return
+                    return missing(&search, &world, node, patterns, types, ctor)
                 }
             }
             search
@@ -633,6 +629,12 @@ fn wild(
             }
         }
         Single => {
+            if !world.types.meter.charge(search.nodes[node].rows.len(), 0) {
+                return
+            }
+            if !heads_with(&search, node, Product) {
+                return missing(&search, &world, node, patterns, types, Product)
+            }
             let fields = field_types(&world, ty, Product)
             let specialized = child(&search, &world, node, Some(Product), fields.len())
             search.steps.push(Wrap(ty, Product, fields.len()))
@@ -648,6 +650,22 @@ fn wild(
         }
         Domain.Opaque => uncovered(&search, &world, node, patterns, types, "_")
     }
+}
+
+/// No row looks inside `ctor`, so what it holds is not looked at either: a type refused for
+/// containing itself would never end.
+fn missing(
+    search: inout Search,
+    world: inout World,
+    node: Int,
+    patterns: List<Int>,
+    types: List<TypeId>,
+    ctor: Ctor,
+) {
+    let arity = field_types(&world, types[0], ctor).len()
+    let rest = child(&search, &world, node, None, 0)
+    search.steps.push(Missing(types[0], ctor, arity))
+    search.steps.push(Eval(rest, tail(patterns), tail(types)))
 }
 
 fn uncovered(
