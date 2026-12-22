@@ -54,7 +54,7 @@ auditable; it does not, by itself, stop anything.
 Authority is **possession of an unforgeable value**. The root of that possession is built:
 `fn main(caps: Caps)` receives a compiler-owned `pub opaque` value that no expression in
 the language can construct, minted by the launch that authorized the run and passed through
-ordinary parameter machinery on the tree walker, the bytecode VM, and native execution.
+ordinary parameter machinery on the bytecode VM and in native execution.
 What it stands for is fixed by
 [ADR-0123](../decisions/0123-a-root-grant-is-what-was-checked-and-permitted.md) and
 stated in [spec/09](../spec/09-modules.md).

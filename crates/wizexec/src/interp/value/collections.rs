@@ -63,20 +63,6 @@ impl SliceRequest {
         (fields.id() == range_id.0).then_some(Self::new(*start, *end, *inclusive))
     }
 
-    pub(crate) fn sequence(self, value: &Value) -> Result<Value, String> {
-        match value {
-            Value::List(items) => {
-                let (start, end) = self.bounds(items.len())?;
-                Ok(Value::List(items.slice(start, end)))
-            }
-            Value::Bytes(bytes) => {
-                let (start, end) = self.bounds(bytes.len())?;
-                Ok(Value::Bytes(bytes.slice(start, end)))
-            }
-            _ => unreachable!("slice base type survived checking"),
-        }
-    }
-
     fn requested_bounds(self) -> Option<(usize, usize)> {
         if self.start > self.end {
             return None;
@@ -106,10 +92,6 @@ impl SliceRequest {
         let operator = if self.inclusive { "..=" } else { ".." };
         format!("{}{operator}{}", self.start, self.end)
     }
-}
-
-pub fn slice_sequence(value: &Value, range: &Value, range_id: StructId) -> Result<Value, String> {
-    slice_request(range, range_id).sequence(value)
 }
 
 pub fn slice_string<'text>(
@@ -204,10 +186,6 @@ pub fn iter_advance(value: &Value, at: usize) -> usize {
     }
 }
 
-pub fn take_iter_element(value: &mut Value, at: usize) -> Value {
-    try_take_iter_element(value, at, |_| Ok::<_, std::convert::Infallible>(None)).unwrap()
-}
-
 pub fn try_take_iter_element<E>(
     value: &mut Value,
     at: usize,
@@ -224,10 +202,6 @@ pub fn try_take_iter_element<E>(
         Value::Set(_) | Value::Bytes(_) => try_iter_element(value, at, reserve)?,
         other => unreachable!("iterating {other:?} survived checking"),
     })
-}
-
-pub fn iter_element(value: &Value, at: usize) -> Value {
-    try_iter_element(value, at, |_| Ok::<_, std::convert::Infallible>(None)).unwrap()
 }
 
 pub fn try_iter_element<E>(

@@ -898,8 +898,7 @@ fn host(case: &Case, mut driver: SimulationDriver) -> SimulationDriver {
 }
 
 fn scheduled_by(strategy: ScheduleStrategy) -> SimulationDriver {
-    let mut driver =
-        SimulationDriver::with_profile(interp::eval::TEST_SEED, ExecutionProfile::default());
+    let mut driver = SimulationDriver::with_profile(interp::TEST_SEED, ExecutionProfile::default());
     driver.strategy = strategy;
     driver
 }
@@ -1065,6 +1064,7 @@ fn check_case(case: &Case, bless: bool, peaks: &GuestPeaks) -> Outcome {
         .iter()
         .copied()
         .filter(|rule| case.mode == Mode::Run || rule.is_static())
+        .collect();
     let expected = match case.mode {
         Mode::Check => Vec::new(),
         _ => annotated(&case.source),
@@ -1073,7 +1073,6 @@ fn check_case(case: &Case, bless: bool, peaks: &GuestPeaks) -> Outcome {
         .found
         .iter()
         .map(|(line, level, code)| (*line, (*level).to_string(), (*code).to_string()))
-        .collect();
         .collect();
     if case.mode == Mode::CheckFail {
         let failures = if expected.is_empty() || expected != actual {
@@ -1112,7 +1111,7 @@ fn execute(
 ) -> Vec<String> {
     let units: Vec<_> = built.modules.iter().map(|module| module.unit()).collect();
     let (tests, counters) =
-        measured(|| vm::run_tests(&built.checked, &units, interp::eval::TEST_SEED, None));
+        measured(|| vm::run_tests(&built.checked, &units, interp::TEST_SEED, None));
     let tests = tests.expect("program is executable");
     if !tests.tests.is_empty() {
         peaks.record("vm-tests", &case.label, &counters);

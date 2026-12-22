@@ -386,7 +386,7 @@ fn compile(source: &str) -> Result<Compiled, String> {
 /// The exit code, the failure and one line per operation of a run under `launch` in the simulated world.
 fn run(compiled: &Compiled, launch: &Launch) -> (u8, String, Vec<String>) {
     let world = SimulationWorld::from_json(WORLD).expect("the simulated world");
-    let mut driver = world.driver(wizc::interp::eval::TEST_SEED, ExecutionProfile::default());
+    let mut driver = world.driver(wizc::interp::TEST_SEED, ExecutionProfile::default());
     let units: Vec<_> = compiled.modules.iter().map(ModuleData::unit).collect();
     let result = vm::run_main_with_driver(&compiled.checked, &units, launch, &mut driver);
     (

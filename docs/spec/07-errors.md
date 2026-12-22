@@ -368,8 +368,7 @@ function: `return 10` makes the body's value `10`, and a failing `try` makes it 
 so `supervise { try parse(n) }` is an `Ok` of that `Result`. The trace's `supervised` events
 carry the failed incarnation number and the restart count.
 
-`supervise` runs on the bytecode VM and as native code. The tree-walking interpreter refuses
-it with the same structured-concurrency error as `scope`.
+`supervise` runs on the bytecode VM and as native code.
 
 ## `panic` and `assert`
 

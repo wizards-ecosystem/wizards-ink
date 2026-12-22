@@ -54,11 +54,7 @@ fn closes(trace: &[wizexec::runtime::EffectEvent]) -> usize {
         .count()
 }
 
-fn host(source: &str, use_vm: bool, profile: ExecutionProfile) -> Run {
-    host_with(source, use_vm, profile, Vec::new())
-}
-
-fn host_with(source: &str, use_vm: bool, profile: ExecutionProfile, args: Vec<String>) -> Run {
+fn host(source: &str, profile: ExecutionProfile) -> Run {
     let source = source.to_owned();
     std::thread::spawn(move || {
         let (modules, checked) = checked(&source);
@@ -66,11 +62,13 @@ fn host_with(source: &str, use_vm: bool, profile: ExecutionProfile, args: Vec<St
         let launch = Launch::unflagged(&checked, &units).unwrap();
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
-        let mut driver = ProductionDriver::new(args, 7, &mut stdout, &mut stderr).traced();
-        let outcome = if use_vm {
-            vm::run_main_with_profile(&checked, &units, &launch, &mut driver, profile)
+        let mut driver = ProductionDriver::new(Vec::new(), 7, &mut stdout, &mut stderr).traced();
+        let outcome =
+            vm::run_main_with_profile(&checked, &units, &launch, &mut driver, profile);
+            let loaded = wizgen::load(&program, &record).unwrap();
+            loaded.run(&mut driver)
         } else {
-            interp::run_main_with_profile(&checked, &units, &launch, &mut driver, profile)
+            vm::run_main_with_profile(&checked, &units, &launch, &mut driver, profile)
         };
         let (closes, open) = (closes(driver.effect_trace()), driver.open_files());
         drop(driver);
@@ -127,50 +125,28 @@ fn assert_owner_only(path: &Path) {
 
 #[test]
 fn files_open_read_write_lock_move_and_close_on_the_real_host() {
-    let roots = [scratch("operations-tree"), scratch("operations-vm")];
-    let runs = [false, true].map(|use_vm| {
-        let root = &roots[usize::from(use_vm)];
-        host(
-            &OPERATIONS.replace("ROOT", &text(root)),
-            use_vm,
-            ExecutionProfile::default(),
-        )
-    });
-    assert_eq!(runs[0].stdout, runs[1].stdout, "the backends disagreed");
-    let run = &runs[1];
+    let root = scratch("operations");
+    let run = host(
+        &OPERATIONS.replace("ROOT", &text(&root)),
+        ExecutionProfile::default(),
+    );
     assert_eq!(run.failure, None);
     assert_eq!(
         run.stdout,
         "wrote 11\nfirst 5\nrest 7\neof 0\nlock true false\nmoved true false\nlisted b.txt,deeper\nprivate ok\nstat 12 File\ngone false\n"
     );
     assert_eq!((run.open, run.closes), (0, 6));
-    for root in &roots {
-        assert_owner_only(&root.join("private.key"));
-    }
-    for root in roots {
-        let _ = std::fs::remove_dir_all(root);
-    }
+    assert_owner_only(&root.join("private.key"));
+    let _ = std::fs::remove_dir_all(root);
 }
 
 const OPEN: &str = include_str!("fixtures/embedded/programs/host_files/open-01.wzi");
 
-fn lifetime(name: &str, body: &str, profile: ExecutionProfile, vm_only: bool) -> Run {
+fn lifetime(name: &str, body: &str, profile: ExecutionProfile) -> Run {
     let root = scratch(name);
     std::fs::write(root.join("in.txt"), "data").unwrap();
     let source = format!("{OPEN}{}", body.replace("ROOT", &text(&root)));
-    let run = if vm_only {
-        host(&source, true, profile)
-    } else {
-        let walked = host(&source, false, profile);
-        let compiled = host(&source, true, profile);
-        assert_eq!(walked.failure, compiled.failure, "{name}");
-        assert_eq!(
-            (walked.closes, walked.open),
-            (compiled.closes, compiled.open),
-            "{name}"
-        );
-        compiled
-    };
+    let run = host(&source, profile);
     let _ = std::fs::remove_dir_all(root);
     run
 }
@@ -196,14 +172,13 @@ fn a_live_file_closes_once_however_the_function_ends() {
     .validate()
     .unwrap();
     let default = ExecutionProfile::default();
-    let cases: [(&str, &str, ExecutionProfile, bool, Ending); 6] = [
+    let cases: [(&str, &str, ExecutionProfile, Ending); 6] = [
         (
             "normal",
             include_str!(
                 "fixtures/embedded/programs/host_files/a_live_file_closes_once_when_the_function_returns-01.wzi"
             ),
             default,
-            false,
             |run| {
                 run.failure.is_none()
                     && run.stdout
@@ -217,7 +192,6 @@ fn a_live_file_closes_once_however_the_function_ends() {
                 "fixtures/embedded/programs/host_files/a_live_file_closes_once_when_try_fails-01.wzi"
             ),
             default,
-            false,
             |run| {
                 run.failure.is_none()
                     && run.stdout
@@ -231,7 +205,6 @@ fn a_live_file_closes_once_however_the_function_ends() {
                 "fixtures/embedded/programs/host_files/a_live_file_closes_once_on_a_panic-01.wzi"
             ),
             default,
-            false,
             |run| failed_with(run, "boom"),
         ),
         (
@@ -240,7 +213,6 @@ fn a_live_file_closes_once_however_the_function_ends() {
                 "fixtures/embedded/programs/host_files/a_live_file_closes_once_when_the_program_exits-01.wzi"
             ),
             default,
-            false,
             |run| run.code == 3,
         ),
         (
@@ -249,7 +221,6 @@ fn a_live_file_closes_once_however_the_function_ends() {
                 "fixtures/embedded/programs/host_files/a_live_file_closes_once_at_the_resource_limit-01.wzi"
             ),
             limited,
-            false,
             |run| run.failure.is_some(),
         ),
         (
@@ -258,12 +229,11 @@ fn a_live_file_closes_once_however_the_function_ends() {
                 "fixtures/embedded/programs/host_files/a_live_file_closes_once_when_its_task_is_cancelled-01.wzi"
             ),
             default,
-            true,
             |run| failed_with(run, "sibling failed"),
         ),
     ];
-    for (name, body, profile, vm_only, ended) in cases {
-        let run = lifetime(name, body, profile, vm_only);
+    for (name, body, profile, ended) in cases {
+        let run = lifetime(name, body, profile);
         assert!(ended(&run), "{name}: {:?} {}", run.failure, run.stdout);
         closed_once(&run, name);
     }
@@ -288,7 +258,6 @@ fn main(caps: Caps) uses fs.read, io {
 "#;
     let run = host(
         &source.replace("ROOT", &text(&root)),
-        true,
         ExecutionProfile::default(),
     );
     assert_eq!((run.failure, run.stdout.as_str()), (None, "Link File\n"));

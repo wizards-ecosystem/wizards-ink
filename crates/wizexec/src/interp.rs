@@ -7,7 +7,7 @@ pub mod value;
 
 use std::fmt;
 
-use wizir::ids::{ConstId, ModuleId, Site};
+use wizir::ids::{ConstId, ModuleId};
 use wizir::span::Span;
 
 use crate::execution::{ConfigurationError, FailureCause, ResourceLimit};
@@ -18,12 +18,6 @@ pub trait LoadedModule {
     fn path(&self) -> &str;
     fn source(&self) -> &str;
 }
-
-/// What the tree-walker says when it meets something only the VM implements.
-pub const VM_ONLY: &str = "structured concurrency needs the bytecode VM";
-pub const COMPONENT_VM_ONLY: &str = "a component runs only on the bytecode VM";
-pub const NATIVE_VM_ONLY: &str = "a native binding runs only on the bytecode VM";
-pub const DOMAIN_VM_ONLY: &str = "a graph domain's slots are reached only on the bytecode VM";
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum ExecutionError {
@@ -146,8 +140,6 @@ pub struct Panic {
     pub suppressed: Vec<Self>,
     pub unwind_module: ModuleId,
     pub unwind_span: Span,
-    /// The node the tree-walker's current frame fails at; the bytecode machine plans by instruction instead.
-    pub unwind_site: Option<Site>,
 }
 
 impl Panic {
@@ -230,7 +222,6 @@ impl Panic {
             suppressed: Vec::new(),
             unwind_module: module,
             unwind_span: span,
-            unwind_site: None,
         }
     }
 

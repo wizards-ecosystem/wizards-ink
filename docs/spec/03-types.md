@@ -452,7 +452,7 @@ callables. It is never a partially specialized value, and supplying only some ar
 an error. `List<T>()`, `Map<K, V>()`, `Set<T>()`, `Deque<T>()`, and `Heap<T>()` are
 ordinary zero-argument uses of that form.
 
-The parser, formatter, checker, tree walker, and VM implement this one call form. The five
+The parser, formatter, checker and both engines implement this one call form. The five
 collection names are ordinary generic builtins; the expression grammar does not recognize
 them specially.
 

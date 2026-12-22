@@ -116,3 +116,11 @@ the engine, the oracle and the law is wrong.
 The oracle cannot keep its coverage without importing an engine's tables or values, or it becomes too
 slow to run in the commit tier at the sample this record sets; either reopens how it is built, not
 whether the engines answer to Core.
+
+**Amended 2026-12-22 (decision, the tree walker).** The oracle covers what this record asked of it before the tree walker could go, and the walker is deleted.
+
+- The primitive relation: the oracle runs every builtin and every capability operation except the one that gives a `test` block its authority, which no `run` program can reach.
+- Interfaces: calls through a bound and through a conformance run on the oracle.
+- Full failure rendering: a judged program must produce the VM's standard output, standard error and exit code, so its stack, its suppressed causes and a hole's message are compared.
+
+The full sweep judges 540 of the 551 `run` programs, all 540 agree with the VM (`tested`), and it fails below that number. The other 11 are 10 solution modules under `generated/problems/`, which have no `main`, and one program whose string passes the guest memory budget. That budget is an engine's limit and not a rule of Core, so the VM and native code are compared on that program instead. The generated differential also runs every program it makes on the oracle, where the walker used to be a party.

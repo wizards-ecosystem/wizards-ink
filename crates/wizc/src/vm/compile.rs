@@ -1,5 +1,5 @@
 //! Typed AST to bytecode: a checker slot is a register, and temporaries stack above the slots.
-//! Evaluation order is the tree-walker's: receiver, arguments in source order, defaults in parameter order.
+//! Evaluation order: receiver, arguments in source order, defaults in parameter order.
 
 mod bodies;
 mod call_plans;
@@ -898,7 +898,7 @@ fn new_compiler<'checked>(
     units: &'checked [ModuleUnit<'checked>],
 ) -> Compiler<'checked> {
     let mut types = Types::default();
-    let world = crate::interp::compiled_world(&checked.world, Vec::new(), Vec::new(), &mut types);
+    let world = crate::interp::compiled_world(&checked.world, &mut types);
     let conformances = conformances(checked, &mut types);
     let conformance_slots = wizir::code::conformance_slots(&conformances);
     Compiler {

@@ -402,9 +402,7 @@ string is an immortal node published once per process into the literal root, whi
 it until the process exits. Every machine on every host thread that loads the same text
 shares that node, and a machine keeps the handle in a literal slot, so a repeated load
 neither consults the root nor writes a count. The root grows with the distinct literal
-texts the process has executed and never shrinks. Dynamic strings remain counted. Immortal
-literals belong to the VM backend: the tree-walking reference interpreter builds literal
-text as counted strings. Last-owner destruction walks payloads iteratively, and large
+texts the process has executed and never shrinks. Dynamic strings remain counted. Last-owner destruction walks payloads iteratively, and large
 drops move to a per-task queue drained in 256-value scheduler batches. Runtime
 counters cover every allocation/free, retain/release, COW clone, reuse, immortal hit, and
 deferred-queue level.
@@ -460,8 +458,7 @@ What an operation means is fixed by value semantics; what it costs is the engine
 business, and the two are stated separately. The semantic column is `specified` here for
 every engine: the complexity a program may plan around. The optimization column is what
 the current engine `implemented`, which may improve without any program changing meaning.
-Costs are for the VM and the native tier; the tree walker is a test-only reference
-and makes no cost claim.
+Costs are for the VM and the native tier.
 
 | Operation | Semantic complexity | Current optimization |
 | --- | --- | --- |

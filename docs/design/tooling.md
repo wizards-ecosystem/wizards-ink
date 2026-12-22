@@ -451,12 +451,11 @@ create host-operation intervals; actual scheduling transitions have their own ev
 
 The VM exposes these categories, and the CLI runs the VM. Native code reports only
 foreign calls. Separations are recorded only while the observed machine executes an
-instruction; another VM or tree walker on the same thread, even one running inside an observed host
-callback, contributes none. Under the test-only library route, the tree walker reports host callbacks and lists scheduling, waits, cancellation and copy-on-write separations as
-unsupported. Its ordinary refusal of concurrent programs remains.
+instruction; another VM on the same thread, even one running inside an observed host
+callback, contributes none.
 A native or component call is recorded as `foreignBegin` and `foreignEnd` with its boundary
 (`native`, `component`, or `dirty` for each entry a callback makes under it), and the driver's
-answer to a native call is a `native` host interval. The tree walker reports them unsupported.
+answer to a native call is a `native` host interval.
 
 CLI reports use a monotonic observation clock independent of the guest clock and
 effect trace. Their durations include instrumentation overhead and describe this run.
@@ -654,8 +653,8 @@ therefore turn an older local into a shared cell without changing or replaying i
 a panic cannot leak assignments through that cell. `Task` and `Channel` values keep their
 language-level identity across entries; effects already performed through an identity (like
 printed output) are observable effects, not state the prompt pretends to roll back. Saving
-`:source` removes the incremental boundary, and that file remains in the ordinary
-tree-walker/VM differential gate. A persisted closure names its source owner and ordinal, not
+`:source` removes the incremental boundary, and that file remains an ordinary
+program for the comparison of the two engines. A persisted closure names its source owner and ordinal, not
 an arena expression index or dense bytecode body index: appending a declaration may renumber
 both compiler representations without changing which closure value the session already holds.
 A persisted named function uses the same stable module-and-source-item identity. Dense `FnId`s

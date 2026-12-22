@@ -198,8 +198,7 @@ binding.
 
 **Backends.** A body that calls native code runs on the bytecode VM and as native code. A standalone
 executable opens a locked library on the GNU Linux runtime, and the static musl linker refuses a
-launch that opens one. The portable image refuses the primitives as builtins outside its runtime, and
-the tree walker panics with "a native binding runs only on the bytecode VM".
+launch that opens one. The portable image refuses the primitives as builtins outside its runtime.
 
 **Callers.** "C calling a Wizzy export" is this: a C library invoking a Wizzy callable through a
 thunk during a binding call, the only form that exists before G-109; `cb_export` is its acceptance

@@ -1,5 +1,4 @@
-//! One program launched on the tree walker, the VM, and the VM with the native
-//! tier, on the deterministic simulation driver.
+//! One program's modules, checked, for a test that runs them on more than one engine.
 
 use wizc::{interp, project};
 
