@@ -20,7 +20,7 @@ fn allocation_only_adapter_runs_the_compiler_fixture() {
         &checked,
         &units,
         Vec::new(),
-        wizc::interp::eval::TEST_SEED,
+        wizc::interp::TEST_SEED,
         &mut expected,
     )
     .unwrap();

@@ -1,15 +1,15 @@
-//! A relation held over the generated corpus: each program and its rewrite run on the tree walker,
-//! the VM and the VM with native code, and every backend must answer the same for both.
+//! A relation held over the generated corpus: each program and its rewrite run on the VM and as native
+//! code, and each engine must answer the same for both.
 
 pub(super) mod transform;
 
 use std::fmt::Debug;
 
-#[cfg(target_family = "wasm")]
-use crate::generated::outcome;
 #[cfg(not(target_family = "wasm"))]
-use crate::generated::{NativeObserved, NativeRan, every_outcome};
-use crate::generated::{Piece, Ran, Rng, SEEDS, assemble, first_line, per_seed, program};
+use crate::generated::{NativeObserved, NativeRan as Observed, native_outcome as observation};
+use crate::generated::{Piece, Rng, SEEDS, assemble, first_line, per_seed, program};
+#[cfg(target_family = "wasm")]
+use crate::generated::{Ran as Observed, outcome as observation};
 use crate::shrink;
 
 use transform::Target;
@@ -56,44 +56,28 @@ impl Relation {
     }
 }
 
-#[derive(Debug)]
-pub(super) struct Observed {
-    ran: Ran,
-    #[cfg(not(target_family = "wasm"))]
-    native: NativeRan,
-}
-
 /// The panic compares by message because a rewrite moves the code it names; a generated program never calls `exit`, so exit status is 0 exactly when it does not panic.
-pub(super) fn agrees(before: &Ran, after: &Ran) -> bool {
-    let same = |before: &(String, String), after: &(String, String)| {
-        before.0 == after.0 && first_line(&before.1) == first_line(&after.1)
-    };
-    same(&before.0, &after.0) && same(&before.1, &after.1)
-}
-
 #[cfg(not(target_family = "wasm"))]
-fn native_agrees(before: &NativeRan, after: &NativeRan) -> bool {
+fn same(before: &Observed, after: &Observed) -> bool {
     let same = |before: &NativeObserved, after: &NativeObserved| {
         before.0 == after.0 && before.1 == after.1 && first_line(&before.2) == first_line(&after.2)
     };
     same(&before.0, &after.0) && same(&before.1, &after.1)
 }
 
-fn observation(source: &str) -> Result<Observed, String> {
-    #[cfg(not(target_family = "wasm"))]
-    {
-        let (ran, native) = every_outcome(source)?;
-        Ok(Observed { ran, native })
-    }
-    #[cfg(target_family = "wasm")]
-    outcome(source).map(|ran| Observed { ran })
+#[cfg(target_family = "wasm")]
+fn same(before: &Observed, after: &Observed) -> bool {
+    before.0 == after.0 && first_line(&before.1) == first_line(&after.1)
 }
 
-fn same(before: &Observed, after: &Observed) -> bool {
-    let same = agrees(&before.ran, &after.ran);
-    #[cfg(not(target_family = "wasm"))]
-    let same = same && native_agrees(&before.native, &after.native);
-    same
+#[cfg(not(target_family = "wasm"))]
+fn trapped(observed: &Observed) -> bool {
+    !observed.0.2.is_empty()
+}
+
+#[cfg(target_family = "wasm")]
+fn trapped(observed: &Observed) -> bool {
+    !observed.1.is_empty()
 }
 
 fn rewrite() -> Rewrite<'static> {
@@ -170,7 +154,7 @@ pub(super) fn holds(relation: Relation, cases: usize) {
     }
     let trapped = observed
         .iter()
-        .filter(|[before, _]| !before.ran.0.1.is_empty())
+        .filter(|[before, _]| trapped(before))
         .count();
     assert!(
         trapped > 10,

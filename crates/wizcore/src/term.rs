@@ -455,6 +455,7 @@ pub enum Prim {
     Monotonic,
     Now,
     RandomInt,
+    RandomFloat,
     /// A capability narrowed from the root.
     Mint(Mint),
     /// An ambient primitive called through the capability that holds its effect, its first argument.
@@ -576,6 +577,7 @@ pub enum Held {
     Monotonic,
     Now,
     RandomInt,
+    RandomFloat,
 }
 
 impl Held {
@@ -594,6 +596,7 @@ impl Held {
             Self::Monotonic => Prim::Monotonic,
             Self::Now => Prim::Now,
             Self::RandomInt => Prim::RandomInt,
+            Self::RandomFloat => Prim::RandomFloat,
         }
     }
 
@@ -601,7 +604,7 @@ impl Held {
     pub fn holder(self) -> Mint {
         match self {
             Self::Sleep | Self::Monotonic | Self::Now => Mint::Clock,
-            Self::RandomInt => Mint::Source,
+            Self::RandomInt | Self::RandomFloat => Mint::Source,
             _ => Mint::Console,
         }
     }

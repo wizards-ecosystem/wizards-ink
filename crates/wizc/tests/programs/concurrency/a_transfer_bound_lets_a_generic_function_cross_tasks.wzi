@@ -1,0 +1,55 @@
+// run
+// rules: S-SPAWN, R-SPAWN, R-JOIN, R-SEND, R-RECEIVE
+struct Reading {
+    sensor: String
+    value: Int
+}
+
+resource Ticket {
+    name: String
+}
+
+fn close(ticket: Ticket) uses io {
+    match ticket {
+        Ticket(name: name) => print("closed {name}")
+    }
+}
+
+fn returned<resource T: Transfer>(value: T) -> T {
+    value
+}
+
+fn through_a_task<resource T: Transfer>(value: T) -> T {
+    scope {
+        let task = spawn returned(value)
+        task.join()
+    }
+}
+
+fn send_all<T: Transfer>(messages: Channel<T>, values: List<T>) {
+    for value in values {
+        messages.send(value)
+    }
+    messages.close()
+}
+
+fn through_a_channel<T: Transfer>(values: List<T>) -> List<T> {
+    let messages: Channel<T> = channel(1)
+    var received = List<T>()
+    scope {
+        let _ = spawn send_all(messages, values)
+        while let Some(value) = messages.receive() {
+            received.push(value)
+        }
+    }
+    received
+}
+
+fn main() uses io {
+    let reading = through_a_task(Reading(sensor: "north", value: 7))
+    print("{reading.sensor} {reading.value}")
+    let ticket = through_a_task(Ticket(name: "ticket"))
+    print("{ticket.name} came back")
+    let letters = through_a_channel(["a", "b", "c"])
+    print("{letters}")
+}

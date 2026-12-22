@@ -1037,8 +1037,46 @@ fn active_dependencies(file: PackageFile, all: List<Int>, target: String?) -> Li
     active
 }
 
-/// Read the tree once. The manifest, foreign facts and modules all come from
-/// these bytes, including when two imports reach the same cached release.
+/// The program of a tree held in memory, over the packages `pins` names, each with its own tree.
+pub fn tree_program(
+    shown: String,
+    package: PackageFile,
+    files: List<TreeFile>,
+    pins: List<(Pin, List<TreeFile>)>,
+    standard: fs.Dir,
+    toolchain: Toolchain,
+    names: world.Names,
+) -> Result<Loaded, LoadError>
+    uses fs.read
+{
+    var members = List<Member>()
+    for (pin, tree) in pins {
+        members.push(try read_member(shown, package, pin, tree, toolchain, names))
+    }
+    members.sort_by_key(fn(member) { (member.name, member.version) })
+    let (roots, edges) = try verify(package, members)
+    let graph = describe(package, Resolution(members, roots, edges), None, None)
+    var modules = List<Module>()
+    for (name, text) in try sources(files, shown) {
+        if is_source(name) {
+            modules.push(
+                Module(
+                    key: ModuleKey(package: "", name: stem(name)),
+                    path: tool_paths.under(tool_paths.under(shown, "src"), name),
+                    outlined: outlined_at(text, names, Some(package.level)),
+                ),
+            )
+        }
+    }
+    if modules.len() == 0 {
+        return Err(no_sources(shown))
+    }
+    var request = query_accounting.new(query_accounting.v1)
+    var loaded = try ordinary_modules(modules, Some(graph), standard, names, &request)
+    try complete_standard(standard, &loaded, &request)
+    Ok(loaded)
+}
+
 fn locked_member(
     root: Root,
     package: PackageFile,
@@ -1048,14 +1086,14 @@ fn locked_member(
 ) -> Result<Member, LoadError>
     uses fs.read
 {
-    let (relative, source, registry, folder, directory) = match row.source {
+    let (relative, folder, directory) = match row.source {
         lock.Source.Path(path) => {
             if path_of(package, row.name) != Some(path) {
                 let why = "the path dependency `{row.name}` changed since it was locked"
                 return Err(stale(why))
             }
             let opened = root.paths[path] ?? Err(cannot_read(path, "permission denied"))
-            (path, "path:{path}", "", try opened, ".")
+            (path, try opened, ".")
         }
         lock.Source.Registry(name) => {
             if name == "" {
@@ -1067,11 +1105,28 @@ fn locked_member(
                     "the artifact is not cached: run without `--offline` once, with its registry reachable"
                 return Err(manifest.refusal("not-cached", cache, None, why))
             }
-            (cache, "registry:{name}", name, root.folder, cache)
+            (cache, root.folder, cache)
         }
     }
     let files = try package_tree(folder, directory, relative)
-    let shown = tool_paths.under(tool_paths.under(root.shown, relative), "src")
+    read_member(root.shown, package, row, files, toolchain, names)
+}
+
+/// The manifest, foreign facts and modules of a dependency all come from the one read of its
+/// tree, including when two imports reach the same cached release.
+fn read_member(
+    place: String,
+    package: PackageFile,
+    row: Pin,
+    files: List<TreeFile>,
+    toolchain: Toolchain,
+    names: world.Names,
+) -> Result<Member, LoadError> {
+    let (relative, source, registry) = match row.source {
+        lock.Source.Path(path) => (path, "path:{path}", "")
+        lock.Source.Registry(name) => (".wzi/cache/{row.tree}", "registry:{name}", name)
+    }
+    let shown = tool_paths.under(tool_paths.under(place, relative), "src")
     let matches = tree_digest(files) == row.tree
     if let lock.Source.Registry(name) = row.source {
         if !matches {
@@ -1097,20 +1152,12 @@ fn locked_member(
             }
         }
     }
-    let file = try member_file(files, relative, row.name, toolchain)
+    let wanted = match row.source {
+        lock.Source.Path(_) => None
+        lock.Source.Registry(_) => Some(row.version)
+    }
+    let file = try member_file(files, relative, row.name, wanted, toolchain)
     if !matches || file.version != row.version {
-        if let lock.Source.Registry(_) = row.source {
-            let why =
-                "the file says {file.name} {manifest.shown(file.version)}, but the dependency asked for {row.name} {manifest.shown(row.version)}"
-            return Err(
-                manifest.refusal(
-                    "package-identity-mismatch",
-                    "{relative}/wzi.toml",
-                    None,
-                    why,
-                ),
-            )
-        }
         let why = "the path dependency `{row.name}` changed since it was locked"
         return Err(stale(why))
     }
@@ -1939,12 +1986,13 @@ fn check_names(files: List<TreeFile>, label: String) -> Result<(), LoadError> {
     Ok(())
 }
 
-/// A dependency's package file from its tree, read as a dependency's and naming the package the
-/// lock asked for.
+/// A dependency's package file from its tree, read as a dependency's and naming the package asked
+/// for, at the version asked for.
 pub fn member_file(
     files: List<TreeFile>,
     label: String,
     name: String,
+    version: Version?,
     toolchain: Toolchain,
 ) -> Result<PackageFile, LoadError> {
     let path = "{label}/wzi.toml"
@@ -1958,9 +2006,13 @@ pub fn member_file(
                 }
             }
             let found = try manifest.read(path, text, false, toolchain)
-            if found.name != name {
+            if found.name != name || found.version != (version ?? found.version) {
+                let asked = match version {
+                    Some(wanted) => "{name} {manifest.shown(wanted)}"
+                    None => name
+                }
                 let why =
-                    "the file says {found.name} {manifest.shown(found.version)}, but the dependency asked for {name}"
+                    "the file says {found.name} {manifest.shown(found.version)}, but the dependency asked for {asked}"
                 return Err(manifest.refusal("package-identity-mismatch", path, None, why))
             }
             return Ok(found)

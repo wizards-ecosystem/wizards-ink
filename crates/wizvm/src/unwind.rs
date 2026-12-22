@@ -98,8 +98,10 @@ impl Vm<'_> {
     }
 
     pub(super) fn begin_unwind(&mut self, panic: Box<Panic>) {
-        for id in self.frames.iter().filter_map(|frame| frame.cache_const) {
-            self.consts.remember_panic(id, &panic);
+        if self.const_frames > 0 {
+            for id in self.frames.iter().filter_map(|frame| frame.cache_const) {
+                self.consts.remember_panic(id, &panic);
+            }
         }
         self.begin_termination(&panic);
         self.cancel_open_children(self.current);
@@ -413,11 +415,13 @@ impl Vm<'_> {
 
     /// An unstarted frame owns its parameters and its linear captures.
     fn entry_unwind_cursor(&mut self, site: Site) -> FrameUnwind {
-        let Some((base, count, body)) = self.frames.last_mut().and_then(|frame| {
+        // A close that never started is not closed again: its argument is cleaned by field.
+        let Some((base, count, body, closing)) = self.frames.last_mut().and_then(|frame| {
+            let closing = matches!(frame.ownership, CallOwnership::Cleanup);
             frame
                 .entry_params
                 .take()
-                .map(|count| (frame.base, count, frame.body))
+                .map(|count| (frame.base, count, frame.body, closing))
         }) else {
             return self.unwind_cursor(site);
         };
@@ -437,12 +441,16 @@ impl Vm<'_> {
             anchor,
             observations,
             vacancies: Vec::new(),
-            drops: parameter_drops(
-                &self.regs[base..base + count],
-                &self.program.body(body).params,
-            ),
+            drops: if closing {
+                Vec::new()
+            } else {
+                parameter_drops(
+                    &self.regs[base..base + count],
+                    &self.program.body(body).params,
+                )
+            },
             next: 0,
-            retiring: None,
+            retiring: closing.then_some(0),
             leaves,
             arg: 0,
         }

@@ -276,7 +276,7 @@ interface: the query answers a structured error naming the side.
 | `publicInterface` | `wzi interface` | Each `pub` item with the signature `wzi doc --json` renders (generic bounds and parameter defaults included), a function's declared `uses` ceiling and inferred `fip` clause, each `pub effect` as an item of kind `effect`, each public conformance as an item of kind `conform`, and every item's `def_hash`. |
 | `interfaceDiff` | `wzi interface-diff BASE FILE` | One verdict and, per changed item, the clause that moved (`item`, `signature`, `bounds`, `default`, `uses`, `fip`) and its direction. |
 | `diffCertificate` | `wzi diff-certificate BASE FILE` | A bound, never a proof: *this diff cannot perform effects outside {...}, and no public signature changed* (or how many did). The set is the inferred authority of every function that is new or changed: its `def_hash`, the declarations its calls resolve to, or its inferred authority differs, so rebinding an import changes the functions that call through it. A hole or unresolved call in one of them, or a parameter it forwards a call through, leaves the diff without a bound, and the sentence says which. |
-| `versionCheck` | none yet | `base`, `file`, the `previous` version and the `proposed` one: the diff when the bump is large enough, else the `error[mislabelled-version]` refusal with the changed items, the version required and the certificate sentence. |
+| `versionCheck` | none; `wzi publish` makes the check | `base`, `file`, the `previous` version and the `proposed` one: the diff when the bump is large enough, else the `error[mislabelled-version]` refusal with the changed items, the version required and the certificate sentence. |
 | `defHash` | `wzi def-hash` | The `sha256` of every declaration's canonical formatted text, private ones included, tagged `scheme = "fmt-1"`. |
 
 `def_hash` formats the declaration alone with the one canonical style, so reformatting
@@ -325,8 +325,9 @@ tuple per entry), a default argument that builds a value (at each call that omit
 value or grows storage: the built-in rows in `crates/wizir/src/language.toml` that say `allocates`. `wzi effects` and `wzi doc` show the
 clause beside the `uses` clause.
 
-`wzi publish` is built on another branch and will call `versionCheck` on the registry's previous release; until
-it lands nothing refuses a mislabelled bump but the query. The check is `wizc::api::check_version_bump_with_request`.
+`wzi publish` makes the same check, `wizc::api::check_version_bump_with_request`, against the greatest version
+below the new one that the registry lists, and refuses with the same `error[mislabelled-version]`
+([chapter 14](../spec/14-packages.md#a-release-is-held-to-the-one-before-it)).
 
 ## Prefix typability
 
@@ -451,12 +452,11 @@ create host-operation intervals; actual scheduling transitions have their own ev
 
 The VM exposes these categories, and the CLI runs the VM. Native code reports only
 foreign calls. Separations are recorded only while the observed machine executes an
-instruction; another VM or tree walker on the same thread, even one running inside an observed host
-callback, contributes none. Under the test-only library route, the tree walker reports host callbacks and lists scheduling, waits, cancellation and copy-on-write separations as
-unsupported. Its ordinary refusal of concurrent programs remains.
+instruction; another VM on the same thread, even one running inside an observed host
+callback, contributes none.
 A native or component call is recorded as `foreignBegin` and `foreignEnd` with its boundary
 (`native`, `component`, or `dirty` for each entry a callback makes under it), and the driver's
-answer to a native call is a `native` host interval. The tree walker reports them unsupported.
+answer to a native call is a `native` host interval.
 
 CLI reports use a monotonic observation clock independent of the guest clock and
 effect trace. Their durations include instrumentation overhead and describe this run.
@@ -654,8 +654,8 @@ therefore turn an older local into a shared cell without changing or replaying i
 a panic cannot leak assignments through that cell. `Task` and `Channel` values keep their
 language-level identity across entries; effects already performed through an identity (like
 printed output) are observable effects, not state the prompt pretends to roll back. Saving
-`:source` removes the incremental boundary, and that file remains in the ordinary
-tree-walker/VM differential gate. A persisted closure names its source owner and ordinal, not
+`:source` removes the incremental boundary, and that file remains an ordinary
+program for the comparison of the two engines. A persisted closure names its source owner and ordinal, not
 an arena expression index or dense bytecode body index: appending a declaration may renumber
 both compiler representations without changing which closure value the session already holds.
 A persisted named function uses the same stable module-and-source-item identity. Dense `FnId`s

@@ -126,6 +126,7 @@ fn cause(program: &Program, executable: &Executable, failure: &Failure) -> (Stri
         | Cause::Entry(_)
         | Cause::Panic(_)
         | Cause::Trap(_)
+        | Cause::Postponed
         | Cause::Memory(Refused::Exhausted) => FailureCause::Panic,
     };
     (text, kind)

@@ -1,22 +1,15 @@
-pub mod eval;
-
-use crate::authority::CheckedLaunch;
-use std::io::Write;
-
 use crate::ast;
 use crate::check::Checked;
 use crate::check::world::World;
-use wizexec::authority::Launch;
-use wizexec::execution::ExecutionProfile;
-use wizir::ids::{BuiltinId, ModuleId};
+use wizir::ids::ModuleId;
 use wizir::span::Span;
 
-use eval::{Interp, Signal};
-use wizexec::interp::report::{Locate, entry_args, finished, main_outcome, position, render_with};
+use wizexec::interp::report::{Locate, position, render_with};
 use wizexec::interp::{ExecutionError, Panic, RunOutcome};
-use wizir::run_world::{
-    BuiltinDeclaration, Locations, RunDomains, RunEnum, RunFn, RunStruct, RunWorld,
-};
+use wizir::run_world::{Locations, RunDomains, RunEnum, RunFn, RunStruct, RunWorld};
+
+/// The seed a test runs on ([ADR-0030]).
+pub const TEST_SEED: u64 = 0x5EED_0000_0000_0001;
 
 /// One loaded module: name, on-disk path, source, and lowered AST.
 #[derive(Debug)]
@@ -56,22 +49,6 @@ impl<'source> ModuleUnit<'source> {
 
 pub use wizvm::testing::{TestOutcome, TestRun};
 
-/// The entry module's `fn main()`, with guest stdout on `out` and `seed` fixing every `std.random` draw ([ADR-0030]).
-pub fn run_main(
-    checked: &Checked,
-    units: &[ModuleUnit<'_>],
-    args: Vec<String>,
-    seed: u64,
-    out: &mut dyn Write,
-) -> Result<(), String> {
-    let mut stderr = Vec::new();
-    let launch = Launch::unflagged(checked, units).map_err(|error| format!("error: {error}"))?;
-    let mut driver = wizexec::runtime::ProductionDriver::new(args, seed, out, &mut stderr);
-    let outcome = run_main_with_driver(checked, units, &launch, &mut driver);
-    drop(driver);
-    production_result(outcome, &stderr)
-}
-
 pub(super) fn production_result(outcome: RunOutcome, stderr: &[u8]) -> Result<(), String> {
     match (outcome.code, outcome.entry_error, outcome.failure) {
         (0, None, None) => Ok(()),
@@ -80,59 +57,6 @@ pub(super) fn production_result(outcome: RunOutcome, stderr: &[u8]) -> Result<()
         (_, None, None) if !stderr.is_empty() => Err(String::from_utf8_lossy(stderr).into_owned()),
         (code, None, None) => Err(format!("process exited with code {code}")),
     }
-}
-
-pub fn run_main_with_driver(
-    checked: &Checked,
-    units: &[ModuleUnit<'_>],
-    launch: &Launch,
-    driver: &mut dyn wizexec::runtime::RuntimeDriver,
-) -> RunOutcome {
-    run_main_with_profile(checked, units, launch, driver, ExecutionProfile::default())
-}
-
-pub fn run_main_with_profile(
-    checked: &Checked,
-    units: &[ModuleUnit<'_>],
-    launch: &Launch,
-    driver: &mut dyn wizexec::runtime::RuntimeDriver,
-    profile: ExecutionProfile,
-) -> RunOutcome {
-    if let Err(error) = validate_execution(checked, units) {
-        return finished(driver, RunOutcome::failed(format!("error: {error}")));
-    }
-    let entry = checked.entry;
-    let Some(main) = checked.main_entry() else {
-        return finished(
-            driver,
-            RunOutcome::failed(format!(
-                "error: `{}` has no `fn main()`",
-                unit_of(units, entry).path
-            )),
-        );
-    };
-    let result = Interp::with_profile(checked, units, driver, profile).map(|mut interp| {
-        let args = entry_args(main, launch);
-        interp.call_named_fn_with(main.function, args)
-    });
-    let result = match result {
-        Ok(result) => result,
-        Err(ExecutionError::Configuration(error)) => {
-            return finished(driver, RunOutcome::configuration_refusal(error));
-        }
-        Err(_) => unreachable!("the interpreter constructor only validates the driver profile"),
-    }
-    .map_err(|signal| match *signal {
-        Signal::Panic(panic) => Box::new(panic),
-        _ => unreachable!("only panics escape a top-level call"),
-    });
-    main_outcome(
-        result,
-        &run_world(&checked.world),
-        &Units(units),
-        driver,
-        main.function,
-    )
 }
 
 pub(super) fn validate_execution(
@@ -238,29 +162,9 @@ pub(crate) fn locations(units: &[ModuleUnit<'_>], entry: usize) -> Locations {
     )
 }
 
-/// The world for code whose builtin ids are the world's.
-pub(crate) fn run_world(world: &World) -> RunWorld {
-    compiled_world(
-        world,
-        (0..world.builtins.len() as u32)
-            .map(|index| BuiltinDeclaration {
-                id: BuiltinId(index),
-                row: world.builtin(BuiltinId(index)).written,
-            })
-            .collect(),
-        world.fns.iter().map(run_fn).collect(),
-        &mut wizir::code::Types::default(),
-    )
-}
-
-/// The world of a compiled program: its builtins and its functions, each a checked function, and
-/// each declaration's field types in `types`.
-pub(crate) fn compiled_world(
-    world: &World,
-    builtins: Vec<BuiltinDeclaration>,
-    fns: Vec<RunFn>,
-    types: &mut wizir::code::Types,
-) -> RunWorld {
+/// The world of a compiled program, each declaration's field types in `types`; the compiler adds its
+/// builtins and functions as it reaches them.
+pub(crate) fn compiled_world(world: &World, types: &mut wizir::code::Types) -> RunWorld {
     let mut declared = |ty: &crate::check::types::Ty| crate::vm::intern_type(types, ty);
     let mut run = RunWorld {
         modules: world
@@ -294,8 +198,8 @@ pub(crate) fn compiled_world(
                 labels: info.labels.clone(),
             })
             .collect(),
-        fns,
-        builtins,
+        fns: Vec::new(),
+        builtins: Vec::new(),
         range: world.range,
         caps: world.caps,
         utf8_error: world.utf8_error,

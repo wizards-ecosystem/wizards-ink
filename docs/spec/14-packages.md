@@ -62,7 +62,10 @@ inferred = "deny"
   leading zeros and no prerelease.
 - `level` names the language level the package's modules are read at
   ([ADR-0217](../decisions/0217-a-package-names-its-language-level-and-a-minimum-toolchain.md)). Absent, it is
-  the first level, `2026`. A level this toolchain does not read is `unsupported-level`, naming the level, the
+  the first level, `2026`. A level holds every form and every `prelude` and `std` declaration that compiles at
+  it ([ADR-0122](../decisions/0122-the-freeze-covers-what-compiles.md)); `2026` therefore holds the graph
+  domains `Arena`, `Handle`, `Graph` and `Link` with their operations, and an incompatible change to them is
+  owed the same supported migration as any other. A level this toolchain does not read is `unsupported-level`, naming the level, the
   toolchain and the levels it reads. `toolchain` is the oldest release that builds the package, written as a
   version is; a newer toolchain builds it, and an older one is `toolchain-too-old`, naming both releases. Both
   refusals come before anything compiles, for the root and every dependency. `wzi new` writes both keys.
@@ -382,10 +385,49 @@ the holder's process id and start time. A writer that finds it waits for one sec
 with no lock listed, is `cannot-write`. Each writer stages the index in a file of its own, so concurrent
 publishes keep every row, and two names that read alike cannot both land.
 
-A publish makes every refusal (`version-exists`, `confusable-name`, an invalid package, a signing refusal) before
+A publish makes every refusal (`version-exists`, `confusable-name`, `mislabelled-version`, an invalid package, a signing refusal) before
 it writes anything: it then places the artifact, then any new owner list, and writes the version row last,
 creating the entry's directory with it. A refused publish leaves the registry as it was, and a publish that stops
 leaves no row naming a tree the registry lacks.
+
+### A release is held to the one before it
+
+`wzi publish` compares the public interface of the new release with that of the release before it, the greatest
+version below its own that the registry lists, and refuses a version smaller than the difference needs
+([ADR-0034](../decisions/0034-effect-versioning.md),
+[ADR-0193](../decisions/0193-interface-queries-carry-every-public-clause.md)):
+
+```text
+error[mislabelled-version]: 1.2.4 over 1.2.3 widens a public clause
+  pub fn load: uses fs.read -> uses fs.read, net     clause-breaking{effect}
+  required: a new major version (2.0.0)
+  certificate: this diff cannot perform effects outside {fs.read, net}, and one public signature changed
+```
+
+A widened `uses` ceiling or a broken signature needs a new major, `0.x` included; a new public item needs a new
+minor; anything else is a patch. The cases at the edges:
+
+- With no version below it, a release has nothing to be held to. That is a first release, or one older than every
+  release listed.
+- A new major satisfies every difference, so nothing is compared and neither release has to check.
+- A yanked release still counts as the one before. A lock that names it still builds and moves from it to the next,
+  and a yank can be undone.
+- A release on an older line, `1.2.5` after `1.3.0` and `2.0.0`, is compared with `1.2.4`. The later releases were
+  compared when they were published and are not compared again.
+- Each release is read at its own language level, with its requirements resolved in the registry it is published
+  to, whichever registry its package file names, and with yanked versions allowed: nothing is installed.
+- When either release cannot be read this way, because it has error diagnostics, a language level this toolchain
+  does not read, or a requirement this registry lacks, the difference is unknown and the publish is refused as
+  `incomparable-release`. Only a new major can follow. A published package file names a requirement's registry but
+  not where that registry is, because `[registries]` belongs to a root package. So a requirement held only in
+  another registry is one this registry lacks, and the refusal says to publish it here first.
+- Publishing the same contents again under a listed version changes nothing and compares nothing.
+
+The comparison runs before the registry lock is taken, because no lock is held across compiler work. Under the lock
+the publish checks again that the package is the tree that was compared and that the same release is still the one
+before it, and stops with `registry-changed` otherwise.
+
+A behaviour change that leaves the interface alone passes, and no version number says otherwise.
 
 ## Integrity and provenance
 
