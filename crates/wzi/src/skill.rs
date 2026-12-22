@@ -4,9 +4,9 @@ use std::process::ExitCode;
 
 use wizexec::io::io_reason;
 
-use super::console::{self, out, outln};
-use super::transaction::{InstallChange, commit_installs, inspect_install};
 use super::{Failure, Format, fail};
+use wizhost::console::{self, out, outln};
+use wizhost::transaction::{InstallChange, commit_installs, inspect_install};
 
 mod embedded {
     include!(concat!(env!("OUT_DIR"), "/skill.rs"));

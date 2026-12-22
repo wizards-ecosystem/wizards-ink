@@ -111,3 +111,15 @@ pub fn source_name(name: String) -> String? {
         None
     }
 }
+
+pub fn native_path(path: String, windows: Bool) -> String {
+    if !windows {
+        return path
+    }
+    let parent = path.split("/").join("\\")
+    if parent.ends_with(":") { "{parent}\\" } else { parent }
+}
+
+pub fn slashed(path: String, windows: Bool) -> String {
+    if windows { path.split("\\").join("/") } else { path }
+}

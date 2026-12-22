@@ -2,6 +2,11 @@
 
 - Status: accepted
 - Date: 2026-11-22
+- Amended on 2026-12-22: one difference between the two compilers is recorded and is a defect in neither.
+  When another release becomes the one before a release that `wzi publish` has already compared, stage 0
+  refuses with `registry-changed` and the Wizzy compiler compares again and goes on. Both hold a release
+  to the one before it ([chapter 14](../spec/14-packages.md#a-release-is-held-to-the-one-before-it)), and
+  stage 0 does not gain the retry because it is frozen for features
 - Amends: [ADR-0127](0127-self-hosting-closes-the-compiler-not-the-runtime.md) in what the fixed point
   compares, what the seed is, what "not a maintained sibling" means and which part of diverse double
   compilation follows the preview; [ADR-0207](0207-the-m4-compiler-uses-typed-ids-until-arenas-land-at-m6.md)

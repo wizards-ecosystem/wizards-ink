@@ -171,7 +171,7 @@ fn cache_entries_are_whole(app: &Path) {
         collect(&entry.path(), &entry.path(), &mut files);
         files.sort();
         assert_eq!(
-            package::tree_digest(&files),
+            wizexec::package::tree_digest(&files),
             name,
             "{name} holds other bytes than it is named for"
         );
