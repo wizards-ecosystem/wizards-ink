@@ -1472,9 +1472,9 @@ vendor archives with their SHA-256 digests, and each pinned Rust installer by
 filename and digest. All files sit beside the manifest. The source archive has
 the checkout contents at its root. The vendor archive contains the output of
 `cargo vendor --locked --versioned-dirs` with each crate's checksum file.
-The musl C compiler comes from the host, not from an archive. The manifest records its
+The musl C compiler comes from the host, not from an archive. The replay records its
 version and the digests of its driver, `cc1`, assembler and C headers, because its output
-goes into the component runtime archive. The replay records its own.
+goes into the component runtime archive.
 
 Keep the seed manifest hash that collection prints. On the separate reference
 host, record `sha256sum ../reference/manifest.json` after the reference checks pass.

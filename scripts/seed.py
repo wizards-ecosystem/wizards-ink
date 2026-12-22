@@ -69,6 +69,8 @@ def musl_identity() -> dict:
 
 def machine() -> dict:
     identity = Path("/etc/machine-id").read_bytes().strip()
+    if not identity:
+        raise ValueError("/etc/machine-id is empty, so the replay cannot say which machine it ran on")
     return {"id_sha256": hashlib.sha256(identity).hexdigest(), "system": platform.platform()}
 
 
@@ -159,7 +161,7 @@ def inputs(manifest_path: Path, *, expected_sha256: str) -> Inputs:
     manifest_path = manifest_path.resolve(strict=True)
     raw, sha256 = manifest_bytes(manifest_path, expected_sha256)
     manifest = json.loads(raw)
-    fields = {"kind", "revision", "tree", "source", "vendor", "rust", "musl"}
+    fields = {"kind", "revision", "tree", "source", "vendor", "rust"}
     if not isinstance(manifest, dict) or set(manifest) != fields or manifest["kind"] != "wizzy-seed-inputs-v3":
         raise ValueError("invalid seed inputs manifest")
     if manifest["rust"] != RUST:
