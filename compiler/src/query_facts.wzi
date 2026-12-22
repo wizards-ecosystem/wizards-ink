@@ -664,6 +664,9 @@ pub fn hover(snapshot: Snapshot, cursor: Cursor) -> Hover? {
         (Form.Written, Some((body, row))) => body.names[row]
         _ => None
     }
+    if name.is_none() && ty.is_none() && callee.is_none() {
+        return None
+    }
     let named = match name {
         Some(name) => named_hover(snapshot, name)
         None => None

@@ -47,7 +47,6 @@ impl Projection<'_, '_> {
             return Ok(None);
         };
         self.hover_expression(index, offset, expression, callee)
-            .map(Some)
     }
 
     #[expect(
@@ -207,7 +206,7 @@ impl Projection<'_, '_> {
         offset: u32,
         expression: ExprId,
         callee: Option<CallTarget>,
-    ) -> Result<Hover, CompilerError> {
+    ) -> Result<Option<Hover>, CompilerError> {
         let meter = self.request.control();
         let tables = &self.view.checked.module_tables[index];
         let module = &self.view.modules[index].lowered.module;
@@ -221,7 +220,9 @@ impl Projection<'_, '_> {
             )?;
             let what = copy_prepaid_text(meter, "marked name")?;
             let declaration = Some(self.locate(index, marked.declaration)?);
-            return self.hover_value(what, Some(ty), None, String::new(), declaration);
+            return self
+                .hover_value(what, Some(ty), None, String::new(), declaration)
+                .map(Some);
         }
         let mut ty = None;
         let widening = self.widening(index, offset)?;
@@ -236,9 +237,12 @@ impl Projection<'_, '_> {
         }
         retire_scalar_collection(meter, &widening)?;
         meter.lookup(4)?;
+        if ty.is_none() && callee.is_none() && !tables.name_resolutions.contains_key(&expression) {
+            return Ok(None);
+        }
         let (what, callable, docs) = self.expression_summary(index, offset, expression, callee)?;
         let span = Some(self.locate(index, module.expr(expression).span)?);
-        self.hover_value(what, ty, callable, docs, span)
+        self.hover_value(what, ty, callable, docs, span).map(Some)
     }
 
     fn hover_value(
