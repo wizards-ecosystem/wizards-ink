@@ -2,7 +2,6 @@
 
 import argparse
 import json
-import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -74,7 +73,7 @@ def collect(out, revision):
             "source": {"path": source.name, "sha256": identity["sha256"]},
             "vendor": {"path": dependencies.name, "sha256": digest(dependencies)},
             "rust": RUST,
-            "musl": musl_identity(os.environ),
+            "musl": musl_identity(),
         }
         manifest = inputs / "seed.json"
         manifest.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")

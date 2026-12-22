@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass
-from collections.abc import Mapping
 import hashlib
 import json
 import os
@@ -41,22 +40,28 @@ def digest(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def musl_identity(env: Mapping[str, str]) -> dict:
+def host_environment() -> dict[str, str]:
+    """All a build takes from the host's environment: another setting would change its bytes and the reference's alike."""
+    return {"PATH": os.environ["PATH"], "LC_ALL": "C.UTF-8"}
+
+
+def musl_identity() -> dict:
     """The C compiler and headers that build Wasmtime's helper, which no archive of the seed holds."""
+    env = host_environment()
     compiler = musl_compiler("x86_64-unknown-linux-musl", env)
     if compiler is None:
         raise ValueError("the component runtime needs a musl C compiler on PATH; install musl-tools")
 
     def ask(*args: str, source: str = "") -> str:
         return subprocess.run(
-            [compiler, *args], env=dict(env), input=source, capture_output=True, text=True, check=True,
+            [compiler, *args], env=env, input=source, capture_output=True, text=True, check=True,
         ).stdout.strip()
 
     headers = ask("-E", "-P", "-x", "c", "-", source="#include <stdint.h>\n#include <stdlib.h>\n#include <string.h>\n")
-    programs = {name: Path(shutil.which(ask(f"-print-prog-name={name}"), path=env.get("PATH"))) for name in ("cc1", "as")}
+    programs = {name: Path(shutil.which(ask(f"-print-prog-name={name}"), path=env["PATH"])) for name in ("cc1", "as")}
     return {
         "version": ask("--version").splitlines()[0],
-        "driver_sha256": digest(Path(shutil.which(compiler, path=env.get("PATH")))),
+        "driver_sha256": digest(Path(shutil.which(compiler, path=env["PATH"]))),
         **{f"{name}_sha256": digest(path) for name, path in programs.items()},
         "headers_sha256": hashlib.sha256(headers.encode()).hexdigest(),
     }
@@ -187,9 +192,8 @@ def install_rust(root: Path, rust: tuple[Path, ...]) -> dict[str, str]:
         shutil.rmtree(unpack)
     home = root / "home"
     home.mkdir()
-    # Nothing else of the host's environment reaches a build: a setting would change these bytes and the reference's alike.
-    env = {"PATH": str(prefix / "bin") + os.pathsep + os.environ["PATH"], "HOME": str(home), "LC_ALL": "C.UTF-8",
-           "CARGO_HOME": str(root / "cargo-home"), "CARGO_NET_OFFLINE": "true"}
+    env = host_environment()
+    env = {**env, "PATH": str(prefix / "bin") + os.pathsep + env["PATH"], "HOME": str(home), "CARGO_HOME": str(root / "cargo-home"), "CARGO_NET_OFFLINE": "true"}
     version = subprocess.check_output([str(prefix / "bin" / "rustc"), "-vV"], text=True, env=env)
     releases = [line.removeprefix("release: ") for line in version.splitlines() if line.startswith("release: ")]
     if releases != [RUST_RELEASE]:
@@ -305,7 +309,7 @@ def replay(manifest_path: Path, out: Path, reference: PinnedManifest | None, *, 
             "source": seed.identity,
             "vendor_sha256": seed.vendor_sha256,
             "rust": RUST,
-            "musl": musl_identity(env),
+            "musl": musl_identity(),
             "machine": machine(),
             "seed_sha256": seed.sha256,
             "reference_sha256": reference.sha256 if reference else None,
