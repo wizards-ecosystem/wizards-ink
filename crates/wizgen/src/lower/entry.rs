@@ -66,7 +66,7 @@ pub(super) fn define<M: Module>(
         let layout = compiler.layout(result)?;
         compiler
             .layouts
-            .prepare_bridge(&compiler.program.world, layout)?;
+            .describe(&compiler.program.world, layout)?;
     }
     let pointer = compiler.module.target_config().pointer_type();
     if pointer != types::I64 {

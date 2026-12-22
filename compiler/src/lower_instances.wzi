@@ -18,26 +18,21 @@ pub fn arguments(
     if !closed(table, args) {
         return None
     }
-    let asked = wirm.Request(
-        definition: wirm.Definition.FunctionDef(index),
-        types: Some(args),
-    )
-    if program.requested[asked].is_some() {
-        return Some(args)
-    }
+    var grows = false
     var asking = program.asking
     while let Some(body) = asking {
         let request = program.requests[body.index]
         if request.definition == wirm.Definition.FunctionDef(index) {
             if let Some(earlier) = request.types {
-                if embeds_all(table, earlier, args) {
-                    return None
+                if earlier == args {
+                    return Some(args)
                 }
+                grows = grows || embeds_all(table, earlier, args)
             }
         }
         asking = program.parents[body.index]
     }
-    Some(args)
+    if grows { None } else { Some(args) }
 }
 
 fn closed(table: Types, args: List<TypeId>) -> Bool {

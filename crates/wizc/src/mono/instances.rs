@@ -49,8 +49,8 @@ impl Instances {
     }
 
     /// The instance of `function` at `args`, or its erased instance when `args` is `None`. A chain of
-    /// instances asking for a new one at arguments its own earlier instance embeds in grows without end
-    /// (polymorphic recursion), so it gets the erased instance instead; embedding is a
+    /// instances that asks for one at arguments an earlier link embeds in, and that no link has, grows
+    /// without end (polymorphic recursion), so it gets the erased instance instead; embedding is a
     /// well-quasi-order, so every program has finitely many instances ([ADR-0230] item 3).
     pub(super) fn request(
         &mut self,
@@ -65,17 +65,19 @@ impl Instances {
         } else {
             args
         };
-        if let Some(found) = self.known(function, args.as_deref()) {
-            return found;
-        }
         if args
             .as_ref()
-            .is_some_and(|args| self.recursive(function, args, asking))
+            .is_some_and(|args| self.grows(function, args, asking))
         {
             args = None;
-            if let Some(found) = self.known(function, None) {
-                return found;
-            }
+        }
+        let known = self.by_function.get(&function).and_then(|ids| {
+            ids.iter()
+                .copied()
+                .find(|&id| self.get(id).args.as_deref() == args.as_deref())
+        });
+        if let Some(found) = known {
+            return found;
         }
         let evidence = if args.is_some() { evidence } else { Vec::new() };
         let id = InstanceId(self.list.len() as u32);
@@ -89,30 +91,25 @@ impl Instances {
         id
     }
 
-    fn known(&self, function: FnId, args: Option<&[Ty]>) -> Option<InstanceId> {
-        self.by_function
-            .get(&function)?
-            .iter()
-            .copied()
-            .find(|&id| self.get(id).args.as_deref() == args)
-    }
-
-    fn recursive(&self, function: FnId, args: &[Ty], asking: Option<InstanceId>) -> bool {
+    fn grows(&self, function: FnId, args: &[Ty], asking: Option<InstanceId>) -> bool {
         let mut chain = asking;
+        let mut grows = false;
         while let Some(id) = chain {
             let instance = self.get(id);
             if instance.function == function
                 && let Some(earlier) = &instance.args
-                && earlier
+            {
+                if **earlier == *args {
+                    return false;
+                }
+                grows |= earlier
                     .iter()
                     .zip(args)
-                    .all(|(small, big)| embeds(small, big))
-            {
-                return true;
+                    .all(|(small, big)| embeds(small, big));
             }
             chain = instance.parent;
         }
-        false
+        grows
     }
 }
 

@@ -73,7 +73,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             .map_or_else(|| self.read_layout(start + index), Ok)?;
             self.compiler
                 .layouts
-                .prepare_bridge(&self.compiler.program.world, layout)?;
+                .describe(&self.compiler.program.world, layout)?;
             if matches!(
                 kind,
                 B::NativeCall | B::NativeTwin | B::ComponentInstantiate
@@ -112,7 +112,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             let layout = self.result_layout()?;
             self.compiler
                 .layouts
-                .prepare_bridge(&self.compiler.program.world, layout)?;
+                .describe(&self.compiler.program.world, layout)?;
             layout
         };
         let args_slot = self.b.create_sized_stack_slot(StackSlotData::new(
