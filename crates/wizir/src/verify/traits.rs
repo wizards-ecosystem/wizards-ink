@@ -91,11 +91,12 @@ pub(super) fn asked(types: &Types, op: Op, state: &[Type], asked: &mut Vec<(Type
     }
 }
 
-/// The types, then the structs and the enums, each with what reads its formula.
+/// The types, then the structs and the enums, each with what reads its formula, and as which of its
+/// type arguments where only some may count.
 struct Graph<'program> {
     types: &'program Types,
     world: &'program RunWorld,
-    readers: Vec<Vec<usize>>,
+    readers: Vec<Vec<(usize, Option<u32>)>>,
 }
 
 impl<'program> Graph<'program> {
@@ -106,16 +107,22 @@ impl<'program> Graph<'program> {
             readers: vec![Vec::new(); types.len() + world.structs.len() + world.enums.len()],
         };
         for (at, shape) in types.shapes().iter().enumerate() {
-            for part in shape.components() {
-                graph.readers[part.0 as usize].push(at);
-            }
-            if let Some(declaration) = graph.declaration(shape) {
-                graph.readers[declaration].push(at);
+            if let (Shape::Struct(_, args) | Shape::Enum(_, args), Some(declaration)) =
+                (shape, graph.declaration(shape))
+            {
+                graph.readers[declaration].push((at, None));
+                for (index, arg) in (0..).zip(args) {
+                    graph.readers[arg.0 as usize].push((at, Some(index)));
+                }
+            } else if !shown_whole(shape) {
+                for part in shape.components() {
+                    graph.readers[part.0 as usize].push((at, None));
+                }
             }
         }
         for at in types.len()..graph.readers.len() {
             for field in graph.fields(at) {
-                graph.readers[field.0 as usize].push(at);
+                graph.readers[field.0 as usize].push((at, None));
             }
         }
         graph
@@ -143,51 +150,79 @@ impl<'program> Graph<'program> {
         }
     }
 
-    /// Each formula for one trait, the greatest that the types' parts allow.
+    /// Each formula for one trait, the greatest that the types' parts allow. A change reaches its
+    /// readers alone and is merged into theirs, so a declaration's fields are never walked again.
     fn formulas(&self, wanted: Trait) -> Vec<Formula> {
-        let mut formulas = vec![Some(Params::default()); self.readers.len()];
-        let mut pending: BTreeSet<usize> = (0..formulas.len()).collect();
-        while let Some(at) = pending.pop_first() {
-            let needed = match self.types.shapes().get(at) {
-                Some(shape) => self.formula(shape, wanted, &formulas),
-                None => all(self.fields(at), &formulas),
-            };
-            if formulas[at] != needed {
-                formulas[at] = needed;
-                pending.extend(&self.readers[at]);
+        let mut formulas: Vec<Formula> = self
+            .types
+            .shapes()
+            .iter()
+            .map(|shape| match *shape {
+                Shape::Param(index) => {
+                    let mut needed = Params::default();
+                    needed.insert(index);
+                    Some(needed)
+                }
+                _ => has(shape, wanted).then(Params::default),
+            })
+            .collect();
+        formulas.resize(self.readers.len(), Some(Params::default()));
+        let mut pending: Vec<usize> = (0..formulas.len())
+            .filter(|&at| formulas[at] != Some(Params::default()))
+            .collect();
+        while let Some(at) = pending.pop() {
+            for &(reader, argument) in &self.readers[at] {
+                let Some(known) = formulas[reader] else {
+                    continue;
+                };
+                let joined = self
+                    .part(at, (reader, argument), &formulas)
+                    .map(|part| known.with(part));
+                if joined != formulas[reader] {
+                    formulas[reader] = joined;
+                    pending.push(reader);
+                }
             }
         }
         formulas
     }
 
-    fn formula(&self, shape: &Shape, wanted: Trait, formulas: &[Formula]) -> Formula {
-        if let Shape::Param(index) = *shape {
-            let mut needed = Params::default();
-            needed.insert(index);
-            return Some(needed);
-        }
-        if !has(shape, wanted) {
-            return None;
-        }
-        match shape {
-            Shape::Struct(id, _) if catalogue::opaque(*id) => Some(Params::default()),
-            Shape::Callable(..) | Shape::Closure(..) | Shape::Task(_) | Shape::Chan(_) => {
-                Some(Params::default())
-            }
-            Shape::Struct(_, args) | Shape::Enum(_, args) => {
-                let needed = formulas[self.declaration(shape)?]?;
-                let args = (0..).zip(args).filter(|&(index, _)| needed.contains(index));
-                all(args.map(|(_, &arg)| arg), formulas)
-            }
-            _ => all(shape.components(), formulas),
+    /// What `at`'s formula adds to a reader's.
+    fn part(
+        &self,
+        at: usize,
+        (reader, argument): (usize, Option<u32>),
+        formulas: &[Formula],
+    ) -> Formula {
+        let Some(shape @ (Shape::Struct(_, args) | Shape::Enum(_, args))) =
+            self.types.shapes().get(reader)
+        else {
+            return formulas[at];
+        };
+        let needed = formulas[self.declaration(shape)?]?;
+        match argument {
+            Some(index) if needed.contains(index) => formulas[at],
+            Some(_) => Some(Params::default()),
+            None => (0..)
+                .zip(args)
+                .filter(|&(index, _)| needed.contains(index))
+                .try_fold(Params::default(), |known, (_, arg)| {
+                    Some(known.with(formulas[arg.0 as usize]?))
+                }),
         }
     }
 }
 
-fn all(types: impl IntoIterator<Item = TypeId>, formulas: &[Formula]) -> Formula {
-    types.into_iter().try_fold(Params::default(), |needed, ty| {
-        Some(needed.with(formulas[ty.0 as usize]?))
-    })
+/// Whether a value of the shape, no declaration known, is shown without its parts.
+fn shown_whole(shape: &Shape) -> bool {
+    matches!(
+        shape,
+        Shape::Struct(..)
+            | Shape::Callable(..)
+            | Shape::Closure(..)
+            | Shape::Task(_)
+            | Shape::Chan(_)
+    )
 }
 
 /// Whether a shape itself, its parts aside, allows the trait. Both engines show every value but a

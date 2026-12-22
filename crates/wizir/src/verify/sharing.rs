@@ -134,13 +134,13 @@ impl Held {
 
 type State = BTreeMap<Reg, Held>;
 
-/// How much the pass keeps, over the whole program.
+/// How much the pass keeps and compares, over the whole program.
 #[derive(Default)]
 struct Facts(Cell<usize>);
 
 impl Facts {
-    fn keep(&self, new: bool, site: CodeLocation) -> Result<(), InvalidBytecode> {
-        self.0.set(self.0.get() + usize::from(new));
+    fn keep(&self, new: impl Into<usize>, site: CodeLocation) -> Result<(), InvalidBytecode> {
+        self.0.set(self.0.get().saturating_add(new.into()));
         site.require(self.0.get() <= MAX_VERIFIER_FACTS, TOO_MANY_FACTS)
     }
 }
@@ -154,6 +154,8 @@ struct Flow<'program> {
     parameters: Option<&'program BTreeSet<Reg>>,
     /// The parameters of other bodies that take a sharing closure.
     passed: BTreeSet<(BodyId, Reg)>,
+    /// The captures and the paths of the cells they share that a call may take together.
+    apart: HashSet<((BodyId, u32), u32)>,
 }
 
 pub(super) fn verify(program: &Program) -> Result<(), InvalidBytecode> {
@@ -201,6 +203,7 @@ pub(super) fn verify(program: &Program) -> Result<(), InvalidBytecode> {
             facts: &facts,
             parameters: None,
             passed: BTreeSet::new(),
+            apart: HashSet::new(),
         };
         flow.run()?;
         for (body, param) in flow.passed {
@@ -215,6 +218,7 @@ pub(super) fn verify(program: &Program) -> Result<(), InvalidBytecode> {
             facts: &facts,
             parameters: Some(parameters),
             passed: BTreeSet::new(),
+            apart: HashSet::new(),
         }
         .run()?;
     }
@@ -311,17 +315,17 @@ impl Flow<'_> {
                 self.call(callee, (start, count), writebacks, state, site)?;
             }
             Op::Cleanup(_, plan) => {
-                let ends = |reg| {
-                    self.program.cleanups[plan as usize]
-                        .entries
-                        .iter()
-                        .any(|drop| drop.slot == reg)
-                };
+                let entries = &self.program.cleanups[plan as usize].entries;
+                let ends: BTreeSet<Reg> = entries.iter().map(|drop| drop.slot).collect();
                 for held in state.values_mut() {
-                    held.ended |= matches!(held.maker, Maker::Closure(pc)
-                    if self.shares(pc).any(|(root, _)| {
-                        matches!(root, Root::Local(reg) if ends(reg))
-                    }));
+                    if let Maker::Closure(made) = held.maker {
+                        let mut shares = 0_usize;
+                        held.ended |= self.shares(made).any(|(root, _)| {
+                            shares += 1;
+                            matches!(root, Root::Local(reg) if ends.contains(&reg))
+                        });
+                        self.facts.keep(shares, site)?;
+                    }
                 }
             }
             _ => {
@@ -390,9 +394,9 @@ impl Flow<'_> {
                 CONFINED,
             )?;
         }
-        let targets = self.targets(callee);
         for (&reg, held) in state.range(start..start + count) {
             let param = reg - start;
+            self.facts.keep(writebacks.len(), site)?;
             if writebacks.iter().any(|writeback| writeback.param == param) {
                 continue;
             }
@@ -400,24 +404,45 @@ impl Flow<'_> {
                 return site.require(false, CONFINED);
             };
             site.require(!held.ended, CONFINED)?;
-            let targets = site.present(targets.as_deref(), CONFINED)?;
+            let targets = site.present(self.targets(callee), CONFINED)?;
+            self.facts.keep(targets.len(), site)?;
             self.passed
                 .extend(targets.iter().map(|&target| (target, param)));
             for writeback in writebacks {
                 let place = writeback.source.place;
-                let written = &self.program.paths[place.path as usize];
-                let reached = self.shares(made).any(|(root, capture)| {
-                    root == place.root
-                        && self.uses.any(capture, &mut HashSet::new(), |used| {
-                            used.paths
-                                .iter()
-                                .any(|&path| overlaps(&self.program.paths[path as usize], written))
-                        })
-                });
-                site.require(!reached, REACHED)?;
+                let shares: Vec<_> = self.shares(made).collect();
+                self.facts.keep(shares.len(), site)?;
+                for (root, capture) in shares {
+                    if root == place.root && self.apart.insert((capture, place.path)) {
+                        let reached = self.reaches(capture, place.path, site)?;
+                        site.require(!reached, REACHED)?;
+                    }
+                }
             }
         }
         Ok(())
+    }
+
+    /// Whether a closure's capture reaches a place at `path` of the cell it shares.
+    fn reaches(
+        &self,
+        capture: (BodyId, u32),
+        path: u32,
+        site: CodeLocation,
+    ) -> Result<bool, InvalidBytecode> {
+        let written = &self.program.paths[path as usize];
+        let left = MAX_VERIFIER_FACTS - self.facts.0.get();
+        let compared = Cell::new(0_usize);
+        let reached = self.uses.any(capture, &mut HashSet::new(), |used| {
+            compared.set(compared.get() + 1 + used.shared.len());
+            used.paths.iter().any(|&path| {
+                let path = &self.program.paths[path as usize];
+                compared.set(compared.get() + 1 + path.len().min(written.len()));
+                compared.get() > left || overlaps(path, written)
+            })
+        });
+        self.facts.keep(compared.get(), site)?;
+        Ok(reached)
     }
 
     /// Every body the call may enter, or `None` for a callee whose code is not known.
