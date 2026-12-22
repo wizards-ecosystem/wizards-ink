@@ -5,6 +5,7 @@
 import tree.NodeId
 import types
 import types.Row
+import types.Run
 import types.Type
 import types.TypeId
 import types.Types
@@ -89,6 +90,45 @@ pub fn undo(infer: inout Infer, to: Mark) {
 pub fn fresh_row(infer: inout Infer) -> Row {
     infer.rows.push(None)
     Open(infer.rows.len() - 1)
+}
+
+/// The row of a function type a body writes without one, until `numbered` gives it its own.
+pub let unread = Row.Open(-1)
+
+/// `ty`, with a fresh row for each function type written without one.
+pub fn numbered(infer: inout Infer, types: inout Types, ty: TypeId) -> TypeId {
+    if types.settled[ty.index] {
+        return ty
+    }
+    match types.kind(ty) {
+        Tuple(parts) => {
+            let items = numbered_all(&infer, &types, parts)
+            types.tuple(items)
+        }
+        Container(name, parts) => {
+            let items = numbered_all(&infer, &types, parts)
+            types.container(name, items)
+        }
+        Nominal(def, parts) => {
+            let items = numbered_all(&infer, &types, parts)
+            types.nominal(def, items)
+        }
+        Callable(parts, result, row) => {
+            let params = numbered_all(&infer, &types, parts)
+            let returned = numbered(&infer, &types, result)
+            let own = if row == unread { fresh_row(&infer) } else { row }
+            types.function(params, returned, own)
+        }
+        _ => ty
+    }
+}
+
+fn numbered_all(infer: inout Infer, types: inout Types, parts: Run) -> List<TypeId> {
+    var found = List<TypeId>()
+    for item in types.items(parts) {
+        found.push(numbered(&infer, &types, item))
+    }
+    found
 }
 
 /// A row as far as it is known.

@@ -12,8 +12,9 @@ fn spliced(source: &str, at: usize, end: usize, text: &str) -> String {
 }
 
 /// Rejection mutations as Hephaestus overwrites types (Chaliasos et al., PLDI 2022), each at a site the program
-/// already has: a `print` in a function with no `uses`, a task given the function's console, the first place of
-/// a two-place `inout` call passed for the second as well, and a resource's `close` repeated or made conditional.
+/// already has: a `print` in a function with no `uses` and no hole, a task given the function's
+/// console, the first place of a two-place `inout` call passed for the second as well, and a resource's `close`
+/// repeated or made conditional.
 fn mutants(source: &str, module: &ast::Module) -> Vec<Mutant> {
     let mut mutants = Vec::new();
     for item in module.written_items() {
@@ -28,7 +29,12 @@ fn mutants(source: &str, module: &ast::Module) -> Vec<Mutant> {
             continue;
         }
         let open = body.span.start as usize + 1;
-        if function.uses.is_none() {
+        let holed = module.exprs.iter().any(|expr| {
+            matches!(expr.kind, ExprKind::Hole)
+                && body.span.start <= expr.span.start
+                && expr.span.end <= body.span.end
+        });
+        if function.uses.is_none() && !holed {
             mutants.push(Mutant {
                 rule: "effect",
                 code: "missing-effect",

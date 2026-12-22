@@ -177,12 +177,15 @@ impl Solving<'_, '_> {
             self.queued[index] = false;
             let Outcome {
                 effects,
+                sources,
                 slots: next_slots,
                 slots_grew,
                 calls,
                 diagnostics,
                 erased: _,
             } = self.walk(index, false)?;
+            let old = std::mem::replace(&mut self.analysis.sources[index], sources);
+            retire::finish(budget, old, Ok(()))?;
             for callee in &calls {
                 budget.work(1)?;
                 graph_changed |= self.graph[index].insert_in(budget, *callee)?;
@@ -426,6 +429,7 @@ fn own_outcome(budget: &dyn Budget, outcome: Outcome) -> Result<BodyEffects, Com
     budget.work(2)?;
     let Outcome {
         effects,
+        sources,
         slots,
         calls,
         diagnostics,
@@ -440,6 +444,7 @@ fn own_outcome(budget: &dyn Budget, outcome: Outcome) -> Result<BodyEffects, Com
     Ok(owner
         .create(|| BodyEffects {
             summary: effects,
+            sources,
             slots,
             calls,
             diagnostics: owned_diagnostics,
@@ -535,19 +540,27 @@ fn new_analysis(
     budget.work(1)?;
     budget.nodes(3)?;
     Controlled(budget).prepay_retirement(3)?;
+    budget.nodes(2)?;
+    Controlled(budget).prepay_retirement(2)?;
     let mut analysis = EffectAnalysis {
         fns: Vec::new(),
         tests: Vec::new(),
+        sources: Vec::new(),
+        test_sources: Vec::new(),
     };
     reserve_vec(budget, &mut analysis.fns, &mut 0, functions)?;
     reserve_vec(budget, &mut analysis.tests, &mut 0, tests)?;
+    reserve_vec(budget, &mut analysis.sources, &mut 0, functions)?;
+    reserve_vec(budget, &mut analysis.test_sources, &mut 0, tests)?;
     for _ in 0..functions {
         budget.work(1)?;
         analysis.fns.push(FnEffects::new_in(budget)?);
+        analysis.sources.push(OrderedSet::new_in(budget)?);
     }
     for _ in 0..tests {
         budget.work(1)?;
         analysis.tests.push(FnEffects::new_in(budget)?);
+        analysis.test_sources.push(OrderedSet::new_in(budget)?);
     }
     budget.poll()?;
     Ok(analysis)
@@ -606,6 +619,7 @@ fn discover_edges(
         loop {
             let Outcome {
                 effects,
+                sources,
                 slots: next_slots,
                 slots_grew,
                 calls,
@@ -617,6 +631,7 @@ fn discover_edges(
             }
             slots = next_slots;
             retire::finish(budget, effects, Ok(()))?;
+            retire::finish(budget, sources, Ok(()))?;
             discard_walk(budget, calls, diagnostics)?;
             if !slots_grew {
                 break;
@@ -647,6 +662,9 @@ fn settle(
                     &mut analysis.fns[index],
                     candidate.result.summary.copy_in(budget)?,
                 )?;
+                let sources = candidate.result.sources.copy_in(budget)?;
+                let old = std::mem::replace(&mut analysis.sources[index], sources);
+                retire::finish(budget, old, Ok(()))?;
             }
         }
         inputs.reset_cleanup(&analysis)?;
@@ -762,6 +780,9 @@ fn publish_tests(
             &mut analysis.tests[index],
             body.summary.copy_in(budget)?,
         )?;
+        let sources = body.sources.copy_in(budget)?;
+        let old = std::mem::replace(&mut analysis.test_sources[index], sources);
+        retire::finish(budget, old, Ok(()))?;
         let body = if reused {
             body
         } else {
@@ -799,6 +820,7 @@ fn check_initializers(
         walker.expr(value, position)?;
         let Outcome {
             effects,
+            sources,
             slots,
             calls,
             diagnostics,
@@ -806,6 +828,7 @@ fn check_initializers(
             slots_grew: _,
         } = walker.finish()?;
         retire::finish(budget, effects, Ok(()))?;
+        retire::finish(budget, sources, Ok(()))?;
         retire::finish(budget, slots, Ok(()))?;
         retire::finish(budget, calls, Ok(()))?;
         append_diagnostics(budget, diagnostics, module, tables, storage)?;
@@ -867,6 +890,7 @@ fn publish_body(
     budget.poll()?;
     let BodyEffects {
         summary: effects,
+        sources,
         slots,
         calls,
         diagnostics,
@@ -875,6 +899,7 @@ fn publish_body(
     let diagnostics = diagnostics.finish();
     let processed = (|| {
         retire_effects(budget, effects)?;
+        retire::finish(budget, sources, Ok(()))?;
         budget.work(slots.retirement_work_in(budget)?)?;
         drop(slots);
         budget.work(calls.retirement_work_in(budget)?)?;
@@ -900,6 +925,7 @@ fn settle_test(
     loop {
         let Outcome {
             effects,
+            sources,
             slots: next_slots,
             slots_grew,
             calls,
@@ -907,6 +933,7 @@ fn settle_test(
             erased: _,
         } = walk_test(inputs, tables, analysis, index, slots, false, progress)?;
         replace_summary(budget, &mut analysis.tests[index], effects)?;
+        retire::finish(budget, sources, Ok(()))?;
         slots = next_slots;
         discard_walk(budget, calls, diagnostics)?;
         if !slots_grew {

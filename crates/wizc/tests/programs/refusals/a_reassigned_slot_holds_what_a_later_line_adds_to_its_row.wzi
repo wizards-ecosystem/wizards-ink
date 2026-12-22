@@ -1,0 +1,17 @@
+// check-fail
+fn hush() {}
+
+fn shout() uses io { print("shout") }
+
+fn loop_push(c: Bool) {
+    //~^ ERROR missing-effect
+    var fs = [hush]
+    for _ in 0..2 {
+        var (f, _): (fn(), Int) = (fs[fs.len() - 1], 1)
+        if c { f = hush }
+        f()
+        fs.push(shout)
+    }
+}
+
+fn main() { loop_push(false) } //~ ERROR missing-effect

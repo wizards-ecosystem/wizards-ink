@@ -1,13 +1,13 @@
 use std::cell::RefCell;
 
 use crate::ast;
-use crate::check::linear::{Crossing, Refusal, written_empty};
+use crate::check::linear::{Crossing, Drop, Refusal, written_empty};
 use crate::check::traits::Trait;
 use crate::check::transaction::retire::{self, Transferred, TransferredVec};
 use crate::check::types::materialize::{Controlled, Producer};
 use crate::check::types::{EffectRow, InterfaceId, Row, Ty};
 use crate::check::world::{self, CleanupShapes, Evidence, World};
-use crate::check::{CaptureSource, ModuleTables, NameRes};
+use crate::check::{CallTarget, CaptureSource, ModuleTables, NameRes};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::reserve_vec;
@@ -17,17 +17,20 @@ use wizir::foreign::evidence::EvidenceClass;
 use wizir::ids::{BuiltinId, Close, FnId, ModuleId};
 use wizir::ids::{ExprId, Site};
 
+use super::slots::SlotKey;
 use super::solver::retire_effects;
 use super::summary::OrderedSet;
 use super::{
-    BehaviorFacet, CaptureOrigin, CaptureProvenance, EffectAnalysis, EffectId, EffectSet,
-    FnEffects, SlotEffects, ambient, module_ast, tables_of,
+    BehaviorFacet, CaptureOrigin, CaptureProvenance, CloseReason, EffectAnalysis, EffectId,
+    EffectSet, EffectSource, FnEffects, SlotEffects, SourceKind, SourceName, ambient, module_ast,
+    tables_of,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Position {
     Value,
-    PolyArg,
+    /// An argument the call's callee forwards, so calling it is the call's.
+    PolyArg(ExprId),
     Callee,
     Bind(usize, u32),
     /// A value position whose row `fn_flows` records, inherited by the branches that produce its value.
@@ -48,6 +51,7 @@ pub(super) struct Scope<'captures> {
 
 pub(super) struct Outcome {
     pub(super) effects: FnEffects,
+    pub(super) sources: OrderedSet<EffectSource>,
     pub(super) slots: SlotEffects,
     pub(super) slots_grew: bool,
     pub(super) calls: OrderedSet<FnId>,
@@ -88,10 +92,17 @@ pub(super) struct Walk<'budget> {
     erased: bool,
     /// What a call of a foreign declaration's wrapper is handed: each argument, or each branch that gives its value.
     callbacks: OrderedSet<u32>,
+    /// The slots a `let` gave their value.
+    initialized: OrderedSet<SlotKey>,
+    /// The temporary a resource's own `close` holds its argument in once a `match` takes it.
+    argument: Option<u32>,
     cleanup_shapes: &'budget RefCell<CleanupShapes>,
     /// The function's, test's or value's own body, whose cleanup plans hold outside any closure.
     root: Option<ExprId>,
 }
+
+/// A part's type and the paths moved out below it.
+type Part<'paths> = (Ty, Vec<&'paths [u32]>);
 
 impl<'budget> Walk<'budget> {
     pub(super) fn new(
@@ -117,6 +128,7 @@ impl<'budget> Walk<'budget> {
         let calls = OrderedSet::new_in(budget)?;
         let diagnostics = TransferredVec::new(budget)?;
         let callbacks = OrderedSet::new_in(budget)?;
+        let initialized = OrderedSet::new_in(budget)?;
         budget.poll()?;
         Ok(Self {
             budget,
@@ -137,6 +149,8 @@ impl<'budget> Walk<'budget> {
             diagnostics,
             erased: false,
             callbacks,
+            initialized,
+            argument: None,
             cleanup_shapes,
             root: None,
         })
@@ -227,9 +241,12 @@ impl<'budget> Walk<'budget> {
         self.budget.work(1)?;
         self.budget
             .work(self.callbacks.retirement_work_in(self.budget)?)?;
+        self.budget
+            .work(self.initialized.retirement_work_in(self.budget)?)?;
         self.budget.poll()?;
+        let sources = OrderedSet::new_in(self.budget)?;
         let Self {
-            effects,
+            mut effects,
             slots,
             slots_grew,
             calls,
@@ -237,12 +254,16 @@ impl<'budget> Walk<'budget> {
             erased,
             scopes,
             callbacks,
+            initialized,
             ..
         } = self;
         drop(scopes);
         drop(callbacks);
+        drop(initialized);
+        let sources = std::mem::replace(&mut effects.sources, sources);
         Ok(Outcome {
             effects,
+            sources,
             slots,
             slots_grew,
             calls,
@@ -685,43 +706,121 @@ impl<'budget> Walk<'budget> {
         if let Some(drops) = tables.drops(body, at) {
             for drop in drops {
                 self.budget.work(1)?;
-                self.absorb_cleanup(&drop.ty)?;
+                self.absorb_drop(drop, false)?;
             }
         }
         self.budget.lookup(12)?;
         if let Some(drops) = tables.unwind_drops(body, at) {
-            let retiring = self
-                .scopes
-                .last()
-                .and_then(|scope| scope.fn_id)
-                .is_some_and(|id| self.world.is_own_close(id));
+            let retiring = self.in_own_close();
             for drop in drops {
                 self.budget.work(1)?;
-                if retiring && drop.slot == 0 {
-                    self.absorb_retiring_fields(&drop.ty)?;
-                } else {
-                    self.absorb_cleanup(&drop.ty)?;
-                }
+                let argument = drop.slot == 0 || Some(drop.slot) == self.argument;
+                self.absorb_drop(drop, retiring && argument)?;
             }
         }
         Ok(())
     }
 
-    fn absorb_retiring_fields(&mut self, ty: &Ty) -> Result<(), CompilerError> {
-        let Ty::Struct(id, args) = ty else {
-            return Err(self.budget.stop_error(CompilerError::Invalidated));
+    fn in_own_close(&self) -> bool {
+        self.scopes
+            .last()
+            .and_then(|scope| scope.fn_id)
+            .is_some_and(|id| self.world.is_own_close(id))
+    }
+
+    /// Follows a `close`'s argument into the temporary that holds it while a `match` guard runs.
+    pub(super) fn take_argument(&mut self, scrutinee: ExprId) -> Result<(), CompilerError> {
+        self.budget.lookup(4)?;
+        if self.in_own_close()
+            && self.tables.name_resolutions.get(&scrutinee) == Some(&NameRes::Local(0))
+        {
+            self.budget.lookup(4)?;
+            self.argument = self.tables.linear_temp(scrutinee);
+        }
+        Ok(())
+    }
+
+    /// A function's own `inout` parameter is borrowed; anything else a frame cleans it owns.
+    fn drop_reason(&self, slot: u32) -> CloseReason {
+        let borrowed = match self.scopes.as_slice() {
+            [scope] => scope.fn_id.is_some_and(|id| {
+                self.world
+                    .fn_info(id)
+                    .params
+                    .get(slot as usize)
+                    .is_some_and(|param| param.inout)
+            }),
+            _ => false,
         };
-        let world = self.world;
-        for (_, field) in &world.struct_info(*id).fields {
-            self.budget.work(1)?;
-            let ty = field.instantiate_in(args, self.budget)?;
-            let absorbed = self.absorb_cleanup(&ty);
+        if borrowed {
+            CloseReason::Borrowed
+        } else {
+            CloseReason::Owned
+        }
+    }
+
+    /// Cleans what the drop still owns: every part not moved out, and only the fields of a `close`'s own argument.
+    fn absorb_drop(&mut self, drop: &Drop, by_field: bool) -> Result<(), CompilerError> {
+        let reason = self.drop_reason(drop.slot);
+        let at = drop.name.start;
+        if drop.moved.is_empty() && !by_field {
+            return self.absorb_cleanup(&drop.ty, reason, at);
+        }
+        let moved = drop.moved.iter().map(Vec::as_slice).collect::<Vec<_>>();
+        let mut pending = self.parts(&drop.ty, &moved)?;
+        while let Some((ty, moved)) = pending.pop() {
+            let absorbed = if moved.is_empty() {
+                self.absorb_cleanup(&ty, reason, at)
+            } else if moved.iter().any(|path| path.is_empty()) {
+                Ok(())
+            } else {
+                self.parts(&ty, &moved).map(|parts| pending.extend(parts))
+            };
             retire::finish(self.budget, ty, absorbed)?;
         }
         Ok(())
     }
 
-    pub(super) fn absorb_cleanup(&mut self, ty: &Ty) -> Result<(), CompilerError> {
+    /// The parts of a struct or tuple, each with the paths moved out below it.
+    fn parts<'paths>(
+        &self,
+        ty: &Ty,
+        moved: &[&'paths [u32]],
+    ) -> Result<Vec<Part<'paths>>, CompilerError> {
+        let types = match ty {
+            Ty::Struct(id, args) => self
+                .world
+                .struct_info(*id)
+                .fields
+                .iter()
+                .map(|(_, field)| field.instantiate_in(args, self.budget))
+                .collect::<Result<Vec<_>, _>>()?,
+            Ty::Tuple(parts) => parts
+                .iter()
+                .map(|part| part.copy_in(self.budget))
+                .collect::<Result<Vec<_>, _>>()?,
+            _ => return Err(self.budget.stop_error(CompilerError::Invalidated)),
+        };
+        let mut parts = Vec::with_capacity(types.len());
+        for (index, ty) in types.into_iter().enumerate() {
+            self.budget.work(1 + moved.len() as u64)?;
+            let below = moved
+                .iter()
+                .filter_map(|path| path.split_first())
+                .filter(|(first, _)| **first as usize == index)
+                .map(|(_, rest)| rest)
+                .collect();
+            parts.push((ty, below));
+        }
+        Ok(parts)
+    }
+
+    pub(super) fn absorb_cleanup(
+        &mut self,
+        ty: &Ty,
+        reason: CloseReason,
+        at: u32,
+    ) -> Result<(), CompilerError> {
         let world = self.world;
         let analysis = self.analysis;
         let (params, calls) = self
@@ -730,15 +829,19 @@ impl<'budget> Walk<'budget> {
             .for_type_in(world, self.budget, ty)?;
         for &close in &calls {
             self.budget.work(1)?;
+            let kind = SourceKind::Close(close, reason);
             match close {
-                Close::Fn(close) => {
-                    self.calls.insert_in(self.budget, close)?;
+                Close::Fn(id) => {
+                    self.calls.insert_in(self.budget, id)?;
                     self.budget.work(1)?;
-                    self.absorb_direct(&analysis.fns[close.0 as usize])?;
+                    let found = &analysis.fns[id.0 as usize];
+                    self.absorb_direct(found)?;
+                    self.note(&found.ground, kind, at)?;
                 }
-                Close::Builtin(close) => {
-                    let found = self.primitive_summary(world.builtin(close))?;
+                Close::Builtin(id) => {
+                    let found = self.primitive_summary(world.builtin(id))?;
                     self.absorb_direct(&found)?;
+                    self.note(&found.ground, kind, at)?;
                     retire_effects(self.budget, found)?;
                 }
             }
@@ -764,6 +867,56 @@ impl<'budget> Walk<'budget> {
     pub(super) fn absorb_direct(&mut self, found: &FnEffects) -> Result<(), CompilerError> {
         self.effects.absorb_direct_in(self.budget, found)?;
         Ok(())
+    }
+
+    /// Notes that each of `effects` enters at `at` as `kind`.
+    pub(super) fn note(
+        &mut self,
+        effects: &EffectSet,
+        kind: SourceKind,
+        at: u32,
+    ) -> Result<(), CompilerError> {
+        for effect in effects.iter() {
+            self.budget.work(1)?;
+            self.effects
+                .sources
+                .insert_in(self.budget, EffectSource { effect, kind, at })?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn start(&self, expr: ExprId) -> u32 {
+        self.ast.expr(expr).span.start
+    }
+
+    /// The callee as written: a name, the last name of a path, or the whole expression.
+    pub(super) fn written_name(&self, expr: ExprId) -> Result<SourceName, CompilerError> {
+        let mut expression = self.ast.expr(expr);
+        while let ast::ExprKind::Call { callee, .. } = &expression.kind {
+            self.budget.work(1)?;
+            expression = self.ast.expr(*callee);
+        }
+        let span = match &expression.kind {
+            ast::ExprKind::Field { name, .. } | ast::ExprKind::MethodCall { name, .. } => name.span,
+            _ => expression.span,
+        };
+        Ok(SourceName::Written(span.start, span.end))
+    }
+
+    pub(super) fn call_name(&self, call: ExprId) -> Result<SourceName, CompilerError> {
+        self.budget.lookup(4)?;
+        Ok(
+            match self
+                .tables
+                .call_resolutions
+                .get(&call)
+                .map(|resolution| resolution.target)
+            {
+                Some(CallTarget::Fn(id)) => SourceName::Fn(id),
+                Some(CallTarget::Builtin(id)) => SourceName::Builtin(id),
+                _ => self.written_name(call)?,
+            },
+        )
     }
 
     /// Whether `callee` is a wrapper of a foreign declaration, whose callables run without a scheduler turn.
@@ -816,7 +969,13 @@ impl<'budget> Walk<'budget> {
         {
             self.report_parking_callback(expr)?;
         }
-        if !found.is_empty_in(self.budget)? || self.public_ceiling(expr)?.is_some() {
+        let binds = match position {
+            Position::Bind(scope, slot) | Position::BindFlow(scope, slot, _) => {
+                self.slot_row(scope, slot)?.is_some()
+            }
+            _ => false,
+        };
+        if binds || !found.is_empty_in(self.budget)? || self.public_ceiling(expr)?.is_some() {
             self.flow_fn_value(expr, position, &found)?;
         }
         retire_effects(self.budget, found)
@@ -824,27 +983,42 @@ impl<'budget> Walk<'budget> {
 
     /// A local lent to an `inout` parameter may hold whatever the callee writes back: it fits the row the two share.
     pub(super) fn lend_slot(&mut self, expr: ExprId) -> Result<(), CompilerError> {
-        let tables = self.tables;
-        self.budget.lookup(8)?;
-        let (Some(resolution), Some(Ty::Fn(_, _, row))) = (
-            tables.name_resolutions.get(&expr).copied(),
-            tables.expr_tys.get(&expr),
-        ) else {
-            return Ok(());
-        };
-        let slot = match resolution {
-            NameRes::Local(slot) => Some((self.scopes.len() - 1, slot)),
-            NameRes::Capture(index) => self.resolve_capture(self.scopes.len() - 1, index)?,
+        self.budget.lookup(4)?;
+        let slot = match self.tables.name_resolutions.get(&expr).copied() {
+            Some(NameRes::Local(slot)) => Some((self.scopes.len() - 1, slot)),
+            Some(NameRes::Capture(index)) => self.resolve_capture(self.scopes.len() - 1, index)?,
             _ => None,
         };
-        let Some((scope, slot)) = slot else {
+        match slot {
+            Some((scope, slot)) => self.absorb_slot_row(scope, slot),
+            None => Ok(()),
+        }
+    }
+
+    pub(super) fn initialize_slot(&mut self, slot: u32) -> Result<(), CompilerError> {
+        let key = (self.scopes.last().and_then(|scope| scope.body), slot);
+        self.initialized.insert_in(self.budget, key)?;
+        Ok(())
+    }
+
+    /// A slot no `let` bound, such as an `inout` parameter's, may still hold what it came with once it is assigned.
+    pub(super) fn keep_slot_row(&mut self, scope: usize, slot: u32) -> Result<(), CompilerError> {
+        let key = (self.scopes[scope].body, slot);
+        if self.initialized.contains_in(self.budget, key)? {
+            return Ok(());
+        }
+        self.absorb_slot_row(scope, slot)
+    }
+
+    fn absorb_slot_row(&mut self, scope: usize, slot: u32) -> Result<(), CompilerError> {
+        let Some(row) = self.slot_row(scope, slot)? else {
             return Ok(());
         };
-        let written = self.row_summary(row)?;
+        let held = self.row_summary(&row)?;
         self.budget.work(1)?;
         let key = (self.scopes[scope].body, slot);
-        self.slots_grew |= self.slots.absorb_in(self.budget, key, &written)?;
-        retire_effects(self.budget, written)
+        self.slots_grew |= self.slots.absorb_in(self.budget, key, &held)?;
+        retire_effects(self.budget, held)
     }
 
     pub(super) fn place_structural_fn(
@@ -866,6 +1040,7 @@ impl<'budget> Walk<'budget> {
         self.budget.work(1)?;
         let mut found = FnEffects::new_in(self.budget)?;
         found.absorb_direct_in(self.budget, &self.analysis.fns[id.0 as usize])?;
+        found.unplaced.extend_in(self.budget, &found.ground)?;
         Ok(found)
     }
 
@@ -875,6 +1050,7 @@ impl<'budget> Walk<'budget> {
         let mut found = FnEffects::new_in(self.budget)?;
         found.absorb_direct_in(self.budget, &reached)?;
         retire_effects(self.budget, reached)?;
+        found.unplaced.extend_in(self.budget, &found.ground)?;
         Ok(found)
     }
 
@@ -956,6 +1132,7 @@ impl<'budget> Walk<'budget> {
         for effect in effects {
             self.budget.work(1)?;
             found.ground.insert_in(self.budget, effect)?;
+            found.unplaced.insert_in(self.budget, effect)?;
             found.origins.insert_in(
                 self.budget,
                 CaptureOrigin {
@@ -997,7 +1174,7 @@ impl<'budget> Walk<'budget> {
     ) -> Result<(), CompilerError> {
         if !matches!(
             position,
-            Position::PolyArg | Position::Callee | Position::Bind(..) | Position::BindFlow(..)
+            Position::PolyArg(_) | Position::Callee | Position::Bind(..) | Position::BindFlow(..)
         ) {
             self.effects.absorb_evidence_in(self.budget, found)?;
         }
@@ -1018,8 +1195,15 @@ impl<'budget> Walk<'budget> {
             Some(Row::Forwarded) | None => false,
         };
         match position {
-            Position::PolyArg | Position::Callee => {
+            Position::PolyArg(call) => {
                 self.effects.absorb_in(self.budget, found)?;
+                let kind = SourceKind::Argument(self.call_name(call)?);
+                self.note(&found.unplaced, kind, self.start(call))?;
+            }
+            Position::Callee => {
+                self.effects.absorb_in(self.budget, found)?;
+                let kind = SourceKind::Call(self.written_name(expr)?);
+                self.note(&found.unplaced, kind, self.start(expr))?;
             }
             Position::Bind(scope, slot) | Position::BindFlow(scope, slot, _) => {
                 self.budget.work(1)?;
@@ -1036,6 +1220,7 @@ impl<'budget> Walk<'budget> {
                     self.report_escape(expr, found)?;
                 } else if stored {
                     self.retain_ground_origins(found)?;
+                    self.note(&found.ground, SourceKind::Retained, self.start(expr))?;
                 }
             }
         }

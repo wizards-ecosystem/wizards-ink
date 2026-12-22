@@ -15,7 +15,7 @@ pub(super) const WORKER_STACK: usize = 64 << 20;
 const LAWS: &str = "crates/wizc/tests/programs/laws/";
 
 // The run programs the full sweep judges, at least: raised when coverage grows, so it never erodes unnoticed.
-const JUDGED: usize = 540;
+const JUDGED: usize = 543;
 
 // The soak counts the oracle's owners every this many steps.
 const SOAK_WATCH: u64 = 64;

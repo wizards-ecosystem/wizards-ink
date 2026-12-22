@@ -26,7 +26,7 @@ use crate::compiler_control::{CompilerError, CompilerRequest};
 use crate::diagnostics::{PositionColumns, SourceIndex};
 use wizir::ids::ExprId;
 use wizir::ids::StructId;
-use wizir::span::Span;
+use wizir::span::{At, Span};
 
 pub(super) struct Projection<'session, 'request> {
     view: ProgramView<'session>,
@@ -274,31 +274,8 @@ impl Projection<'_, '_> {
         if span.start > span.end {
             return Err(meter.stop_error(CompilerError::Invalidated));
         }
-        let (start, end) = if let Some(indices) = self.view.indices {
-            let admitted = indices
-                .get(index)
-                .ok_or_else(|| self.request.fail(CompilerError::Invalidated))?;
-            self.admit_program()?;
-            let start = admitted
-                .positions
-                .at(meter, span.start, PositionColumns::Scalar)?
-                .ok_or_else(|| self.request.fail(CompilerError::Invalidated))?;
-            let end = admitted
-                .positions
-                .at(meter, span.end, PositionColumns::Scalar)?
-                .ok_or_else(|| self.request.fail(CompilerError::Invalidated))?;
-            (start, end)
-        } else {
-            let slot = self.positions_slot(index)?;
-            let positions = &self.positions[slot].1;
-            let start = positions
-                .at(meter, span.start, PositionColumns::Scalar)?
-                .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
-            let end = positions
-                .at(meter, span.end, PositionColumns::Scalar)?
-                .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
-            (start, end)
-        };
+        let start = self.position(index, span.start)?;
+        let end = self.position(index, span.end)?;
         admit_aggregate_owner(meter)?;
         let file = copy_prepaid_text(meter, &self.view.modules[index].path)?;
         meter.poll()?;
@@ -308,6 +285,25 @@ impl Projection<'_, '_> {
             start,
             end,
         })
+    }
+
+    fn position(&mut self, index: usize, offset: u32) -> Result<At, CompilerError> {
+        let meter = self.request.control();
+        if let Some(indices) = self.view.indices {
+            let admitted = indices
+                .get(index)
+                .ok_or_else(|| self.request.fail(CompilerError::Invalidated))?;
+            self.admit_program()?;
+            return admitted
+                .positions
+                .at(meter, offset, PositionColumns::Scalar)?
+                .ok_or_else(|| self.request.fail(CompilerError::Invalidated));
+        }
+        let slot = self.positions_slot(index)?;
+        self.positions[slot]
+            .1
+            .at(meter, offset, PositionColumns::Scalar)?
+            .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))
     }
 
     fn positions_slot(&mut self, index: usize) -> Result<usize, CompilerError> {

@@ -183,6 +183,20 @@ fn human_effects(rows: List<EffectRow>) -> String {
             lines.push(module)
         }
         lines.push("  {row.name}: inferred: {inferred_summary(row.callable)}")
+        let sources = row.callable.sources
+        var said = List<String>()
+        for at in 0..sources.len() {
+            let (authority, _, _, _, _, _) = sources[at]
+            said.push(query_authority.source_phrase(sources[at]))
+            let last = match sources.get(at + 1) {
+                Some((next, _, _, _, _, _)) => next != authority
+                None => true
+            }
+            if last {
+                lines.push("    {authority}: {said.join("; ")}")
+                said = []
+            }
+        }
     }
     "{lines.join("\n")}\n"
 }

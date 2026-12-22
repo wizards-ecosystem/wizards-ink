@@ -1,7 +1,10 @@
 use crate::api::retirement::retire_text_collection;
-use crate::api::{CallableFacts, CaptureOrigin, EvidenceFact, module_id};
+use crate::api::{
+    CallableFacts, CaptureOrigin, CloseFactReason, EffectSourceFact, EvidenceFact, SourceFactKind,
+    module_id,
+};
 use crate::ast;
-use crate::check::effects::BehaviorFacet;
+use crate::check::effects::{BehaviorFacet, CloseReason, EffectSource, SourceKind, SourceName};
 use crate::check::types::{Row, Ty};
 use crate::check::world::{RequirementInfo, ValueDef};
 use crate::compiler_control::CompilerError;
@@ -10,7 +13,7 @@ use crate::compiler_control::materialize::{
     admit_aggregate_owner, copy_prepaid_text, format_prepaid_text, push_admitting_shell, text_eq,
     u64_len,
 };
-use wizir::ids::FnId;
+use wizir::ids::{Close, FnId, ModuleId};
 
 use super::texts::{add_len, copy_selected_texts, copy_sorted_texts};
 use super::{Projection, push_node};
@@ -72,6 +75,7 @@ impl Projection<'_, '_> {
             behavior: Vec::new(),
             unknown,
             origins: Vec::new(),
+            sources: Vec::new(),
             reserved: Vec::new(),
             forwards: Vec::new(),
             cleanup_forwards: Vec::new(),
@@ -200,8 +204,11 @@ impl Projection<'_, '_> {
         Ok(facts)
     }
 
-    pub(in crate::api) fn function_facts(&self, id: FnId) -> Result<CallableFacts, CompilerError> {
-        let meter = self.meter();
+    pub(in crate::api) fn function_facts(
+        &mut self,
+        id: FnId,
+    ) -> Result<CallableFacts, CompilerError> {
+        let meter = self.request.control();
         let world = &self.view.checked.world;
         let index = id.0 as usize;
         meter.work(1)?;
@@ -216,7 +223,107 @@ impl Projection<'_, '_> {
             .fns
             .get(index)
             .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
-        self.summary_facts(found, Some(info))
+        let mut facts = self.summary_facts(found, Some(info))?;
+        let sources = self
+            .view
+            .checked
+            .effects
+            .sources
+            .get(index)
+            .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
+        facts.sources = self.source_facts(sources.iter(), info.module)?;
+        Ok(facts)
+    }
+
+    /// Each distinct source of each effect at its first line, ordered by effect and line; a callable of another package has none.
+    pub(super) fn source_facts<'source>(
+        &mut self,
+        sources: impl Iterator<Item = &'source EffectSource>,
+        module: ModuleId,
+    ) -> Result<Vec<EffectSourceFact>, CompilerError> {
+        let meter = self.request.control();
+        let world = &self.view.checked.world;
+        let Some(index) = self.view.index_of_module(module) else {
+            return Ok(Vec::new());
+        };
+        let owner = &self.view.modules[index];
+        if !owner.in_root_package() {
+            return Ok(Vec::new());
+        }
+        let source = owner.source.as_str();
+        let written = |start: u32, end: u32| -> Result<&str, CompilerError> {
+            source
+                .get(start as usize..end as usize)
+                .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))
+        };
+        let named = |name: SourceName| -> Result<&str, CompilerError> {
+            Ok(match name {
+                SourceName::Fn(id) => world.fn_info(id).name.as_str(),
+                SourceName::Builtin(id) => world.builtin(id).written.name.as_ref(),
+                SourceName::Written(start, end) => written(start, end)?,
+            })
+        };
+        let resource = |close: Close| -> &str {
+            let first = match close {
+                Close::Fn(id) => world.fn_info(id).params.first().map(|param| &param.ty),
+                Close::Builtin(id) => world.builtin(id).params.first(),
+            };
+            match first {
+                Some(crate::check::types::Ty::Struct(id, _)) => {
+                    world.struct_info(*id).name.as_str()
+                }
+                _ => "",
+            }
+        };
+        let mut rows: Vec<SourceRow<'_>> = Vec::new();
+        let mut rows_capacity = 0;
+        let mut key_bytes = 0u64;
+        for found in sources {
+            meter.work(1)?;
+            let (kind, name, reason, via) = match found.kind {
+                SourceKind::Call(callee) => {
+                    (SourceFactKind::Call, Some(named(callee)?), None, None)
+                }
+                SourceKind::Argument(callee) => {
+                    (SourceFactKind::Argument, Some(named(callee)?), None, None)
+                }
+                SourceKind::Close(close, reason) => {
+                    let (reason, via) = match reason {
+                        CloseReason::Owned => (CloseFactReason::Owned, None),
+                        CloseReason::Borrowed => (CloseFactReason::Borrowed, None),
+                        CloseReason::Handoff(callee) => {
+                            (CloseFactReason::Handoff, Some(named(callee)?))
+                        }
+                    };
+                    (
+                        SourceFactKind::Close,
+                        Some(resource(close)),
+                        Some(reason),
+                        via,
+                    )
+                }
+                SourceKind::Contract => (SourceFactKind::Contract, None, None, None),
+                SourceKind::Retained => (SourceFactKind::Retained, None, None, None),
+            };
+            let effect = world.effects.path(found.effect);
+            for text in [Some(effect), name, via].into_iter().flatten() {
+                add_len(meter, &mut key_bytes, text.len())?;
+            }
+            let line = self
+                .position(index, found.at)?
+                .line
+                .checked_add(1)
+                .ok_or_else(|| meter.overflow_error())?;
+            push_admitting_shell(
+                meter,
+                &mut rows,
+                &mut rows_capacity,
+                (effect, kind, name, reason, via, line),
+            )?;
+        }
+        meter.sort(u64_len(meter, rows.len())?, key_bytes)?;
+        rows.sort_unstable();
+        first_lines(meter, &rows, key_bytes)
     }
 
     pub(super) fn summary_facts(
@@ -311,6 +418,7 @@ impl Projection<'_, '_> {
             behavior,
             unknown: found.unknown,
             origins,
+            sources: Vec::new(),
             reserved,
             forwards,
             cleanup_forwards,
@@ -375,6 +483,29 @@ pub(super) fn copy_callable_facts(
         };
         push_admitting_shell(budget, &mut origins, &mut capacity, copied)?;
     }
+    let mut sources = Vec::new();
+    let mut sources_capacity = 0;
+    for source in &facts.sources {
+        budget.work(1)?;
+        admit_aggregate_owner(budget)?;
+        let copied = EffectSourceFact {
+            effect: copy_prepaid_text(budget, &source.effect)?,
+            kind: source.kind,
+            name: source
+                .name
+                .as_deref()
+                .map(|name| copy_prepaid_text(budget, name))
+                .transpose()?,
+            reason: source.reason,
+            via: source
+                .via
+                .as_deref()
+                .map(|via| copy_prepaid_text(budget, via))
+                .transpose()?,
+            line: source.line,
+        };
+        push_admitting_shell(budget, &mut sources, &mut sources_capacity, copied)?;
+    }
     let mut evidence = Vec::new();
     let mut evidence_capacity = 0;
     for fact in &facts.evidence {
@@ -392,6 +523,7 @@ pub(super) fn copy_callable_facts(
         behavior,
         unknown: facts.unknown,
         origins,
+        sources,
         evidence,
         reserved: copy_selected_texts(budget, facts.reserved.iter().map(String::as_str))?,
         forwards: copy_selected_texts(budget, facts.forwards.iter().map(String::as_str))?,
@@ -404,6 +536,73 @@ pub(super) fn copy_callable_facts(
             None => None,
         },
     })
+}
+
+type SourceRow<'text> = (
+    &'text str,
+    SourceFactKind,
+    Option<&'text str>,
+    Option<CloseFactReason>,
+    Option<&'text str>,
+    u32,
+);
+
+type SourceLine<'text> = (
+    &'text str,
+    u32,
+    SourceFactKind,
+    Option<&'text str>,
+    Option<CloseFactReason>,
+    Option<&'text str>,
+);
+
+/// One fact per distinct source in sorted `rows`, at its first line, ordered by effect and line.
+fn first_lines(
+    budget: &dyn Budget,
+    rows: &[SourceRow<'_>],
+    key_bytes: u64,
+) -> Result<Vec<EffectSourceFact>, CompilerError> {
+    let mut keyed: Vec<SourceLine<'_>> = Vec::new();
+    let mut keyed_capacity = 0;
+    for (index, row) in rows.iter().enumerate() {
+        budget.work(1)?;
+        let (effect, kind, name, reason, via, line) = *row;
+        if index > 0 {
+            let previous = rows[index - 1];
+            if (previous.0, previous.1, previous.2, previous.3, previous.4)
+                == (effect, kind, name, reason, via)
+            {
+                continue;
+            }
+        }
+        push_admitting_shell(
+            budget,
+            &mut keyed,
+            &mut keyed_capacity,
+            (effect, line, kind, name, reason, via),
+        )?;
+    }
+    budget.sort(u64_len(budget, keyed.len())?, key_bytes)?;
+    keyed.sort_unstable();
+    let mut facts = Vec::new();
+    let mut capacity = 0;
+    for (effect, line, kind, name, reason, via) in keyed {
+        budget.work(1)?;
+        admit_aggregate_owner(budget)?;
+        let fact = EffectSourceFact {
+            effect: copy_prepaid_text(budget, effect)?,
+            kind,
+            name: name
+                .map(|name| copy_prepaid_text(budget, name))
+                .transpose()?,
+            reason,
+            via: via.map(|via| copy_prepaid_text(budget, via)).transpose()?,
+            line,
+        };
+        push_admitting_shell(budget, &mut facts, &mut capacity, fact)?;
+    }
+    budget.poll()?;
+    Ok(facts)
 }
 
 fn difference_texts(
