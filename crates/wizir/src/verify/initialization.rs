@@ -439,7 +439,10 @@ impl State {
             self.place(context, writeback.source.place, site)?;
             self.write(start + writeback.param);
         }
-        if matches!(callee, Callee::Value(_) | Callee::Builtin(_)) {
+        if matches!(
+            callee,
+            Callee::Value(_) | Callee::Builtin(_) | Callee::Bound(..)
+        ) {
             self.invalidate_cells();
         }
         if let Callee::Value(reg) | Callee::Bound(reg, _) = callee {

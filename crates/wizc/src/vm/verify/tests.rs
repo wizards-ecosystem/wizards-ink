@@ -950,6 +950,33 @@ const ENTRIES: &str = "let entries = [1]\n\nfn table() -> List<Int> {\n var out:
      fn main() uses io {\n print(\"{table().len()}\")\n scope {\n let a = spawn size()\n let b = spawn size()\n\
      print(\"{a.join()} {b.join()}\")\n }\n}\n";
 
+const EACH: &str = "interface Each {\n fn each(value: Self, f: fn(Int))\n}\n\
+     conform Int to Each {\n fn each(value: Int, f: fn(Int)) {\n f(value)\n }\n}\n\
+     fn total<T: Each>(x: T) -> Int {\n var xs = [1]\n x.each(fn(k: Int) { xs = [k, k] })\n xs.len()\n}\n\
+     fn main() uses io {\n print(\"{total(3)}\")\n}\n";
+
+/// `total` borrows the cell its closure replaces, calls the requirement, and reads the borrow.
+fn borrow_across_a_requirement(program: &mut Program) {
+    let captures = program.captures.clone();
+    let total = body_named(program, "total");
+    let cell = total.code.iter().find_map(|op| match *op {
+        Op::Closure(_, _, at) => captures[at as usize]
+            .iter()
+            .find_map(|source| match source {
+                CaptureSrc::Shared(root) => Some(*root),
+                _ => None,
+            }),
+        _ => None,
+    });
+    let bound = |op: &Op| matches!(op, Op::Call(_, Callee::Bound(..), ..));
+    let at = total.code.iter().position(bound).expect("a bound call");
+    let (borrowed, same, plan) = (fresh(total), fresh(total), total.unwind[at]);
+    let read = Op::Eq(same, borrowed, borrowed);
+    insert(program, ("total", at + 1), read, plan, None);
+    let cell = Operand::new(cell.expect("a shared cell"), Mode::Borrow);
+    insert(program, ("total", at), Op::Load(borrowed, cell), plan, None);
+}
+
 /// The function an image's code calls by `name`.
 fn function_of(program: &Program, name: &str) -> FnId {
     let named = |&body: &BodyId| program.bodies[body.0 as usize].name == name;
@@ -1011,15 +1038,14 @@ fn functions_for(program: &mut Program, from: [i64; 2]) {
 /// Where `main` calls `name`, and that call's inout places.
 fn lent_to(program: &mut Program, name: &str) -> (usize, usize) {
     let id = function_of(program, name);
-    let calls = body_named(program, "main").code.iter().enumerate();
+    let mut calls = body_named(program, "main").code.iter().enumerate();
     calls
-        .filter_map(|(at, op)| match *op {
+        .find_map(|(at, op)| match *op {
             Op::Call(_, Callee::Fn(callee), _, _, places) if callee == id => {
                 Some((at, places as usize))
             }
             _ => None,
         })
-        .next()
         .unwrap_or_else(|| panic!("no call of {name}"))
 }
 
@@ -1622,6 +1648,12 @@ fn every_route_to_a_mistyped_register_is_refused() {
             SHARED_READ,
             Changes(|program| load_cell(program, true, Mode::Borrow)),
             Refused("a borrow names a local place"),
+        ),
+        (
+            "a borrow of a cell read after a requirement's call that replaces its value",
+            EACH,
+            Changes(borrow_across_a_requirement),
+            Refused("a borrowed slot retains its original live owner"),
         ),
         (
             "a shared capture moved out by a closure that runs twice",
