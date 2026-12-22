@@ -665,7 +665,7 @@ fn project_checks_use_the_declared_language_level() {
     let written = "fn main() {\ncell count=1\ncount += 2\nlet _ = count\n}\n";
     let file = format!("/{main_path}");
     host.files.insert(file.clone(), written.as_bytes().to_vec());
-    let position = json!({"file": file, "line": 3, "column": 1, "expectedRevision": 0});
+    let position = json!({"file": file, "line": 2, "column": 0, "expectedRevision": 0});
     let requests = [
         json!({"method": "open", "params": {"file": file}}),
         json!({"method": "format", "params": {"file": file}}),
