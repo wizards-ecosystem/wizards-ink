@@ -407,24 +407,25 @@ impl Vm<'_> {
         self.free_scopes.insert(id);
     }
 
-    /// Leaves the innermost scope once its tasks finish; `false` means the task parked and the op
-    /// will run again.
-    pub(super) fn close_scope(&mut self, site: Site) -> Trap<bool> {
+    /// Leaves the innermost scope once its tasks finish and closes the results no join took, or parks the
+    /// task, which will run the op again.
+    pub(super) fn close_scope(&mut self, site: Site) -> Trap<Option<Value>> {
         if !self.passes_checkpoint(site)? {
-            return Ok(false);
+            return Ok(None);
         }
         let current = self.current;
         let scope = *self.task(current).open.last().expect("a scope to close");
         if self.scope(scope).live > 0 {
             self.retry();
             self.park(Some(WaitReason::Scope(scope)), site)?;
-            return Ok(false);
+            return Ok(None);
         }
         self.leave_scope(scope);
-        Ok(true)
+        self.begin_retirement(self.frames.len() - 1, site)
+            .unwrap_or(Ok(None))
     }
 
-    /// Leaves the quiescent innermost scope, closing the results no join took.
+    /// Leaves the quiescent innermost scope, retiring the results no join took.
     pub(super) fn leave_scope(&mut self, scope: usize) {
         self.task_mut(self.current).open.pop();
         let results = self.scope_mut(scope).results.exit_results();

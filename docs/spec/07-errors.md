@@ -451,13 +451,15 @@ suppressed panic: close of bad fails
 - Then one `  in NAME at SITE` line per active call, innermost first: `NAME` is the function,
   `fn(..)` for a closure, and `close` for a cleanup the compiler called; `SITE` is where that
   call was made, or, for `main`, the declaration. A `close` line names the block whose cleanup
-  called it when that block ended normally. When a failure or a cancellation unwinds the block, it
-  names the operation the unwind left in that frame: the one that failed or was cancelled in the
-  innermost frame, the call in an outer one. A task cancelled between two turns of a loop left the
-  loop, and a frame that had run nothing, as in a task cancelled before it started or a call past
-  the depth limit, left its body: the function's declaration, or the spawned expression. A
-  spawned task's lines continue the lines its spawner had at the `spawn`, and the thunk a `spawn`
-  or `supervise` body enters has no line of its own; `propagate()` adds `in supervise at SITE`,
+  called it when that block ended normally: a function's body for its parameters, a `match` arm's
+  for what its pattern bound, the `scope` for a result nobody joined. A `return`, `break`, `continue`
+  or `try` that leaves blocks is itself named, for everything it closes. When a failure or a
+  cancellation unwinds the block, the line names the operation the unwind left in that frame: the
+  one that failed or was cancelled in the innermost frame, the call in an outer one. A task
+  cancelled between two turns of a loop left the loop, and a frame that had run nothing, as in a
+  task cancelled before it started or a call past the depth limit, left its body: the function's
+  declaration, or the spawned expression. A spawned task's lines continue the lines its spawner
+  had at the `spawn`, and the thunk a `spawn` or `supervise` body enters has no line of its own; `propagate()` adds `in supervise at SITE`,
   the `supervise` expression, innermost. A stack deeper than seventeen calls shows its eight innermost and eight outermost lines with
   `  ... N more frames ...` between.
 - Each cause suppressed on the primary follows, in the order it was suppressed, each

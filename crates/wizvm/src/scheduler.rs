@@ -68,11 +68,7 @@ impl Vm<'_> {
                         self.abandon_left_waits();
                         return Termination::root_outcome(self.global_exit.take(), Ok(value));
                     }
-                    if self.task(self.current).cancelling {
-                        self.fail_task(self.cancellation(root_site))?;
-                    } else {
-                        self.finish_task(value, root_site)?;
-                    }
+                    self.finish_task(value, root_site)?;
                 }
                 Ok(_) => {}
                 Err(panic) if self.current == 0 => {
@@ -419,7 +415,11 @@ impl Vm<'_> {
                 .is_some_and(|unwind| unwind.waiting.is_none());
             // A task woken into cancellation or a deadlock inside a handoff takes
             // it at that operation, which hands back what the operation still owns.
-            if (deadlocked || cancelling && !shielded) && !leaving && self.parked_in_handoff() {
+            if (deadlocked || cancelling && !shielded)
+                && !leaving
+                && yielded.is_none()
+                && self.parked_in_handoff()
+            {
                 return Ok(());
             }
             let mut anchor = None;

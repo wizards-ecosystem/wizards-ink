@@ -43,14 +43,18 @@ impl<C: Choices> Writer<'_, C> {
         DELAYS[self.rng.below(DELAYS.len())]
     }
 
-    /// `tasks` holds the handles the block may join or cancel, and `None` where no scope encloses it lexically.
-    fn block(&mut self, depth: usize, mut tasks: Option<&mut Vec<usize>>) -> String {
+    fn block(&mut self, depth: usize, tasks: Option<&mut Vec<usize>>) -> String {
+        self.statements(depth, tasks) + "()\n"
+    }
+
+    /// `tasks` holds the handles these may join or cancel, and `None` where no scope encloses them lexically.
+    fn statements(&mut self, depth: usize, mut tasks: Option<&mut Vec<usize>>) -> String {
         let mut text = String::new();
         for _ in 0..STATEMENTS {
             if self.nodes >= NODES {
                 break;
             }
-            let nested = if depth < DEPTH { 8 } else { 0 };
+            let nested = if depth < DEPTH { 12 } else { 0 };
             let kind = self.rng.below(17 + nested);
             if kind < 2 {
                 break;
@@ -128,6 +132,19 @@ impl<C: Choices> Writer<'_, C> {
                     }
                 }
                 21..=23 => self.scope_of_tasks(depth),
+                25 => format!("loop {{\n{}break\n}}", self.statements(depth + 1, None)),
+                26 => self.taking(at, depth),
+                27 if tasks.is_some() => {
+                    let body = self.statements(depth + 1, None);
+                    let made = self.made(at, depth);
+                    format!("let _ = spawn {{\n{body}{made}\n}}")
+                }
+                27 | 28 => {
+                    let made = self.made(at, depth);
+                    format!(
+                        "match Some({made}) {{\nSome(held{at}) => print(\"arm {at}\")\nNone => ()\n}}"
+                    )
+                }
                 _ => {
                     let body = self.block(depth + 1, None);
                     format!(
@@ -140,8 +157,34 @@ impl<C: Choices> Writer<'_, C> {
             text.push_str(&statement);
             text.push('\n');
         }
-        text.push_str("()\n");
         text
+    }
+
+    /// A call of a function that takes a resource and leaves at its end, by a `return`, or by one out of a scope.
+    fn taking(&mut self, at: usize, depth: usize) -> String {
+        let before = self.listeners.len();
+        let made = self.made(at, depth);
+        let inside = self.listeners.len();
+        let exit = self.rng.below(3);
+        let mut scoped = Vec::new();
+        let mut body = self.statements(depth + 1, (exit == 2).then_some(&mut scoped));
+        if exit > 0 {
+            body.push_str("if early {\nreturn\n}\n");
+        }
+        if exit == 2 {
+            body = format!("scope {{\n{body}}}\n");
+        }
+        let name = format!("{}x{at}", self.index);
+        let held = &self.listeners[inside..];
+        let fields = each(held, |listener| format!(", idle{listener}: net.Listener"));
+        let given = each(held, |listener| format!(", idle{listener}"));
+        let effects = effects(self.listeners.len() > before);
+        let item = format!(
+            "fn f{name}(g0: Channel<Int>, g1: Channel<Int>, early: Bool, taken: R{name}{fields}) uses {effects} {{\n\
+             {body}print(\"left {at} at {{time.monotonic_ms()}}\")\n}}\n\n"
+        );
+        self.items.push_str(&item);
+        format!("f{name}(g0, g1, true, {made}{given})")
     }
 
     fn scope_of_tasks(&mut self, depth: usize) -> String {

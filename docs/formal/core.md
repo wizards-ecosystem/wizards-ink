@@ -1732,9 +1732,7 @@ operation, which delivers `cancel` there unless `cleanup-shield > 0`, when it pe
 operation again and may block again. A sender still owns its value and a receiver owns a value
 already delivered to it. A task awaiting an actor's reply is marked and stays parked until
 `[R-REPLY]` or `[R-ACTOR-FAIL]` wakes it. A task parked on a host operation inside a shielded cleanup stays
-parked. A cancelled task that reaches its last return before a checkpoint
-receives `cancel` there, and its own unwind cleans the result it never delivered. A
-checkpoint inside cleanup observes `cleanup-shield > 0` and
+parked. A checkpoint inside cleanup observes `cleanup-shield > 0` and
 continues the cleanup. A cancellation still pending where a cleanup plan of a normal exit ends
 and the shield falls to zero is delivered there, before the value that exit carries. A child that retires with `cancel(site, s*)` is no failure of its scope: the
 scope swallows the cancellation, cancels no sibling, and its owner sees only a child retired.

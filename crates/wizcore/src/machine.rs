@@ -262,10 +262,20 @@ impl From<Stuck> for Stop {
 /// `[G-SIGNAL]`, for the signals the sequential fragment raises.
 #[derive(Debug)]
 enum Signal {
-    Return(Value),
-    Break,
-    Continue,
+    Return(Value, Site),
+    Break(Site),
+    Continue(Site),
     Fail(Box<Failure>),
+}
+
+impl Signal {
+    /// Where a `close` it calls on its way out is called.
+    fn site(&self) -> Site {
+        match self {
+            Self::Return(_, site) | Self::Break(site) | Self::Continue(site) => *site,
+            Self::Fail(failure) => failure.left,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -539,7 +549,7 @@ enum Frame {
     },
     Args(Args),
     Return(Return),
-    ReturnValue,
+    ReturnValue(Site),
     IterStart(T),
     Iterate(T, Iter),
     WhileCond(T),
@@ -1022,17 +1032,17 @@ impl<'program> Machine<'program> {
                     awaiting: Awaiting::Callee,
                 })?;
             }
-            Term::Return(value) => {
-                self.context(Frame::ReturnValue);
+            Term::Return(value, site) => {
+                self.context(Frame::ReturnValue(*site));
                 self.control = Control::Eval(Rc::clone(value));
             }
-            Term::Break => {
+            Term::Break(site) => {
                 self.fire(Rule::RControl);
-                self.control = Control::Signal(Signal::Break);
+                self.control = Control::Signal(Signal::Break(*site));
             }
-            Term::Continue => {
+            Term::Continue(site) => {
                 self.fire(Rule::RControl);
-                self.control = Control::Signal(Signal::Continue);
+                self.control = Control::Signal(Signal::Continue(*site));
             }
             Term::Loop(kind, body, _) => {
                 self.fire(Rule::RControl);
@@ -1141,7 +1151,7 @@ impl<'program> Machine<'program> {
                     && let Some(Pending::Value(value)) = pending
                 {
                     if root {
-                        self.root_returned(value);
+                        self.finish_value(&value);
                     } else {
                         self.finish_task(value);
                     }
@@ -1354,9 +1364,9 @@ impl<'program> Machine<'program> {
             }
             Frame::Return(ret) => self.returned(ret, value)?,
             Frame::Inline(_) => self.control = Control::Value(value),
-            Frame::ReturnValue => {
+            Frame::ReturnValue(site) => {
                 self.fire(Rule::RControl);
-                self.control = Control::Signal(Signal::Return(value));
+                self.control = Control::Signal(Signal::Return(value, site));
             }
             Frame::IterStart(term) => {
                 let iter = match value {
@@ -1512,37 +1522,33 @@ impl<'program> Machine<'program> {
             }
             Frame::Scope(scope) => self.leave_scope(&scope, Pending::Signal(signal))?,
             Frame::Return(ret) => match signal {
-                Signal::Return(value) => self.returned(ret, value)?,
+                Signal::Return(value, _) => self.returned(ret, value)?,
                 Signal::Fail(failure) => self.failed(ret, failure),
-                Signal::Break | Signal::Continue => {
+                Signal::Break(_) | Signal::Continue(_) => {
                     return Err(self.no_rule(Rule::RCall, "a break that leaves its function"));
                 }
             },
             frame @ (Frame::WhileBody(_) | Frame::Forever(_)) => match signal {
-                Signal::Break => {
+                Signal::Break(_) => {
                     self.fire(Rule::RControl);
                     self.control = Control::Value(Value::unit());
                 }
-                Signal::Continue => {
+                Signal::Continue(_) => {
                     self.frames.push(frame);
                     self.control = Control::Value(Value::unit());
                 }
                 signal => self.control = Control::Signal(signal),
             },
             Frame::Iterate(term, iter) => match signal {
-                Signal::Break => {
+                Signal::Break(site) => {
                     self.fire(Rule::RControl);
-                    let site = loop_site(&term);
                     self.unwind_values(remainder(iter), site, Pending::Value(Value::unit()));
                 }
-                Signal::Continue => {
+                Signal::Continue(_) => {
                     self.frames.push(Frame::Iterate(term, iter));
                     self.control = Control::Value(Value::unit());
                 }
-                signal => {
-                    let site = loop_site(&term);
-                    self.unwind_values(remainder(iter), site, Pending::Signal(signal));
-                }
+                signal => self.unwind_held(remainder(iter), signal),
             },
             Frame::Clean(clean) => self.entry_failed(clean, signal)?,
             Frame::ConstInit(id) => {
@@ -1596,14 +1602,13 @@ impl<'program> Machine<'program> {
             | Frame::Spawn(_)
             | Frame::SupervisePolicy(_)
             | Frame::SuperviseThunk(..)
-            | Frame::ReturnValue => self.control = Control::Signal(signal),
+            | Frame::ReturnValue(_) => self.control = Control::Signal(signal),
         }
         Ok(())
     }
 
     fn unwind_held(&mut self, held: Vec<Value>, signal: Signal) {
-        let site = self.stack.last().map_or(Site(0), |(_, site)| *site);
-        self.unwind_values(held, site, Pending::Signal(signal));
+        self.unwind_values(held, signal.site(), Pending::Signal(signal));
     }
 
     /// The owners a frame holds, newest first, under `[R-UNWIND]` for a failure and `[R-CLEAN]` otherwise.
@@ -1622,12 +1627,13 @@ impl<'program> Machine<'program> {
     }
 
     fn run_plan(&mut self, plan: Vec<Entry>, site: Site, pending: Pending) {
-        let (mode, site) = match pending {
-            Pending::Signal(Signal::Fail(failure)) => {
-                let left = failure.left;
-                (CleanMode::Unwind(failure), left)
-            }
-            pending => (CleanMode::Normal(pending), site),
+        let site = match &pending {
+            Pending::Signal(signal) => signal.site(),
+            Pending::Value(_) | Pending::Eval(_) => site,
+        };
+        let mode = match pending {
+            Pending::Signal(Signal::Fail(failure)) => CleanMode::Unwind(failure),
+            pending => CleanMode::Normal(pending),
         };
         if plan.is_empty() {
             self.resume(mode);
@@ -1724,7 +1730,9 @@ impl<'program> Machine<'program> {
             }
             CleanMode::Normal(pending) => {
                 let carried = match pending {
-                    Pending::Value(value) | Pending::Signal(Signal::Return(value)) => Some(value),
+                    Pending::Value(value) | Pending::Signal(Signal::Return(value, _)) => {
+                        Some(value)
+                    }
                     Pending::Eval(_) | Pending::Signal(_) => None,
                 };
                 if let Some(value) = carried {
@@ -2240,7 +2248,7 @@ impl<'program> Machine<'program> {
         }));
         self.frames.push(Frame::Scope(Scope {
             declared,
-            site: entry,
+            site: target.end,
             kind: ScopeKind::Entry {
                 inout,
                 retiring: target.retiring.filter(|_| admitted),
@@ -2523,7 +2531,7 @@ impl<'program> Machine<'program> {
         }
         self.frames.push(Frame::Scope(Scope {
             declared,
-            site: arm.site,
+            site: arm.end,
             kind: ScopeKind::Body,
         }));
         self.drop_parts(matched.drops, arm.site, Pending::Eval(Rc::clone(&arm.body)));
@@ -2685,18 +2693,7 @@ impl<'program> Machine<'program> {
         self.control = Control::Signal(signal);
     }
 
-    /// `[R-MAIN]` for a root value: `Err(e)` is code 1 with `Show(e)`, anything else code 0. A cancelled
-    /// root that reaches its last return before a checkpoint receives the cancellation there.
-    fn root_returned(&mut self, value: Value) {
-        if let Some(failure) = self.cancelled_at_return() {
-            self.frames.push(Frame::Main);
-            self.raised(&failure);
-            self.unwind_held(vec![value], Signal::Fail(failure));
-            return;
-        }
-        self.finish_value(&value);
-    }
-
+    /// `[R-MAIN]` for a root value: `Err(e)` is code 1 with `Show(e)`, anything else code 0.
     fn finish_value(&mut self, value: &Value) {
         self.fire(Rule::RMain);
         let error = match value {
@@ -2764,7 +2761,7 @@ fn registers_tags(control: &Control, frames: &[Frame], store: &[Slot], found: &m
             tags(value, found);
         }
     }
-    if let Control::Value(value) | Control::Signal(Signal::Return(value)) = control {
+    if let Control::Value(value) | Control::Signal(Signal::Return(value, _)) = control {
         tags(value, found);
     }
     for frame in frames {
@@ -2813,7 +2810,7 @@ fn plan_of(value: Value, plan: &mut Vec<Entry>) {
 }
 
 fn pending_tags(pending: &Pending, found: &mut Vec<Tag>) {
-    if let Pending::Value(value) | Pending::Signal(Signal::Return(value)) = pending {
+    if let Pending::Value(value) | Pending::Signal(Signal::Return(value, _)) = pending {
         tags(value, found);
     }
 }

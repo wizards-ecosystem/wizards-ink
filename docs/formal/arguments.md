@@ -1011,8 +1011,9 @@ retires `τ` in its one step.
   starts its body the same way; a restarted incarnation receives only copies, since its
   captures are `Copy`.
 - A task that retires with `value(v)` moves `v` into its result slot. A cancelled task never
-  publishes a result: one that reaches its last return before a checkpoint receives `cancel`
-  there and its own unwind cleans the result.
+  publishes a result: it is marked only while it does not run, or inside a component call
+  that then fails, and it takes `cancel` where it resumes or where the cleanup that shields it
+  ends, before any return.
 - Join of a linear result moves it out of the slot to the joiner and consumes the handle; the
   handle is linear, so no second join exists. A joiner woken into cancellation owns any result
   already delivered to it and closes it as it unwinds; one that never took it leaves it in the

@@ -74,8 +74,10 @@ pub struct Code {
     pub slots: u32,
     /// A recursive instance has a frame before its body is demanded by an admitted call.
     pub body: Option<T>,
-    /// The site its frame's own cleanup is shown at.
+    /// What a frame that has run nothing leaves.
     pub site: Site,
+    /// The body, whose end closes the parameters.
+    pub end: Site,
     /// `[S-CLOSE]`: the retiring argument's slot when this is `Close[d]`.
     pub retiring: Option<u32>,
     /// A task's thunk: each linear capture and the slot it moves into when the task starts.
@@ -128,9 +130,9 @@ pub enum Term {
     Closure(u32, Vec<Capture>),
     Call(Callee, Vec<Arg>, Site),
     Primitive(Prim, Vec<Arg>, Site),
-    Return(T),
-    Break,
-    Continue,
+    Return(T, Site),
+    Break(Site),
+    Continue(Site),
     Loop(Loop, T, Site),
     Const(u32),
     /// A constant's read or a default argument: what fails inside it unwinds the reader from this site.
@@ -148,6 +150,8 @@ pub struct Arm {
     pub guard: Option<T>,
     pub body: T,
     pub site: Site,
+    /// The body, whose end closes what the pattern bound.
+    pub end: Site,
 }
 
 #[derive(Debug)]

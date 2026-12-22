@@ -3,7 +3,7 @@
 // One child ends in a close parked on an accept no peer will claim; another returns a value whose close sleeps,
 // after a close reading its end of a connection to the program's own listener. Nothing can run: the root takes
 // the deadlock at its scope's exit, which cancels both; its unwind closes the near end, ending the read, and it
-// waits for that child again, which takes the cancellation at its last return and closes its value itself.
+// waits for that child again, which takes the cancellation where its cleanup ends and closes its value itself.
 import std.net
 import std.time
 

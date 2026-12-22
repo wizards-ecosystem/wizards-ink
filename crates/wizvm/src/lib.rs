@@ -913,18 +913,6 @@ impl Vm<'_> {
                 }
             }
             Op::Return(src) => {
-                let frame = &self.frames[index];
-                if frame.caller_base == usize::MAX
-                    && frame.persistent_slots.is_none()
-                    && self.current != 0
-                    && self.task(self.current).cancelling
-                    && !self.cancellation_held()
-                {
-                    let (anchor, site) = (frame.observed_anchor, Site { module, span });
-                    self.cancellation_checkpoint(site, anchor);
-                    // A cancelled child delivers no result, so its frame closes it.
-                    return Err(self.cancellation(site));
-                }
                 let writeback = self
                     .program
                     .body(body)
@@ -1155,8 +1143,7 @@ impl Vm<'_> {
                 return Ok(Step::Leave(None));
             }
             Op::ScopeExit => {
-                self.close_scope(Site { module, span })?;
-                return Ok(Step::Leave(None));
+                return self.close_scope(Site { module, span }).map(Step::Leave);
             }
 
             Op::Call(dst, callee, start, argc, writebacks) => {

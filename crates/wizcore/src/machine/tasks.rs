@@ -297,7 +297,7 @@ fn put<V>(slots: &mut Vec<Option<V>>, at: u32, value: V) {
 
 fn carried(pending: Pending) -> Vec<Value> {
     match pending {
-        Pending::Value(value) | Pending::Signal(Signal::Return(value)) => vec![value],
+        Pending::Value(value) | Pending::Signal(Signal::Return(value, _)) => vec![value],
         Pending::Eval(_) | Pending::Signal(_) => Vec::new(),
     }
 }
@@ -499,7 +499,7 @@ impl Machine<'_> {
             && let Some(delivery) = self.checkpoint(site)
         {
             let held = match std::mem::replace(&mut self.control, Control::Idle) {
-                Control::Value(value) | Control::Signal(Signal::Return(value)) => vec![value],
+                Control::Value(value) | Control::Signal(Signal::Return(value, _)) => vec![value],
                 _ => Vec::new(),
             };
             self.stop(delivery, held, site);
@@ -783,20 +783,6 @@ impl Machine<'_> {
         }
     }
 
-    pub(super) fn cancelled_at_return(&mut self) -> Option<Box<Failure>> {
-        let id = self.me();
-        if !self.dirty.is_empty() || !self.task(id).cancelled {
-            return None;
-        }
-        self.fire(Rule::RCancel);
-        let site = self.here();
-        Some(Box::new(self.failure(
-            Kind::Cancel,
-            CANCELLED.to_string(),
-            site,
-        )))
-    }
-
     /// `[R-SPAWN]`: the thunk, its captures already copied or moved, becomes a prepared child of the
     /// innermost open scope, admitted and published in `ready`.
     pub(super) fn spawn(&mut self, thunk: Value, site: Site) -> Stepped {
@@ -875,7 +861,7 @@ impl Machine<'_> {
         let Start { mut thunk, stack } = start;
         let body = self.body(thunk.code)?;
         let code = &self.program.code[thunk.code as usize];
-        let site = code.site;
+        let (site, end) = (code.site, code.end);
         self.frames = vec![Frame::TaskRoot];
         self.stack = stack;
         self.store = vec![Slot::Empty; code.slots as usize];
@@ -908,7 +894,7 @@ impl Machine<'_> {
         }));
         self.frames.push(Frame::Scope(Scope {
             declared,
-            site,
+            site: end,
             kind: ScopeKind::Entry {
                 inout: Vec::new(),
                 retiring: None,
@@ -963,10 +949,16 @@ impl Machine<'_> {
                 }
                 stuck = true;
             }
-        } else if let Some(delivery) = self.checkpoint(site) {
-            self.frames.push(Frame::ScopeBody(scope, site));
-            self.stop(delivery, carried(pending), site);
-            return Ok(());
+        } else {
+            let left = match &pending {
+                Pending::Signal(signal) => signal.site(),
+                Pending::Value(_) | Pending::Eval(_) => site,
+            };
+            if let Some(delivery) = self.checkpoint(left) {
+                self.frames.push(Frame::ScopeBody(scope, site));
+                self.stop(delivery, carried(pending), left);
+                return Ok(());
+            }
         }
         if self.scope(scope).live > 0 && !stuck {
             self.block(
@@ -1253,12 +1245,6 @@ impl Machine<'_> {
 
     /// A child's root returned: its result goes to its handle, its joiners wake in order, and it retires.
     pub(super) fn finish_task(&mut self, value: Value) {
-        if let Some(failure) = self.cancelled_at_return() {
-            self.frames.push(Frame::TaskRoot);
-            self.raised(&failure);
-            self.unwind_held(vec![value], Signal::Fail(failure));
-            return;
-        }
         let me = self.me();
         let handle = self.task(me).handle.expect("a child has a handle");
         self.handles[handle as usize] = Handle::Done(value);
