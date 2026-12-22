@@ -527,13 +527,12 @@ impl BodyVerifier<'_> {
                 "a vacancy names a selected list element",
             )?;
         }
-        for drop in &plan.entries {
-            self.site.require(
-                drop.slot < self.body.registers,
-                "a plan slot lies within its frame",
-            )?;
-        }
         let mut slots: Vec<Reg> = plan.entries.iter().map(|drop| drop.slot).collect();
+        slots.extend(plan.retiring);
+        self.site.require(
+            slots.iter().all(|&slot| slot < self.body.registers),
+            "a plan slot lies within its frame",
+        )?;
         slots.sort_unstable();
         self.site.require(
             slots.windows(2).all(|pair| pair[0] != pair[1]),

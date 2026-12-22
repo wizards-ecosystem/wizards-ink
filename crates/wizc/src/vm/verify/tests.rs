@@ -1567,6 +1567,15 @@ fn every_route_to_a_mistyped_register_is_refused() {
             Malformed("a component declaration names each function and resource member once"),
         ),
         (
+            "a cleanup plan retiring a register past its frame",
+            METER,
+            Changes(|program| {
+                let retiring = program.cleanups.iter_mut().find_map(|plan| plan.retiring.as_mut());
+                *retiring.expect("the close's plan") = Reg::MAX;
+            }),
+            Refused("a plan slot lies within its frame"),
+        ),
+        (
             "a cleanup plan naming one slot many times",
             HOST,
             Changes(repeated_slot),
@@ -1889,9 +1898,11 @@ fn an_image_with_one_place_changed_is_refused_or_runs_alike() {
     let mut failures = Vec::new();
     for source in sources {
         let mut program = crate::vm::seeds::compile_mono_source(source);
+        let module = body_named(&mut program, "main").module;
         let written: Vec<usize> = (0..program.bodies.len())
-            .filter(|&index| program.bodies[index].module == ModuleId(0))
+            .filter(|&index| program.bodies[index].module == module)
             .collect();
+        let mut ran = 0;
         for index in written {
             let body = &program.bodies[index];
             let roots: Vec<Root> = (0..body.registers)
@@ -1919,7 +1930,7 @@ fn an_image_with_one_place_changed_is_refused_or_runs_alike() {
                             && let Ok(changed) = wizir::image::decode(&bytes)
                         {
                             let place = format!("{} place {at} as {root:?} {mode:?}", program.bodies[index].name);
-                            eprintln!("runs {place}");
+                            ran += 1;
                             let (vm, native) = (on_vm(&changed), on_native(&changed));
                             if vm != native {
                                 failures.push(format!("{place}: the VM {vm:?}, native code {native:?}"));
@@ -1930,6 +1941,7 @@ fn an_image_with_one_place_changed_is_refused_or_runs_alike() {
                 set(&mut program, original);
             }
         }
+        assert!(ran > 0, "no changed image runs: {source}");
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
