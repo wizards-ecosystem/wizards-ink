@@ -202,7 +202,12 @@ fn sweep(app: &Path, cases: usize) -> String {
         .lines()
         .filter(|line| line.starts_with("fault matrix"))
         .collect();
-    assert!(swept.status.success(), "{summary:?}");
+    assert!(
+        swept.status.success(),
+        "{summary:?} {}: {}",
+        swept.status,
+        String::from_utf8_lossy(&swept.stderr)
+    );
     let [line] = summary[..] else {
         panic!("one summary line, not {summary:?}");
     };
