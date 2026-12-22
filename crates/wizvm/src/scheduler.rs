@@ -282,7 +282,7 @@ impl Vm<'_> {
         self.observe_transition(self.current_key(), kind, Some(site));
         drain_deferred(DEFERRED_DROP_BUDGET);
         let mut saved = self.take_state();
-        saved.yielded = yielded;
+        saved.yielded = yielded.then_some(site);
         let current = self.current;
         self.task_mut(current).state = if let Some(reason) = reason {
             TaskState::Blocked(saved, reason)
@@ -379,7 +379,10 @@ impl Vm<'_> {
             };
             let (cancelling, deadlocked) = (task.cancelling, task.deadlocked);
             let task_state = std::mem::replace(&mut task.state, TaskState::Running);
-            let yielded = matches!(&task_state, TaskState::Ready(saved) if saved.yielded);
+            let yielded = match &task_state {
+                TaskState::Ready(saved) => saved.yielded,
+                _ => None,
+            };
             self.current = id;
             let key = self.current_key();
             let resumed = match &task_state {
@@ -391,7 +394,7 @@ impl Vm<'_> {
                 let body = self.program.body(body_id);
                 wizexec::runtime::observations::SourceSite {
                     module: body.module.0,
-                    span: body.spans.get(pc).copied().unwrap_or(body.span),
+                    span: body.span_at(pc),
                     body: Some(body_id.0),
                     pc: Some(pc as u32),
                 }
@@ -429,7 +432,7 @@ impl Vm<'_> {
                 });
                 anchor = frame.observed_anchor;
             }
-            let site = self.current_site(site);
+            let site = yielded.unwrap_or_else(|| self.current_site(site));
             if deadlocked {
                 self.task_mut(id).deadlocked = false;
                 self.drop_host_wait();
@@ -442,7 +445,7 @@ impl Vm<'_> {
             } else if self.cancellation_checkpoint(site, anchor) {
                 self.drop_host_wait();
                 self.begin_unwind(self.cancellation(site));
-            } else if yielded {
+            } else if yielded.is_some() {
                 match self.scope_failure(site, anchor) {
                     Ok(None) => {}
                     Ok(Some(scope)) => {
@@ -603,8 +606,8 @@ impl Vm<'_> {
         self.cleanup_shielded() || !self.dirty.is_empty()
     }
 
-    /// The current program point: the top frame's.
-    pub(super) fn current_site(&self, fallback: Site) -> Site {
+    /// The current program point: the top frame's, or its body when it has run nothing.
+    fn current_site(&self, fallback: Site) -> Site {
         self.frames
             .last()
             .map_or(fallback, |frame| self.frame_site(frame))
@@ -614,7 +617,11 @@ impl Vm<'_> {
         let body = self.program.body(frame.body);
         Site {
             module: body.module,
-            span: body.spans.get(frame.pc).copied().unwrap_or(body.span),
+            span: if frame.entry_params.is_some() {
+                body.span
+            } else {
+                body.span_at(frame.pc)
+            },
         }
     }
 
@@ -678,7 +685,7 @@ impl Vm<'_> {
             stack: std::mem::take(&mut self.stack),
             fuel: self.fuel + self.checkpoint_due.take().unwrap_or(0),
             unwind: self.unwind.take(),
-            yielded: false,
+            yielded: None,
         }
     }
 

@@ -17,6 +17,13 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         )
     }
 
+    /// The site of a frame that has run nothing: its body.
+    pub(super) fn entry_site(&mut self) -> Value {
+        let guest = self.guest();
+        let site = guest.sites + guest.body.code.len() as u32;
+        self.b.ins().iconst(types::I32, i64::from(site))
+    }
+
     pub(super) fn plan(&mut self, plan: u32) -> Block {
         self.scoped_plan(plan, self.typing.scope(self.pc))
     }

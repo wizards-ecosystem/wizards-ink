@@ -2535,17 +2535,17 @@ impl<'checked> Elaborator<'checked> {
                         }
                         let pat = self.pattern(body, *pat)?;
                         let inner = self.expr(body, *inner)?;
-                        Term::Loop(Loop::Iterate(pat, iterable), inner)
+                        Term::Loop(Loop::Iterate(pat, iterable), inner, site)
                     }
                     ast::LoopKind::While {
                         condition,
                         body: inner,
                     } => {
                         let condition = self.operand(body, *condition)?;
-                        Term::Loop(Loop::Pretest(condition), self.expr(body, *inner)?)
+                        Term::Loop(Loop::Pretest(condition), self.expr(body, *inner)?, site)
                     }
                     ast::LoopKind::Infinite { body: inner } => {
-                        Term::Loop(Loop::Infinite, self.expr(body, *inner)?)
+                        Term::Loop(Loop::Infinite, self.expr(body, *inner)?, site)
                     }
                 };
                 into.push(Stmt::Evaluate(term(looped), site));

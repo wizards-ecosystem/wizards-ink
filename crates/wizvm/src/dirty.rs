@@ -52,7 +52,7 @@ impl Vm<'_> {
         let pc = frame.pc.saturating_sub(1);
         Some(Site {
             module: caller.module,
-            span: caller.spans.get(pc).copied().unwrap_or(caller.span),
+            span: caller.span_at(pc),
         })
     }
 

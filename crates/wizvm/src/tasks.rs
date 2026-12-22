@@ -26,8 +26,8 @@ pub(super) struct Saved {
     pub(super) stack: Rc<Vec<StackEntry>>,
     pub(super) fuel: u32,
     pub(super) unwind: Option<Unwind>,
-    /// It gave up its slice in no operation, so a scope failure reaches it where it resumes.
-    pub(super) yielded: bool,
+    /// Where it gave up its slice in no operation, so a scope failure reaches it when it resumes.
+    pub(super) yielded: Option<Site>,
 }
 
 pub(super) struct PendingTask {
@@ -314,6 +314,7 @@ impl Vm<'_> {
             .open
             .last()
             .expect("the checker requires an enclosing scope");
+        let cancelling = self.global_exit.is_some() || self.scope(scope).failure.is_some();
         handle.set_running(key);
         self.tasks[id] = Some(Task {
             key,
@@ -330,7 +331,7 @@ impl Vm<'_> {
             pending_op: None,
             observation_wait: 0,
             handle: handle.clone(),
-            cancelling: self.global_exit.is_some(),
+            cancelling,
             deadlocked: false,
             stalled: false,
         });

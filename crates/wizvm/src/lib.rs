@@ -343,7 +343,7 @@ impl Vm<'_> {
             self.current_key(),
             wizexec::runtime::observations::SourceSite {
                 module: info.module.0,
-                span: info.spans.get(pc).copied().unwrap_or(info.span),
+                span: info.span_at(pc),
                 body: Some(body.0),
                 pc: Some(pc as u32),
             },
@@ -397,7 +397,7 @@ impl Vm<'_> {
         let program = self.program;
         let frame = &mut self.frames[index];
         let pc = frame.pc;
-        let span = info.spans.get(pc).copied().unwrap_or(info.span);
+        let span = info.span_at(pc);
         let module = info.module;
         let (delivering, continuing_cleanup) = match &frame.cleanup {
             None => (false, false),
@@ -435,24 +435,14 @@ impl Vm<'_> {
                 ));
             }
         }
-        if self.fuel == 0
-            && let Some(left) = self.checkpoint_due.take()
-        {
-            self.fuel = left;
-            if self.const_frames != 0 || !self.dirty.is_empty() {
-                self.make_checkpoint_due();
-            } else if left > 0 {
-                let site = self.current_site(Site { module, span });
-                if let Some(scope) = self.checkpoint(site)? {
-                    self.park_as(Some(WaitReason::ScopeFailure(scope)), true, site)?;
-                    return Ok(Step::Leave(None));
-                }
-            }
-        }
+        // A back-edge ends its own slice, so only this frame's entry left no fuel.
         if self.fuel == 0 {
-            self.fuel = FUEL;
-            if self.const_frames == 0 && self.dirty.is_empty() {
-                return self.scheduler_turn(Site { module, span }).map(Step::Leave);
+            let entry = Site {
+                module,
+                span: info.span,
+            };
+            if self.end_slice(entry)? {
+                return Ok(Step::Leave(None));
             }
         }
         if delivering {
@@ -877,6 +867,9 @@ impl Vm<'_> {
             Op::BackEdge(target) => {
                 self.fuel = self.fuel.saturating_sub(1);
                 self.frames[index].pc = target as usize;
+                if self.fuel == 0 && self.end_slice(Site { module, span })? {
+                    return Ok(Step::Leave(None));
+                }
             }
             Op::JumpIfFalse(condition, target) => {
                 let taken = !self.read_bool(base, condition);
@@ -915,6 +908,9 @@ impl Vm<'_> {
                 self.set_int(base, reg, value);
                 self.fuel = self.fuel.saturating_sub(1);
                 self.frames[index].pc = target as usize;
+                if self.fuel == 0 && self.end_slice(Site { module, span })? {
+                    return Ok(Step::Leave(None));
+                }
             }
             Op::Return(src) => {
                 let frame = &self.frames[index];
@@ -1490,12 +1486,28 @@ impl Vm<'_> {
         }
     }
 
-    /// The scheduler's turn, where a scope that lost a child delivers that failure to its owner.
-    fn scheduler_turn(&mut self, site: Site) -> Trap<Option<Value>> {
-        let failure_site = self.current_site(site);
-        let held = self.checkpoint(failure_site)?;
-        self.park_as(held.map(WaitReason::ScopeFailure), true, site)?;
-        Ok(None)
+    /// The checkpoint a cleanup made due, or the scheduler's turn once the slice is spent; a scope that lost a child
+    /// delivers that failure to its owner at both. `false` means the task goes on.
+    fn end_slice(&mut self, site: Site) -> Trap<bool> {
+        let free = self.const_frames == 0 && self.dirty.is_empty();
+        self.fuel = self.checkpoint_due.take().unwrap_or(0);
+        if self.fuel > 0 {
+            if !free {
+                self.make_checkpoint_due();
+                return Ok(false);
+            }
+            let Some(scope) = self.checkpoint(site)? else {
+                return Ok(false);
+            };
+            self.park_as(Some(WaitReason::ScopeFailure(scope)), true, site)?;
+            return Ok(true);
+        }
+        self.fuel = FUEL;
+        if free {
+            let held = self.checkpoint(site)?;
+            self.park_as(held.map(WaitReason::ScopeFailure), true, site)?;
+        }
+        Ok(free)
     }
 
     fn int_op(

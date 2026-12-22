@@ -131,7 +131,7 @@ pub enum Term {
     Return(T),
     Break,
     Continue,
-    Loop(Loop, T),
+    Loop(Loop, T, Site),
     Const(u32),
     /// A constant's read or a default argument: what fails inside it unwinds the reader from this site.
     Inline(T, Site),

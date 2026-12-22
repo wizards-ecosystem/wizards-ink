@@ -1696,7 +1696,9 @@ A lexical task cannot outlive either transition, and no result is closed by any 
 its scope's owner.
 
 `[R-CHILD-FAIL]` The first child panic, resource-limit or component trap is stored as the
-scope failure, and siblings and their descendant scopes are cancelled in spawn order. The
+scope failure, and siblings and their descendant scopes are cancelled in spawn order. A child
+`[R-SPAWN]` later starts in a scope that stores a failure is marked cancelled as it is recorded, like
+a sibling cancelled before it started; the `spawn` itself is still no checkpoint. The
 owner is given a stored failure only at a checkpoint and only from its *reach*: the scopes it
 has open that it opened since the innermost cleanup plan or unwind it is in began, or every
 scope it has open when it is in neither. A domain is in no reach (`[R-DOMAIN-FAIL]`), and a

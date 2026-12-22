@@ -3,27 +3,47 @@ panic: the frame that failed
   in fail at a_close_an_unwind_calls_names_the_operation_the_unwind_left.wzi:18:31
   in close at a_close_an_unwind_calls_names_the_operation_the_unwind_left.wzi:28:5
   in divides at a_close_an_unwind_calls_names_the_operation_the_unwind_left.wzi:33:5
-  in calls at a_close_an_unwind_calls_names_the_operation_the_unwind_left.wzi:51:25
-  in main at a_close_an_unwind_calls_names_the_operation_the_unwind_left.wzi:50:1
+  in calls at a_close_an_unwind_calls_names_the_operation_the_unwind_left.wzi:83:25
+  in main at a_close_an_unwind_calls_names_the_operation_the_unwind_left.wzi:82:1
 
 panic: the frame that called it
   --> a_close_an_unwind_calls_names_the_operation_the_unwind_left.wzi:12:5
   in fail at a_close_an_unwind_calls_names_the_operation_the_unwind_left.wzi:18:31
   in close at a_close_an_unwind_calls_names_the_operation_the_unwind_left.wzi:33:5
-  in calls at a_close_an_unwind_calls_names_the_operation_the_unwind_left.wzi:51:25
-  in main at a_close_an_unwind_calls_names_the_operation_the_unwind_left.wzi:50:1
+  in calls at a_close_an_unwind_calls_names_the_operation_the_unwind_left.wzi:83:25
+  in main at a_close_an_unwind_calls_names_the_operation_the_unwind_left.wzi:82:1
 
 panic: a constant's reader
   --> a_close_an_unwind_calls_names_the_operation_the_unwind_left.wzi:12:5
   in fail at a_close_an_unwind_calls_names_the_operation_the_unwind_left.wzi:18:31
   in close at a_close_an_unwind_calls_names_the_operation_the_unwind_left.wzi:38:5
-  in reads at a_close_an_unwind_calls_names_the_operation_the_unwind_left.wzi:52:25
-  in main at a_close_an_unwind_calls_names_the_operation_the_unwind_left.wzi:50:1
+  in reads at a_close_an_unwind_calls_names_the_operation_the_unwind_left.wzi:84:25
+  in main at a_close_an_unwind_calls_names_the_operation_the_unwind_left.wzi:82:1
 
 panic: a default's caller
   --> a_close_an_unwind_calls_names_the_operation_the_unwind_left.wzi:12:5
   in fail at a_close_an_unwind_calls_names_the_operation_the_unwind_left.wzi:18:31
   in close at a_close_an_unwind_calls_names_the_operation_the_unwind_left.wzi:47:5
-  in defaults at a_close_an_unwind_calls_names_the_operation_the_unwind_left.wzi:53:25
-  in main at a_close_an_unwind_calls_names_the_operation_the_unwind_left.wzi:50:1
+  in defaults at a_close_an_unwind_calls_names_the_operation_the_unwind_left.wzi:85:25
+  in main at a_close_an_unwind_calls_names_the_operation_the_unwind_left.wzi:82:1
+
+panic: a cancelled close
+  --> a_close_an_unwind_calls_names_the_operation_the_unwind_left.wzi:12:5
+  in fail at a_close_an_unwind_calls_names_the_operation_the_unwind_left.wzi:18:31
+  in close at a_close_an_unwind_calls_names_the_operation_the_unwind_left.wzi:64:11
+  in leaves at a_close_an_unwind_calls_names_the_operation_the_unwind_left.wzi:89:26
+  in main at a_close_an_unwind_calls_names_the_operation_the_unwind_left.wzi:82:1
+
+panic: a cancelled loop
+  --> a_close_an_unwind_calls_names_the_operation_the_unwind_left.wzi:12:5
+  in fail at a_close_an_unwind_calls_names_the_operation_the_unwind_left.wzi:18:31
+  in close at a_close_an_unwind_calls_names_the_operation_the_unwind_left.wzi:73:5
+  in spins at a_close_an_unwind_calls_names_the_operation_the_unwind_left.wzi:96:26
+  in main at a_close_an_unwind_calls_names_the_operation_the_unwind_left.wzi:82:1
+
+panic: a task that never started
+  --> a_close_an_unwind_calls_names_the_operation_the_unwind_left.wzi:12:5
+  in fail at a_close_an_unwind_calls_names_the_operation_the_unwind_left.wzi:18:31
+  in close at a_close_an_unwind_calls_names_the_operation_the_unwind_left.wzi:103:26
+  in main at a_close_an_unwind_calls_names_the_operation_the_unwind_left.wzi:82:1
 

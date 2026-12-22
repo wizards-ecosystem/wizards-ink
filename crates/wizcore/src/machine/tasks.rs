@@ -410,7 +410,7 @@ impl Machine<'_> {
             stack: std::mem::take(&mut self.stack),
             calls: std::mem::replace(&mut self.calls, 0),
             fuel: std::mem::replace(&mut self.fuel, SLICE),
-            due: std::mem::replace(&mut self.due, false),
+            due: self.due.take(),
         }
     }
 
@@ -490,18 +490,19 @@ impl Machine<'_> {
         if let Some(start) = task.start.take() {
             return self.start_task(start);
         }
-        let regs = task.regs.take().expect("a parked task keeps its registers");
+        let mut regs = task.regs.take().expect("a parked task keeps its registers");
+        let yielded = regs.due.take();
         self.install(regs);
         let unwinding = matches!(self.control, Control::Signal(Signal::Fail(_)));
         if !unwinding
-            && !matches!(self.control, Control::Retry)
-            && let Some(delivery) = self.checkpoint(self.here())
+            && let Some(site) = yielded
+            && let Some(delivery) = self.checkpoint(site)
         {
             let held = match std::mem::replace(&mut self.control, Control::Idle) {
                 Control::Value(value) | Control::Signal(Signal::Return(value)) => vec![value],
                 _ => Vec::new(),
             };
-            self.stop(delivery, held, self.here());
+            self.stop(delivery, held, site);
         }
         Ok(())
     }
@@ -540,11 +541,12 @@ impl Machine<'_> {
         true
     }
 
-    /// The fuel ran out: the task goes to the back of `ready` with a full slice.
-    pub(super) fn yield_now(&mut self) {
+    /// The fuel ran out at `site`: the task goes to the back of `ready` with a full slice.
+    pub(super) fn yield_now(&mut self, site: Site) {
         self.fire(Rule::RSchedule);
         let id = self.me();
-        let regs = self.save();
+        let mut regs = self.save();
+        regs.due = Some(site);
         let task = self.task_mut(id);
         task.regs = Some(regs);
         task.state = State::Ready;
@@ -720,7 +722,7 @@ impl Machine<'_> {
         match delivery {
             Delivery::Raise(failure) => self.raise_holding(held, failure, site),
             Delivery::Hold(scope) => {
-                if std::mem::take(&mut self.due) {
+                if self.due.take().is_some() {
                     self.fuel = SLICE;
                 }
                 self.park(Op::Held { held, site }, State::Waiting(scope));
@@ -858,7 +860,12 @@ impl Machine<'_> {
         let state = self.scope_mut(scope);
         state.children.push(handle);
         state.live += 1;
+        let failed = state.failure.is_some();
         self.ready.push_back(id);
+        if failed {
+            self.fire(Rule::RChildFail);
+            self.cancel(id);
+        }
         Ok(handle)
     }
 
@@ -875,7 +882,7 @@ impl Machine<'_> {
         self.acts.clear();
         self.calls = 1;
         self.fuel = SLICE;
-        self.due = false;
+        self.due = None;
         let mut declared = Vec::with_capacity(code.entry.len());
         let closure = Rc::make_mut(&mut thunk);
         for &(capture, slot) in &code.entry {
@@ -908,7 +915,7 @@ impl Machine<'_> {
             },
         }));
         self.fire(Rule::RCall);
-        self.tick();
+        self.tick(site);
         self.control = Control::Eval(body);
         if let Some(delivery) = self.checkpoint(site) {
             self.stop(delivery, Vec::new(), site);

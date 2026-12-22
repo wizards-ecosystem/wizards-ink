@@ -581,7 +581,8 @@ struct Regs {
     stack: Vec<(Rc<str>, Site)>,
     calls: u32,
     fuel: u32,
-    due: bool,
+    /// Where the task gave up its slice.
+    due: Option<Site>,
 }
 
 struct Machine<'program> {
@@ -597,8 +598,8 @@ struct Machine<'program> {
     stack: Vec<(Rc<str>, Site)>,
     calls: u32,
     fuel: u32,
-    /// The fuel reached zero: the task is descheduled at its next step.
-    due: bool,
+    /// Where the fuel reached zero: the task is descheduled there at its next step.
+    due: Option<Site>,
     tasks: Vec<Option<Task>>,
     current: Option<u32>,
     ready: VecDeque<u32>,
@@ -653,7 +654,7 @@ impl<'program> Machine<'program> {
             stack: Vec::new(),
             calls: 0,
             fuel: SLICE,
-            due: false,
+            due: None,
             tasks: vec![Some(Task::root())],
             current: Some(0),
             ready: VecDeque::new(),
@@ -761,15 +762,14 @@ impl<'program> Machine<'program> {
         if self.current.is_none() {
             return self.schedule();
         }
-        if self.due {
-            self.due = false;
+        if let Some(site) = self.due.take() {
             self.fuel = SLICE;
             let atomic = self
                 .frames
                 .iter()
                 .any(|frame| matches!(frame, Frame::Constant { .. } | Frame::ConstInit(_)));
             if !atomic && self.dirty.is_empty() {
-                self.yield_now();
+                self.yield_now(site);
                 return Ok(());
             }
         }
@@ -787,17 +787,17 @@ impl<'program> Machine<'program> {
         Ok(())
     }
 
-    /// `[R-SCHEDULE]`: one unit of fuel; at zero the task is descheduled at its next step.
-    fn tick(&mut self) {
+    /// `[R-SCHEDULE]`: one unit of fuel; at zero the task is descheduled at its next step, standing at `site`.
+    fn tick(&mut self, site: Site) {
         self.fuel -= 1;
         if self.fuel == 0 {
-            self.due = true;
+            self.due = Some(site);
         }
     }
 
     /// A loop back-edge: one unit of fuel, and level-triggered cancellation is checked.
     fn back_edge(&mut self, site: Site) -> Option<tasks::Delivery> {
-        self.tick();
+        self.tick(site);
         self.checkpoint(site)
     }
 
@@ -1034,7 +1034,7 @@ impl<'program> Machine<'program> {
                 self.fire(Rule::RControl);
                 self.control = Control::Signal(Signal::Continue);
             }
-            Term::Loop(kind, body) => {
+            Term::Loop(kind, body, _) => {
                 self.fire(Rule::RControl);
                 match kind {
                     Loop::Iterate(_, iterable) => {
@@ -1433,7 +1433,7 @@ impl<'program> Machine<'program> {
                 };
                 self.fire(Rule::RControl);
                 if holds {
-                    let Term::Loop(_, body) = &*term else {
+                    let Term::Loop(_, body, _) = &*term else {
                         unreachable!("a loop frame holds its loop")
                     };
                     let body = Rc::clone(body);
@@ -1450,7 +1450,7 @@ impl<'program> Machine<'program> {
                     return Ok(());
                 }
                 self.fire(Rule::RControl);
-                let Term::Loop(Loop::Pretest(condition), _) = &*term else {
+                let Term::Loop(Loop::Pretest(condition), ..) = &*term else {
                     unreachable!("a loop frame holds its loop")
                 };
                 let condition = Rc::clone(condition);
@@ -1464,7 +1464,7 @@ impl<'program> Machine<'program> {
                     return Ok(());
                 }
                 self.fire(Rule::RControl);
-                let Term::Loop(_, body) = &*term else {
+                let Term::Loop(_, body, _) = &*term else {
                     unreachable!("a loop frame holds its loop")
                 };
                 let body = Rc::clone(body);
@@ -2216,6 +2216,7 @@ impl<'program> Machine<'program> {
             None
         };
         let target = &self.program.code[code as usize];
+        let entry = target.site;
         let base = self.store.len();
         self.store.resize(base + target.slots as usize, Slot::Empty);
         let mut declared = Vec::new();
@@ -2239,7 +2240,7 @@ impl<'program> Machine<'program> {
         }));
         self.frames.push(Frame::Scope(Scope {
             declared,
-            site: target.site,
+            site: entry,
             kind: ScopeKind::Entry {
                 inout,
                 retiring: target.retiring.filter(|_| admitted),
@@ -2250,14 +2251,15 @@ impl<'program> Machine<'program> {
             if !exempt {
                 self.calls += 1;
             }
-            self.tick();
+            self.tick(entry);
             self.control = Control::Eval(body);
         } else {
             let kind = Kind::Limit {
                 limit: self.input.limit,
                 attempted: u64::from(self.calls) + 1,
             };
-            let failure = Box::new(self.failure(kind, String::new(), site));
+            let mut failure = Box::new(self.failure(kind, String::new(), site));
+            failure.left = entry;
             self.raise(failure);
         }
         Ok(())
@@ -2620,10 +2622,12 @@ impl<'program> Machine<'program> {
             );
             return Ok(());
         };
-        let Term::Loop(Loop::Iterate(pat, _), body) = &**term else {
+        let Term::Loop(Loop::Iterate(pat, _), body, _) = &**term else {
             unreachable!("an iteration frame holds its loop")
         };
-        let site = loop_site(term);
+        let Term::Block(_, _, site) = **body else {
+            unreachable!("a loop's body is a block")
+        };
         let body = Rc::clone(body);
         self.frames.push(Frame::Iterate(Rc::clone(term), iter));
         self.frames.push(Frame::Scope(Scope {
@@ -2976,11 +2980,8 @@ fn matches(pat: &Pat, value: &Value, matched: &mut Matched) -> bool {
 
 fn loop_site(term: &T) -> Site {
     match &**term {
-        Term::Loop(_, body) => match &**body {
-            Term::Block(_, _, site) => *site,
-            _ => Site(0),
-        },
-        _ => Site(0),
+        Term::Loop(_, _, site) => *site,
+        _ => unreachable!("a loop frame holds its loop"),
     }
 }
 

@@ -161,7 +161,8 @@ A task that panics does not just kill itself. A task that reaches the
 [call-depth limit](07-errors.md#guest-call-depth-budget) follows the same rule:
 
 1. Its scope records the failure.
-2. Every sibling in that scope, and everything they started, is **cancelled**.
+2. Every sibling in that scope, and everything they started, is **cancelled**. A task the owner
+   still starts there, before the checkpoint that raises the failure, is cancelled before it runs.
 3. The scope's owner waits for every child of the scope to retire and raises the failure at
    its next **checkpoint**, so it propagates the typed cause from the `scope` expression.
 

@@ -309,15 +309,9 @@ impl Vm<'_> {
             let value = self.finish_frame_cleanup(index, cleanup.after)?;
             if self.task(self.current).cancelling && !self.cancellation_held() {
                 let frame = &mut self.frames[index];
-                let body = self.program.body(frame.body);
-                let span = body.spans.get(frame.pc).copied().unwrap_or(body.span);
-                frame.plan = body.unwind[frame.pc];
-                let site = Site {
-                    module: body.module,
-                    span,
-                };
-                if self.cancellation_checkpoint(site, None) {
-                    return Err(self.cancellation(site));
+                frame.plan = self.program.body(frame.body).unwind[frame.pc];
+                if self.cancellation_checkpoint(cleanup.site, None) {
+                    return Err(self.cancellation(cleanup.site));
                 }
             }
             self.make_checkpoint_due();

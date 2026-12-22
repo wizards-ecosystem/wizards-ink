@@ -545,10 +545,11 @@ impl Scheduler<'_, '_> {
             handle,
             frames,
         };
+        let cancelling = self.exit.is_some() || scope.failure.is_some();
         scope.children.insert(parent.child, key);
         scope.handles.push(handle);
         let mut child = Runnable::new(key, Some(parent), child);
-        child.cancelling = self.exit.is_some();
+        child.cancelling = cancelling;
         self.tasks[key.slot as usize] = Some(child);
         self.ready.enqueue(key.slot as usize);
         Ok(handle)

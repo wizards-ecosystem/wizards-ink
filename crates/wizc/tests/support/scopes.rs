@@ -84,7 +84,11 @@ impl<C: Choices> Writer<'_, C> {
                     self.listeners.push(at);
                     format!("await_nobody(idle{at})")
                 }
-                13 => "let _ = spin()".to_string(),
+                13 => match self.rng.below(3) {
+                    0 => "let _ = spin()".to_string(),
+                    1 => format!("for _ in 0..5000 {{\nlet turn{at} = {at}\n}}"),
+                    _ => format!("var turn{at} = 0\nwhile turn{at} < 5000 {{\nturn{at} += 1\n}}"),
+                },
                 14 | 15 => match tasks.as_deref_mut().and_then(Vec::pop) {
                     Some(task) if kind == 14 => format!("t{task}.join()"),
                     Some(task) => format!("t{task}.cancel()"),
@@ -107,12 +111,20 @@ impl<C: Choices> Writer<'_, C> {
                 }
                 22 | 23 if tasks.is_some() => {
                     let kept = self.rng.below(2) == 1;
-                    let body = self.block(depth + 1, None);
+                    let taken = if self.rng.below(3) == 1 {
+                        format!("let taken{at} = {}\n", self.made(at, depth))
+                    } else {
+                        String::new()
+                    };
+                    let mut body = self.block(depth + 1, None);
+                    if !taken.is_empty() {
+                        body = format!("let held{at} = taken{at}\n{body}");
+                    }
                     if kept && let Some(tasks) = tasks.as_deref_mut() {
                         tasks.push(at);
-                        format!("let t{at} = spawn {{\n{body}}}")
+                        format!("{taken}let t{at} = spawn {{\n{body}}}")
                     } else {
-                        format!("let _ = spawn {{\n{body}}}")
+                        format!("{taken}let _ = spawn {{\n{body}}}")
                     }
                 }
                 21..=23 => self.scope_of_tasks(depth),
@@ -163,7 +175,16 @@ impl<C: Choices> Writer<'_, C> {
 
     /// A resource whose `close` runs a block, bound until the block it is in ends or abandoned at once.
     fn resource(&mut self, at: usize, depth: usize) -> String {
-        let bound = self.rng.below(3) != 2;
+        let local = if self.rng.below(3) == 2 {
+            "_".to_string()
+        } else {
+            format!("r{at}")
+        };
+        format!("let {local} = {}", self.made(at, depth))
+    }
+
+    /// The construction of a new resource whose `close` runs a block.
+    fn made(&mut self, at: usize, depth: usize) -> String {
         let before = self.listeners.len();
         let mut body = self.block(depth + 1, None);
         if self.rng.below(2) == 1 {
@@ -181,12 +202,7 @@ impl<C: Choices> Writer<'_, C> {
              print(\"closed {at} at {{time.monotonic_ms()}}\")\n}}\n}}\n}}\n\n"
         );
         self.items.push_str(&item);
-        let local = if bound {
-            format!("r{at}")
-        } else {
-            "_".to_string()
-        };
-        format!("let {local} = {name}(g0: g0, g1: g1{parts})")
+        format!("{name}(g0: g0, g1: g1{parts})")
     }
 }
 

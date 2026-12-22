@@ -1,5 +1,5 @@
 // run
-// rules: R-CALL, R-CHILD-FAIL, R-SCHEDULE, R-DOMAIN-FAIL
+// rules: R-CALL, R-CHILD-FAIL, R-SCHEDULE, R-DOMAIN-FAIL, R-SPAWN
 import std.time
 
 resource Noisy {
@@ -61,6 +61,22 @@ fn attempt(wake: Channel<Int>, turns: Int) uses io, time {
     let _ = held
 }
 
+fn spawns_late(wake: Channel<Int>) uses io, time {
+    let go: Channel<Int> = channel(0)
+    let never: Channel<Int> = channel(0)
+    let held = Noisy(name: "held")
+    scope {
+        let _ = spawn boom(go)
+        let _ = Waker(go: go, wake: wake)
+        let _ = spawn {
+            let _: Int? = never.receive()
+            print("not reached")
+        }
+        after()
+    }
+    let _ = held
+}
+
 fn main() uses io, time {
     for turns in 3988..4002 {
         let wake: Channel<Int> = channel(0)
@@ -70,6 +86,14 @@ fn main() uses io, time {
                 Ok(_) => print("not reached")
                 Err(fault) => print("{turns}: {fault.message()}")
             }
+        }
+    }
+    let wake: Channel<Int> = channel(0)
+    scope {
+        let _ = spawn other(wake)
+        match supervise { spawns_late(wake) } {
+            Ok(_) => print("not reached")
+            Err(fault) => print("a late child: {fault.message()}")
         }
     }
 }

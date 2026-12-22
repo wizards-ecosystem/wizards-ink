@@ -136,7 +136,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         self.b.ins().brif(exceeded, refused, &[], entered, &[]);
         self.b.switch_to_block(refused);
         self.b.set_cold_block(refused);
-        let site = self.site();
+        let site = self.entry_site();
         self.b
             .ins()
             .call(self.runtime.memory, &[self.ctx, bytes, site]);
@@ -197,7 +197,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         let entered = self.b.create_block();
         self.b.ins().brif(exceeded, refused, &[], entered, &[]);
         self.b.switch_to_block(refused);
-        let site = self.site();
+        let site = self.entry_site();
         self.b.ins().call(self.runtime.depth, &[self.ctx, site]);
         self.entry_failure(false);
         self.b.switch_to_block(entered);
@@ -211,7 +211,8 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                 .icmp_imm_s(IntCC::NotEqual, admission, abi::Admission::Synthetic as i64);
         let tick = self.b.ins().uextend(types::I32, tick);
         self.bind_environment()?;
-        self.consume_fuel(tick, admission);
+        let site = self.entry_site();
+        self.consume_fuel(tick, admission, site);
         Ok(())
     }
 
@@ -230,10 +231,11 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             .b
             .ins()
             .iconst(types::I32, abi::Admission::Cleanup as i64);
-        self.consume_fuel(tick, inside);
+        let site = self.site();
+        self.consume_fuel(tick, inside, site);
     }
 
-    fn consume_fuel(&mut self, tick: Value, entry: Value) {
+    fn consume_fuel(&mut self, tick: Value, entry: Value, site: Value) {
         let interrupt = self.context_word(abi::CONTEXT_INTERRUPT);
         let fuel = self.context_word(abi::CONTEXT_FUEL);
         let left = self.b.ins().isub(fuel, tick);
@@ -247,7 +249,6 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         let done = self.b.create_block();
         self.b.ins().brif(needed, check, &[], done, &[]);
         self.b.switch_to_block(check);
-        let site = self.site();
         let call = self
             .b
             .ins()
