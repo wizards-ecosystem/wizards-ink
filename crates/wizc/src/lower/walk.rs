@@ -534,7 +534,8 @@ impl Lowerer<'_, '_, '_> {
                 inputs.add(Role::Expr, expressions.first().copied())?;
             }
             N::ForStmt => {
-                inputs.add(Role::Expr, self.node_of(node, N::Block)?)?;
+                let blocks = self.nodes(node, |kind| kind == N::Block)?;
+                inputs.add(Role::Expr, blocks.last().copied())?;
                 inputs.add(Role::Pat, self.pat_child(node)?)?;
                 inputs.add(Role::Expr, self.expr_after(node, T::In)?)?;
             }

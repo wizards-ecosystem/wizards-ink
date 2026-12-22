@@ -1002,11 +1002,12 @@ fn finish(c: inout Checker) {
                 true
             }
             FieldExpr => member_word(c, node).is_none()
-            Block => view.child(c.s, node, ErrorTree).is_some()
             MatchArm =>
                 !view
                     .children(c.s, node)
                     .any(fn(part) { view.is_expression(view.kind(c.s, part)) })
+            UnaryExpr => !negates(operator(c, node))
+            BinaryExpr => misspelled(c, node)
             _ => false
         }
         if broken {
@@ -2445,6 +2446,16 @@ fn operator(c: Checker, node: NodeId) -> TokenKind {
     Error
 }
 
+fn negates(op: TokenKind) -> Bool {
+    op == Bang || op == Tilde || op == Minus
+}
+
+/// Whether a binary expression is written with a word, or with `&=` or `|=`, none of them an operator.
+fn misspelled(c: Checker, node: NodeId) -> Bool {
+    let op = operator(c, node)
+    op == Ident || ((op == Amp || op == Pipe) && view.has_token(c.s, node, Eq))
+}
+
 fn unary(
     c: inout Checker,
     node: NodeId,
@@ -2453,7 +2464,7 @@ fn unary(
 ) -> TypeId {
     let operand = parts.get(0) ?? return c.world.types.failed()
     let op = operator(c, node)
-    if op != Bang && op != Tilde && op != Minus {
+    if !negates(op) {
         return missing(&c, [operand])
     }
     if negated_int(c, node) {
@@ -2481,7 +2492,7 @@ fn binary(
     let lhs = parts.get(0) ?? return c.world.types.failed()
     let rhs = parts.get(1) ?? return c.world.types.failed()
     let op = operator(c, node)
-    if op == Ident || ((op == Amp || op == Pipe) && view.has_token(c.s, node, Eq)) {
+    if misspelled(c, node) {
         return missing(&c, [lhs, rhs])
     }
     let shift = op == LtLt || is_shift(c, node)
@@ -3174,7 +3185,8 @@ fn while_statement(c: inout Checker, statement: NodeId, parts: List<NodeId>) {
         Some(body) => body
         None => {
             record(&c, statement, false, c.world.types.failed())
-            let _ = infer_expr(&c, condition, None)
+            let ty = loop_body(&c, condition)
+            discard_body(&c, condition, ty)
             return
         }
     }
