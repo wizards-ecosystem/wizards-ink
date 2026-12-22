@@ -30,6 +30,7 @@ impl<'budget> Walk<'budget> {
         let ty = status.ty.copy_in(self.budget)?;
         admit(self.budget, 1, || Drop {
             slot,
+            name: status.name,
             moved,
             ty,
             holds_resource,

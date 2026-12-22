@@ -389,7 +389,7 @@ fn delegated_in(c: Context, begin: Int, end: Int) -> Set<Int> {
     delegated
 }
 
-fn unwrapped(s: Syntax, node: NodeId) -> NodeId {
+pub fn unwrapped(s: Syntax, node: NodeId) -> NodeId {
     var found = node
     while view.kind(s, found) == ParenExpr {
         found = view.children(s, found).get(0) ?? break

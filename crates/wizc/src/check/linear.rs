@@ -49,6 +49,8 @@ type WritebackDrops = HashMap<(ExprId, u32), Vec<Drop>>;
 #[derive(Clone, PartialEq, Debug)]
 pub struct Drop {
     pub slot: u32,
+    /// Where the binding, parameter or temporary it cleans is written.
+    pub name: wizir::span::Span,
     pub moved: Vec<Vec<u32>>,
     pub ty: Ty,
     pub holds_resource: bool,

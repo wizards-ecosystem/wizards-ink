@@ -1314,6 +1314,27 @@ fn callable_text(facts: json.Value, required: List<String>?) -> String {
             parts.push("Capture origins:{lines.join("")}")
         }
     }
+    if let Some(json.Value.Array(sources)) = tool_json.get(facts, "sources") {
+        if sources.len() > 0 {
+            let lines = sources.map(
+                fn(source) {
+                    let authority = tool_json.text(source, "effect") ?? ""
+                    let said = query_authority.source_phrase(
+                        (
+                            authority,
+                            tool_json.integer(source, "line") ?? 0,
+                            tool_json.text(source, "kind") ?? "",
+                            tool_json.text(source, "name") ?? "",
+                            tool_json.text(source, "reason") ?? "",
+                            tool_json.text(source, "via") ?? "",
+                        ),
+                    )
+                    "\n{authority}: {said}"
+                },
+            )
+            parts.push("Sources:{lines.join("")}")
+        }
+    }
     let forwards = listed(facts, "forwards")
     if forwards.len() > 0 {
         parts.push(row("Forwards", forwards))

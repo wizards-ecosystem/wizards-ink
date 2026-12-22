@@ -4849,7 +4849,9 @@ fn call_at(
     parts: List<NodeId>,
     expected: TypeId?,
 ) -> TypeId {
-    let callee = parts.get(0) ?? return c.world.types.failed()
+    let written = parts.get(0) ?? return c.world.types.failed()
+    let inner = unwrapped(c.s, written)
+    let callee = if view.kind(c.s, inner) == NameExpr { inner } else { written }
     let args = arguments(&c, view.child(c.s, node, ArgList))
     match view.kind(c.s, callee) {
         FieldExpr => method(&c, node, callee, args, expected)
@@ -4901,7 +4903,7 @@ fn call_at(
             }
             if local(c, word.text).is_some()
                 || c.catalog.consts.contains_key((c.module, word.text)) {
-                let ty = infer_expr(&c, callee, None)
+                let ty = infer_expr(&c, written, None)
                 return call_value(&c, node, ty, args, expected)
             }
             let required = if c.const_mode {
@@ -4947,7 +4949,7 @@ fn call_at(
                 ignored(&c, args)
                 return c.world.types.failed()
             }
-            let ty = infer_expr(&c, callee, None)
+            let ty = infer_expr(&c, written, None)
             call_value(&c, node, ty, args, expected)
         }
         _ => {
@@ -6570,7 +6572,8 @@ fn held_function(
     let fields = c.world.defs[def].fields
     for at in 0..fields.len() {
         if fields[at].name == member {
-            let ty = c.world.types.instantiate(fields[at].ty, args)
+            let declared = c.world.types.instantiate(fields[at].ty, args)
+            let ty = shallow(&c, declared)
             return match c.world.types.kind(ty) {
                 Callable(_, _, _) => Some((def, at, ty))
                 _ => None

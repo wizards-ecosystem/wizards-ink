@@ -240,7 +240,11 @@ and a function type nested inside another whose row does not fit by the order ab
 The compiler keeps the authority a function retains apart from the authority calling it
 exercises. A function that stores, returns or passes a function value records that
 value's authority with `retained` provenance; it is not part of the function's own
-`uses`. A function value is never serialized: function types meet no derived trait but
+`uses`. `wzi effects` prints, under each function, where each effect enters it: the call
+that exercises it, the argument a forwarding callee calls, the `close` of a resource the
+function owns, borrows `inout` or hands to a call, the contract of the foreign member it
+wraps, or the function value that retains it without the function calling it
+([ADR-0243](../decisions/0243-wzi-effects-says-where-each-effect-enters-a-function.md)). A function value is never serialized: function types meet no derived trait but
 `Copy`, so neither `Transfer`, which a channel and a task result require, nor `Data`,
 which `Shared` requires, nor `Show` admits one.
 
