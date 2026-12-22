@@ -330,8 +330,7 @@ entries a standalone executable links, ship inside the x86-64 Linux archives and
 The release archives hold the compiler written in Wizzy and exist for x86-64 Linux only, GNU and musl:
 nothing is built for Arm64 Linux, macOS or Windows
 ([ADR-0244](docs/decisions/0244-the-first-preview-offers-x86-64-linux-only.md)). The workflow
-refuses to publish a compiler that a retained bootstrap of the same commit did not reproduce. No tag
-had run it when this page was written. There is no released editor integration.
+refuses to publish a compiler that a retained bootstrap of the same commit did not reproduce. There is no released editor integration.
 The [progress snapshot](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/progress-release-2026-10-11.md)
 retains source and evidence under
 [ADR-0160](docs/decisions/0160-private-progress-snapshots-preserve-incubation.md);

@@ -12,7 +12,7 @@ export const siteDescription =
   "An experimental language for backend and userland software whose compiler checks value semantics, structured concurrency, and program authority.";
 
 export function socialImageAlt() {
-  return "The Wizard's Ink, home of Wizzy. Experimental, source-only.";
+  return "The Wizard's Ink, home of Wizzy. Experimental.";
 }
 
 export const socialImageWidth = 1200;

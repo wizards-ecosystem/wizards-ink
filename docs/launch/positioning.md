@@ -15,7 +15,7 @@ registry, held with M2 ([declaration](../declarations/m2.md)).
 
 ## Release boundary
 
-Wizzy is experimental and pre-release. Its first credible public milestone is Gate 2:
+Wizzy is experimental. Its first credible public milestone is Gate 2:
 the Foundation Baseline, self-hosting fixed point, package and capability boundary,
 foreign boundaries, installable artifacts, governance, and honest public documentation
 held together at one revision. Until then every feature is described at its current

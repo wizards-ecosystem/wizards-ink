@@ -5,7 +5,6 @@ import { fileURLToPath } from "node:url";
 import {
   documentationIdentity,
   sitePublic,
-  sitePublicDocs,
   socialCard,
   socialImageHeight,
   socialImageWidth,
@@ -61,7 +60,7 @@ documentationIdentity();
 await assertSocialCard();
 runNode(["scripts/check.mjs"]);
 runNode([astroCli, "build"]);
-if (sitePublicDocs()) {
+if (sitePublic()) {
   run(process.env.WIZZY_SITE_PYTHON || "python3", [
     "-B",
     "scripts/package-website-skill.py",
