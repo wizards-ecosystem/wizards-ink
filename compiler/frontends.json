@@ -32,7 +32,7 @@
 {
   "name": "fix leaves out a rename that an error may hide a use from",
   "args": ["fix", "--json"],
-  "files": {"wzi.toml": "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\n", "src/main.wzi": "fn main() {}\n\nfn part() -> Int {\n    let myValue = 1\n    foo(myValue) = 3\n    let myOther = 2;\n    myOther\n}\n"},
+  "files": {"wzi.toml": "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\n", "src/terms.wzi": "pub fn answer(myReady: Int) -> Int { myReady }\n", "src/main.wzi": "import terms\n\ninterface Shape {\n    fn area(my_shape: Self, my_scale: Int) -> Int\n}\n\nfn main() {}\n\nfn part() -> Int {\n    let myValue = 1\n    foo(myValue) = 3\n    let myOther = 2;\n    myOther\n}\n\nstruct Hook {\n    myRun: fn() -> Int\n}\n\nfn go(hook: Hook) -> Int { hook.myRun() }\n\nfn sized<S: Shape>(shape: S) -> Int {\n    let myShape = 1\n    let myScale = 2\n    let _ = 3 terms.answer(myReady: myScale)\n    shape.area(my_scale: myShape)\n}\n"},
   "cwd": "{dir}",
   "tree": true
 },

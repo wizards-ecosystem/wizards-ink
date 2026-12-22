@@ -7,14 +7,17 @@ use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::u64_len;
 use crate::diagnostics::Severity;
 use crate::syntax::token::TokenKind;
-use wizir::ids::ExprId;
+use wizir::ids::{ExprId, FnId};
 
+use super::identities::plain_name;
 use super::retirement::push_slot;
 use super::{Identity, Occurrence, SPAN_KEY_BYTES};
 
 /// The names the errors of a program leave with no meaning, by name, then by where they stand.
 pub(super) struct Unread<'session> {
     names: Vec<(&'session str, usize, u32)>,
+    /// Where each function's parameters stand, whose names other modules may write at a call.
+    parameters: Vec<(usize, u32)>,
 }
 
 impl Unread<'_> {
@@ -26,7 +29,13 @@ impl Unread<'_> {
         old: &str,
         new: &str,
     ) -> Result<Option<(&str, usize, u32)>, CompilerError> {
+        budget.lookup(SPAN_KEY_BYTES)?;
         let only = match identity {
+            Identity::Binding(module, span)
+                if self.parameters.binary_search(&(module, span.start)).is_ok() =>
+            {
+                None
+            }
             Identity::Binding(module, _)
             | Identity::Generic(module, _)
             | Identity::ImportBinding(module, _) => Some(module),
@@ -57,9 +66,28 @@ impl Session {
         occurrences: &[Occurrence],
     ) -> Result<Unread<'_>, CompilerError> {
         let mut names = Vec::new();
+        let mut parameters = Vec::new();
         if !self.shows_errors(budget)? {
-            return Ok(Unread { names });
+            return Ok(Unread { names, parameters });
         }
+        let mut parameters_capacity = 0;
+        for (position, info) in self.checked.world.fns.iter().enumerate() {
+            let function = FnId(u32::try_from(position).map_err(|_| budget.overflow_error())?);
+            for parameter in 0..info.params.len() {
+                if let Some(Identity::Binding(module, span)) =
+                    self.parameter_identity(budget, function, parameter)?
+                {
+                    push_slot(
+                        budget,
+                        &mut parameters,
+                        &mut parameters_capacity,
+                        (module, span.start),
+                    )?;
+                }
+            }
+        }
+        sort(budget, &mut parameters)?;
+        charge_collection_retirement_walk(budget, parameters_capacity, parameters.len())?;
         let mut known = Vec::new();
         let mut known_capacity = 0;
         for occurrence in occurrences {
@@ -71,7 +99,7 @@ impl Session {
             )?;
         }
         for index in 0..self.modules.len() {
-            self.collect_built_in(budget, index, &mut known, &mut known_capacity)?;
+            self.collect_unindexed(budget, index, &mut known, &mut known_capacity)?;
         }
         sort(budget, &mut known)?;
         let mut capacity = 0;
@@ -97,7 +125,7 @@ impl Session {
         sort(budget, &mut names)?;
         charge_collection_retirement_walk(budget, capacity, names.len())?;
         budget.poll()?;
-        Ok(Unread { names })
+        Ok(Unread { names, parameters })
     }
 
     fn shows_errors(&self, budget: &dyn Budget) -> Result<bool, CompilerError> {
@@ -111,8 +139,8 @@ impl Session {
         Ok(found)
     }
 
-    /// The names that mean a built-in function, which no occurrence records.
-    fn collect_built_in(
+    /// The names of built-in functions and of requirements' parameters, which no occurrence records.
+    fn collect_unindexed(
         &self,
         budget: &dyn Budget,
         index: usize,
@@ -138,6 +166,37 @@ impl Session {
                 .flatten()
             {
                 push_slot(budget, known, capacity, (index, start))?;
+            }
+            if let Some(call) = tables.call_resolutions.get(&id)
+                && matches!(
+                    call.target,
+                    CallTarget::Builtin(_) | CallTarget::Requirement { .. }
+                )
+                && let ExprKind::Call { args, .. } | ExprKind::MethodCall { args, .. } =
+                    &module.expr(id).kind
+            {
+                for arg in args {
+                    budget.work(1)?;
+                    if let Some(label) = &arg.label {
+                        push_slot(budget, known, capacity, (index, label.span.start))?;
+                    }
+                }
+            }
+        }
+        for item in module.written_items() {
+            budget.work(1)?;
+            let ast::Item::Interface(interface) = item else {
+                continue;
+            };
+            for param in interface
+                .requirements
+                .iter()
+                .flat_map(|found| &found.params)
+            {
+                budget.work(1)?;
+                if let Some(name) = plain_name(module, param.pat) {
+                    push_slot(budget, known, capacity, (index, name.span.start))?;
+                }
             }
         }
         Ok(())

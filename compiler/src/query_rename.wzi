@@ -51,6 +51,7 @@ pub fn canonical(
 {
     let occurrences = rename_index.collect(snapshot)
     let unread = try unread(snapshot, occurrences, &request)
+    let found = snapshot.analysis.program.world
     var names_to_change = Map<Identity, String>()
     for occurrence in occurrences {
         if !occurrence.declaration || occurrence.unit >= snapshot.count
@@ -59,7 +60,9 @@ pub fn canonical(
         }
         if let Some(name) = correction(occurrence.word.text, occurrence.class) {
             let word = occurrence.word.text
-            if rename_index.unread_at(unread, occurrence.id, word, name).is_none() {
+            if rename_index
+                .unread_at(found, unread, occurrence.id, word, name)
+                .is_none() {
                 names_to_change[occurrence.id] = name
             }
         }
@@ -83,7 +86,9 @@ pub fn canonical(
         let (_, file) = tool_paths.split(module.path)
         let stem = tool_paths.source_name(file) ?? continue
         let name = correction(stem, NameClass.Snake) ?? continue
-        if rename_index.unread_at(unread, Identity.Module(index), stem, name).is_some() {
+        if rename_index
+            .unread_at(found, unread, Identity.Module(index), stem, name)
+            .is_some() {
             continue
         }
         try query_accounting.charge(&request, snapshot.modules.len(), 0)
@@ -210,7 +215,13 @@ pub fn at(
     let old = named(snapshot, occurrences, id)
     if old != name {
         let unread = try unread(snapshot, occurrences, &request)
-        if let Some((index, start)) = rename_index.unread_at(unread, id, old, name) {
+        if let Some((index, start)) = rename_index.unread_at(
+            snapshot.analysis.program.world,
+            unread,
+            id,
+            old,
+            name,
+        ) {
             let word = if unread[index][old] == Some(start) { old } else { name }
             let (line, column) = diagnostics.scalar_position(snapshot.units[index], start)
             return Err(
