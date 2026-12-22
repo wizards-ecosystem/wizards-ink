@@ -2,8 +2,8 @@ use std::rc::Rc;
 
 use wizexec::execution::CallAdmission;
 use wizexec::foreign::foreign_outcome;
-use wizexec::interp::{Panic, StackEntry};
 use wizexec::interp::value::Value;
+use wizexec::interp::{Panic, StackEntry};
 use wizexec::runtime::RuntimeDriver;
 use wizexec::runtime::observations::{Boundary, Kind, Observation, SourceSite, Task};
 

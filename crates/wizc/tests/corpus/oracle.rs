@@ -566,7 +566,10 @@ fn main() uses io {{
             }
             Err(message) => {
                 assert!(vm.stderr.contains(message), "{vm:?}");
-                assert!(!String::from_utf8_lossy(&vm.stdout).contains("after"), "{vm:?}");
+                assert!(
+                    !String::from_utf8_lossy(&vm.stdout).contains("after"),
+                    "{vm:?}"
+                );
             }
         }
         let units: Vec<_> = built.modules.iter().map(|module| module.unit()).collect();
