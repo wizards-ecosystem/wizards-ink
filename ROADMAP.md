@@ -153,21 +153,19 @@ declared by the release delegate of
 exit was a sandboxed third-party package installed, capability-audited, and run with
 attenuated authority end to end; the Windows and macOS runs are G-139.
 
-**Named downstream test surfaces:** Courier, Conclave, and Charter are future application
-tests for the G-110 backend and package/interop crucibles. Their specifications can supply
+**Downstream test surfaces:** three planned applications are future application
+tests for the G-110 backend and package/interop crucibles. Their requirements can supply
 bounded standalone language fixtures.
 
-| Project and requirement owner | When the application becomes a useful test surface | What it exercises |
+| Application | When it becomes a useful test surface | What it exercises |
 | --- | --- | --- |
-| Courier acceptance | Once its WC gate capabilities coexist in one pinned revision: scoped processes and filesystem operations (M2-S2), secrets and HMAC (M2-S3), TCP (M2-S4), and the host/data semantics of G-081. Its first transport is TCP; HTTP and SQLite are not prerequisites. | Exact argv, cwd, and replacement environment; owned children and cancellation; live pipes and JSON/NDJSON framing; authenticated private IPC; durable append, flush, locks, and atomic replacement; deadlines, restart reconciliation, process identity, and path containment. Queue leases and job policy remain Courier code. |
-| Conclave acceptance | Once its WZ gate capabilities coexist in one pinned revision: process ownership and TCP, ordinary-Wizzy HTTP and JSON/NDJSON (G-070/G-081), byte hashing (G-134), and a standalone package that runs on clean Windows without Rust (G-073). | Bounded HTTP requests and responses, split UTF-8 and malformed NDJSON, CLI/HTTP parity, process cancellation and descendants, durable event recovery, and file containment. As G-090 lands, request failure injection also exercises supervision. Review policy, vendor workflows, and replay rules remain Conclave code. |
-| Charter build plan | After the full M2 authority, package, and interop exit gate plus outbound HTTP, as Charter's own gate requires. Its record codec comes before providers and the Assess, Form, and Conform workflows. | Deterministic versioned JSON and retained provenance; concurrent provider deadlines, bounded retries, rate limits, and malformed or application-error HTTP responses; narrowed provider authority and secrets that redact and cannot serialize. Locked dependencies and attributable authority diffs exercise G-073/G-074; evidence, verdicts, and repository standards remain Charter code. |
+| A job runner | Once these coexist in one pinned revision: scoped processes and filesystem operations (M2-S2), secrets and HMAC (M2-S3), TCP (M2-S4), and the host/data semantics of G-081. Its first transport is TCP; HTTP and SQLite are not prerequisites. | Exact argv, cwd, and replacement environment; owned children and cancellation; live pipes and JSON/NDJSON framing; authenticated private IPC; durable append, flush, locks, and atomic replacement; deadlines, restart reconciliation, process identity, and path containment. Queue leases and job policy remain application code. |
+| A review service | Once these coexist in one pinned revision: process ownership and TCP, ordinary-Wizzy HTTP and JSON/NDJSON (G-070/G-081), byte hashing (G-134), and a standalone package that runs on clean Windows without Rust (G-073). | Bounded HTTP requests and responses, split UTF-8 and malformed NDJSON, CLI/HTTP parity, process cancellation and descendants, durable event recovery, and file containment. As G-090 lands, request failure injection also exercises supervision. Review policy, vendor workflows, and replay rules remain application code. |
+| A repository-standards checker | After the full M2 authority, package, and interop exit gate plus outbound HTTP. Its record codec comes before its providers and workflows. | Deterministic versioned JSON and retained provenance; concurrent provider deadlines, bounded retries, rate limits, and malformed or application-error HTTP responses; narrowed provider authority and secrets that redact and cannot serialize. Locked dependencies and attributable authority diffs exercise G-073/G-074; evidence, verdicts, and repository standards remain application code. |
 
-The [Foundation acceptance mapping](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/consumer-foundation-acceptance.md)
-indexes every Courier WC and Conclave WZ identifier under existing rows and preserves the
-trusted-core and ordinary-library split; Charter's linked plan owns its requirements. These
-projects add no fifth crucible and no application-specific builtins. Ink owns bounded
-standalone language fixtures and the owner writes the applications; no external result is
+Their requirements map onto existing rows and preserve the trusted-core and ordinary-library
+split. These applications add no fifth crucible and no application-specific builtins. Ink owns
+bounded standalone language fixtures and the owner writes the applications; no external result is
 an Ink prerequisite, and naming a test surface opens no gate.
 
 #### M2 delivery stages

@@ -2,7 +2,8 @@
 
 Cloudflare Workers Builds publishes the documentation site of `wizzylang-site` from `main`,
 built in `SITE_PUBLIC=docs` mode. The apex `wizzylang.org` was attached on 2026-12-17 and has
-served the documentation site built from `main` since then. The release operator promotes
+served the documentation site built from `main` since then. The first promotion turns those builds
+off ([step 4](#4-promote)). The release operator promotes
 the attested site archive for a reviewed release tag.
 The [release checklist](readiness.md#gate-2-public-preview) governs public launch.
 
@@ -37,10 +38,10 @@ E. [Rehearsal instructions](../../evals/agents/README.md)
 Release rehearsals read the live snapshot index. At the first launch, verify the
 current documentation build through its protected version URL before approving public
 routes. The apex `wizzylang.org` is already attached as a Worker Custom Domain (2026-12-17).
-Add a proxied `www` record with a 301 or 308 to the apex for both schemes, preserving path
-and query. The apex should serve the documentation site and return 404 at
-`/versions/index.json`. Attaching the apex was the first public exposure. Approve any
-further routing change, including the `www` redirect, before making it.
+Until the first promotion, check that the `www` record redirects both schemes to the apex with a
+301 or 308 that keeps the path and query, and that the apex serves the documentation site and
+returns 404 at `/versions/index.json`. Attaching the apex was the first public exposure. Approve any
+further routing change before making it.
 
 ### 1. Rehearse the candidate
 
@@ -99,7 +100,11 @@ node site/scripts/probe-deployment.mjs --origin "$preview" \
 
 ### 4. Promote
 
-1. Promote the version ID checked in step 3 at 100 percent in the Worker deployment
+1. Disable the Worker's Git builds in Cloudflare, before anything else in this step, and leave them
+   off. A push to `main` would otherwise replace the promoted site, its `/versions/` pages included,
+   with an unreleased documentation build. After a release, only a promoted release artifact changes
+   the site.
+2. Promote the version ID checked in step 3 at 100 percent in the Worker deployment
    history. Verify the apex and both redirect schemes.
 
    ```sh
@@ -110,7 +115,7 @@ node site/scripts/probe-deployment.mjs --origin "$preview" \
      --redirect-origin https://www.wizzylang.org
    ```
 
-2. Confirm the preview URL still requires Access. Set the repository homepage to
+3. Confirm the Git builds are still off and the preview URL still requires Access. Set the repository homepage to
    `https://wizzylang.org`. Retain the promoted and preceding version IDs, tested
    source SHA, deployment time, and probe results in the launch record.
 

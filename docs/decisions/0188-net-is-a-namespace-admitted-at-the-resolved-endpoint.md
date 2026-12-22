@@ -115,7 +115,7 @@ is the other half.
 - **Admit by name and trust the resolver.** This is the Deno advisory above, in this language.
 - **Bundle a TLS crate for M2.** The license allow-list is closed on purpose
   ([ADR-0141](0141-the-license-stays-permissive-and-the-name-carries-the-credit.md)), no M2 row names
-  TLS, and Charter's HTTPS is post-M2 by its own gate. A half-built transport would be a claim without
+  TLS, and the one planned application that needs HTTPS comes after M2. A half-built transport would be a claim without
   evidence.
 - **Content-keyed recorded replies as a mechanism.** [ADR-0030](0030-deterministic-simulation.md)
   replays traces, and a recorded-response `net.Host` twin is an ordinary library on capability swapping,
