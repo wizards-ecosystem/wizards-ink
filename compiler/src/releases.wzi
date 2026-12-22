@@ -147,8 +147,8 @@ fn move_snapshot(program: inout wirm.Program, b: inout Body, pc: Int, at: Int) {
 }
 
 /// Per instruction, whether temporary `reg` holds a counted value after it on every path: the
-/// value an instruction writes as its result has that instruction's class, and any other change
-/// leaves a value this does not know.
+/// value an instruction writes as its result has that instruction's class, a change to a part
+/// keeps it, and any other write leaves a value this does not know.
 fn counted_after(
     b: Body,
     indexed: ownership_flow.Liveness,
@@ -176,7 +176,7 @@ fn counted_after(
             && b.words[b.starts[pc]] == reg
             && strengthen.writes_whole(b, pc, reg) {
             held = b.classes[pc]
-        } else if flow.replaced.contains(reg) || flow.updated.contains(reg) {
+        } else if flow.replaced.contains(reg) {
             held = unknown
         }
         if held != after[pc] {
