@@ -35,7 +35,11 @@ pub fn unique(stem: &str) -> String {
 pub fn write_atomic(dir: &Dir, path: &str, content: &[u8]) -> io::Result<()> {
     let partial = unique(&format!("{path}.partial"));
     let written = dir
-        .write(&partial, content)
+        .create(&partial)
+        .and_then(|mut file| {
+            file.write_all(content)?;
+            file.sync_all()
+        })
         .and_then(|()| dir.rename(&partial, dir, path));
     if written.is_err() {
         let _ = dir.remove_file(&partial);

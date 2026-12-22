@@ -368,7 +368,8 @@ artifacts/<tree-digest>/            the package directory itself
 `manifest` is the SHA-256 of the release's `wzi.toml`, which `wzi publish` always writes; a registry that pins no key
 may list a row without it, and then a lone `wzi.toml` is not checked. Every read of a `wzi.toml` without its tree,
 from the registry or the cache, must hash to the row's `manifest`. `publisher`, `signature` and `owners.toml` exist
-only for signed releases. A row holds only these keys.
+only for signed releases. A row holds only these keys. A missing `versions.toml` means no releases; one that
+lists no row is a damaged index and is `invalid-registry`.
 
 `wzi publish --registry <dir>` reads the package as a dependency (a path dependency or a
 `[registries]` table is refused), writes `artifacts/<tree-digest>/` whole, and writes the index

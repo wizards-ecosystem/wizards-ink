@@ -211,6 +211,14 @@ impl Registry {
             &doc.root,
             &[],
         )?;
+        if doc.sections.is_empty() {
+            return Err(refuse(
+                REGISTRY_CODES.invalid,
+                &path,
+                None,
+                format_args!("the index is damaged: it lists no `[[version]]`"),
+            ));
+        }
         let mut rows: Vec<Row> = Vec::with_capacity(doc.sections.len());
         let mut listed = HashSet::new();
         for section in &doc.sections {

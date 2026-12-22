@@ -175,6 +175,10 @@ fn listed(
     let path = "{registry.label}/index/{package}/{versions_file}"
     let doc = try manifest.document(path, text)
     let _ = try manifest.closed(path, codes, "the top level", start, doc.root, [])
+    if doc.sections.len() == 0 {
+        let why = "the index is damaged: it lists no `[[version]]`"
+        return Err(manifest.refusal(codes.invalid, path, None, why))
+    }
     var rows = List<Release>()
     for section in doc.sections {
         if section.name != "version" || !section.repeated {
