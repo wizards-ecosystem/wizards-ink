@@ -139,8 +139,13 @@ fn run_and_test_load_the_locked_libraries_and_the_locked_plugin() {
         r#"{"directories":["out"],"roots":["/"]}"#,
     )
     .unwrap();
-    let swept = sweep(&world.app);
-    for call in ["sqlite.put", "sqlite.get", "zstd.compress", "zstd.decompress"] {
+    let swept = sweep(&world.app, 12);
+    for call in [
+        "sqlite.put",
+        "sqlite.get",
+        "zstd.compress",
+        "zstd.decompress",
+    ] {
         assert!(
             swept.lines().any(|line| {
                 line.starts_with("  injected occurrence")
@@ -180,7 +185,7 @@ fn run_and_test_load_the_locked_libraries_and_the_locked_plugin() {
 }
 
 /// The command fails unless every injected case ends, finishes its cleanup and replays alike.
-fn sweep(app: &Path) -> String {
+fn sweep(app: &Path, cases: usize) -> String {
     let swept = wzi(
         app,
         &[
@@ -198,11 +203,13 @@ fn sweep(app: &Path) -> String {
         .filter(|line| line.starts_with("fault matrix"))
         .collect();
     assert!(swept.status.success(), "{summary:?}");
+    let [line] = summary[..] else {
+        panic!("one summary line, not {summary:?}");
+    };
     assert!(
-        summary
-            .iter()
-            .all(|line| line.ends_with("execution and replay complete")),
-        "{summary:?}"
+        line.contains(&format!(": {cases} cases;"))
+            && line.ends_with("execution and replay complete"),
+        "{line}"
     );
     shown
 }
@@ -453,6 +460,6 @@ fn a_failure_at_any_host_operation_leaves_no_cleanup_of_the_narrowed_package_unf
     );
     let app = parent.join("narrowed");
     copy_tree(&Path::new(INTEROP).join("narrowed"), &app);
-    sweep(&app);
+    sweep(&app, 11);
     let _ = std::fs::remove_dir_all(&parent);
 }

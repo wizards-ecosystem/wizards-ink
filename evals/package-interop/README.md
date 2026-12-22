@@ -34,8 +34,8 @@ cd narrowed
 wzi test --fault-matrix --simulation world.json
 ```
 
-In `narrowed/` that covers the package's reads, the revocation, and the cancelled task with its resource. In `notes/` it covers two stores and one read: every plugin callback, zstd and SQLite call and twin file. The sweep has limits:
+In `narrowed/` that covers the package's reads, its network push, the revocation, and the cancelled task with its resource. In `notes/` it covers two stores and one read: every plugin callback, zstd and SQLite call and twin file. The sweep has limits:
 
 - It runs against the simulated host and the twins, so it injects nothing into real zstd or SQLite. The injected failure is always one `PermissionDenied` per run, never two together.
-- It covers the operations those two tests reach. `export`, the network push and a refused request are outside it, and the tests above cover them without injected faults.
+- It covers the operations those two tests reach. `export` and a refused request are outside it, and the tests above cover them without injected faults.
 - A run of `notes/` needs `--matrix-report-bytes 268435456`, because the default report limit stops it early.

@@ -1,4 +1,5 @@
 {
   "files": { "data/metrics.csv": "name,value\ncpu,41\nmemory,73\n" },
-  "roots": ["/"]
+  "roots": ["/"],
+  "network": { "servers": [{ "address": "127.0.0.1", "port": 8099 }] }
 }

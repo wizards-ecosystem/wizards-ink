@@ -2,7 +2,8 @@
 
 Report a suspected vulnerability privately through GitHub: open the repository's
 **Security** tab and choose **Report a vulnerability**. **Do not put vulnerability details
-in a public issue.** There is no security mailbox or other private address.
+in a public issue.** There is no security mailbox or other private address. The
+same form takes a private [code of conduct](CODE_OF_CONDUCT.md) report.
 
 ## In scope
 

@@ -34,8 +34,11 @@ cargo about generate --locked --fail --manifest-path crates/wzi/Cargo.toml -o th
 | What | Where | From | Licence |
 | --- | --- | --- | --- |
 | Expected values of 91 exercises | `evals/exercism/` | Exercism [problem-specifications](https://github.com/exercism/problem-specifications), commit `4812c213a2647e2034ad5ac78155ce9265cdd171` | MIT, Copyright (c) 2014, 2019, 2021 Exercism |
-| Json benchmark input document | `benchmarks/are-we-fast-yet/json.wzi` | Are We Fast Yet, [smarr/are-we-fast-yet](https://github.com/smarr/are-we-fast-yet) | MIT, Copyright (c) 2015 Stefan Marr |
-| Ports of NBody and Mandelbrot | `benchmarks/are-we-fast-yet/` | The Computer Language Benchmarks Game, through the suite | Revised BSD, Copyright 2008-2012 Isaac Gouy |
+| Port of Json, with its input document | `benchmarks/are-we-fast-yet/` | [Are We Fast Yet](https://github.com/smarr/are-we-fast-yet), whose value classes come from EclipseSource | MIT, Copyright (c) 2015 Stefan Marr; (c) 2013, 2015 EclipseSource |
+| Ports of Bounce, List, Permute, Queens, Sieve, Storage and Towers | `benchmarks/are-we-fast-yet/` | Are We Fast Yet, "based on the SOM class library" | MIT, "Copyright (c) 2001-2016 see AUTHORS.md file" (the suite holds no such file) |
+| Port of CD | `benchmarks/are-we-fast-yet/` | Are We Fast Yet. The Java entry file is under MIT and its helper files carry no notice; the JavaScript version and the SOM one ported from it are under BSD | MIT, Copyright (c) 2001-2016 Stefan Marr; and BSD, Copyright (c) 2001-2010 Purdue University, (C) 2015 Apple Inc. |
+| Port of Havlak | `benchmarks/are-we-fast-yet/soak/` | Are We Fast Yet. The Java entry file is under MIT; the algorithm's files are Google's, one of which (`UnionFindNode`) carries the notice only in the SOM version | Apache-2.0 ([LICENSE-APACHE](LICENSE-APACHE)), Copyright 2011 Google Inc.; and MIT, Copyright (c) 2001-2016 Stefan Marr |
+| Ports of NBody and Mandelbrot | `benchmarks/are-we-fast-yet/` | The Computer Language Benchmarks Game, through the suite | Revised BSD, Copyright 2008-2012 Isaac Gouy; for Mandelbrot also Copyright (C) 2004-2013 Brent Fulgham |
 | Reference outputs (`*.stdout`) | `benchmarks/benchmarks-game/` | The Computer Language Benchmarks Game | Revised BSD, Copyright (c) 2004-2008 Brent Fulgham, 2005-2025 Isaac Gouy |
 | Display-width rules and table | `crates/wizc/src/standard/unicode.wzi` | [unicode-width](https://github.com/unicode-rs/unicode-width) 0.2.3, built on the Unicode Character Database | MIT OR Apache-2.0, Copyright (c) 2015 The Rust Project Developers; data under the Unicode License v3, Copyright (c) 1991-2026 Unicode, Inc. |
 | SQLite 3.54.1 and zstd 1.5.7, vendored C for the native-binding tests | `crates/wizc/tests/fixtures/native/` | sqlite.org; facebook/zstd | public domain; BSD, see `zstd/LICENSE` and the NOTICE beside them |
@@ -86,6 +89,7 @@ The same text, with the copyright lines of the table above in place of Exercism'
 
 ```text
 Copyright 2008-2012 Isaac Gouy (Are We Fast Yet ports)
+Copyright (C) 2004-2013 Brent Fulgham (Are We Fast Yet port of Mandelbrot)
 Copyright (c) 2004-2008 Brent Fulgham, 2005-2025 Isaac Gouy (reference outputs)
 All rights reserved.
 
@@ -98,6 +102,35 @@ Redistribution and use in source and binary forms, with or without modification,
    Neither the name of "The Computer Language Benchmarks Game" nor the name of "The Computer Language Shootout Benchmarks" nor the name "bencher" nor the names of its contributors may be used to endorse or promote products derived from this software without specific prior written permission.
 
 THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+### BSD, for the CD benchmark
+
+```text
+Copyright (c) 2001-2010, Purdue University. All rights reserved.
+Copyright (C) 2015 Apple Inc. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+ * Redistributions of source code must retain the above copyright
+   notice, this list of conditions and the following disclaimer.
+ * Redistributions in binary form must reproduce the above copyright
+   notice, this list of conditions and the following disclaimer in the
+   documentation and/or other materials provided with the distribution.
+ * Neither the name of the Purdue University nor the
+   names of its contributors may be used to endorse or promote products
+   derived from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER BE LIABLE FOR ANY
+DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND
+ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
 ### Unicode License v3, for the display-width data

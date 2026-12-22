@@ -4,6 +4,8 @@ Four programs show what Wizzy does today: a backend service, a package that hold
 than its caller, an algorithm suite, and the compiler written in Wizzy. Each section gives the
 command and the output a run printed. Nothing here needs an account.
 
+The source repository is not public yet. Until it is, this page is for people who already have access.
+
 You need x86-64 Linux, Git, Python 3, `curl` and the `wzi` command. Every command runs from the
 root of the checkout unless a line changes directory:
 
@@ -15,7 +17,8 @@ cd wizards-ink
 Get `wzi` from a [release archive](https://github.com/wizards-ecosystem/wizards-ink/releases) if
 that page lists one. Otherwise [build it](../site/src/content/docs/learn/installation.md) with
 `cargo install --path crates/wzi --locked`. The first build
-compiles every dependency, so allow several minutes for it before the ten start.
+compiles every dependency and is not part of the ten minutes: it took under three minutes on six
+cores of a desktop.
 
 ## How the parts connect
 
@@ -169,8 +172,8 @@ Delete `/tmp/wizzy-demo` and return to the root of the checkout.
 wzi test --fault-matrix --simulation world.json
 ```
 
-It runs the program's test in a simulated world, once for each operation that can fail, and exits
-with an error unless every run ends, finishes its cleanup and replays alike.
+It runs the program's test once as usual, then in a simulated world once for each operation that can
+fail, and exits with an error unless every run ends, finishes its cleanup and replays alike.
 [The interop page](../evals/package-interop/README.md) names what the sweep does not reach: real
 native libraries, two failures at once, and operations the tests do not use.
 
@@ -208,8 +211,9 @@ programs finished sooner.
 
 ## 4. The compiler, written in Wizzy
 
-[`compiler/`](../compiler/) is a second Wizzy compiler, written in Wizzy. Check it, then run it as an
-ordinary program.
+There are two Wizzy compilers. Stage 0 is written in Rust, and `cargo install` gives you that one.
+[`compiler/`](../compiler/) is written in Wizzy, and a release archive's `wzi` is that one, already
+compiled. Either can check the source of the second:
 
 ```sh
 wzi check compiler
@@ -219,10 +223,17 @@ wzi check compiler
 compiler: ok
 ```
 
-It needs the standard library beside it. A release archive has that; for a `wzi` built from source,
-stage it once:
+Now run `compiler/` as an ordinary program. It has to be told where the standard library is. With a
+release archive, that is the directory you extracted, the one that holds `bin` and `lib`:
 
 ```sh
+toolchain=/path/to/the/extracted/archive
+```
+
+With a `wzi` built from source, stage it:
+
+```sh
+toolchain=/tmp/wizzy-toolchain
 python3 - "$(command -v wzi)" <<'END'
 import sys
 from pathlib import Path
@@ -232,17 +243,30 @@ stage_library(Path("/tmp/wizzy-toolchain/lib/wizzy"), Path(sys.argv[1]))
 END
 ```
 
-Then give both compilers a program with a hole in it:
+Then check a program with a hole in it twice, with your `wzi` and with `compiler/`:
 
 ```sh
 wzi check examples/site/diagnostics/typed_hole.wzi
-wzi run compiler -- --toolchain /tmp/wizzy-toolchain check examples/site/diagnostics/typed_hole.wzi
+wzi run compiler -- --toolchain "$toolchain" check examples/site/diagnostics/typed_hole.wzi
 ```
 
-Both print the same warning. The second takes about twenty seconds, because the VM compiles and
-interprets a whole compiler to do it.
+Both print this:
 
-It handles a subset of programs that includes its own source. Rust code still verifies its output,
+```text
+warning[hole]: `???` here is Int
+ --> examples/site/diagnostics/typed_hole.wzi:6:21
+6 |     let port: Int = ???
+  |                     ^^^
+  = help: ask what fits with `wzi query fits --file PATH --line LINE --column COLUMN`
+
+examples/site/diagnostics/typed_hole.wzi: ok
+```
+
+The second takes ten to twenty seconds, because it compiles a whole compiler and runs it on the VM.
+With a `wzi` built from source, the two answers come from two compilers. With an archive they come
+from one compiler run two ways, so only a source build compares the two.
+
+The compiler in `compiler/` handles a subset of programs that includes its own source. Rust code still verifies its output,
 generates native code and links. [Reproducing the compiler](design/compiler-architecture.md#reproducing-the-compiler)
 has the longer check, in which the compiler builds itself.
 

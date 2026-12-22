@@ -115,7 +115,7 @@ is the other half.
 - **Admit by name and trust the resolver.** This is the Deno advisory above, in this language.
 - **Bundle a TLS crate for M2.** The license allow-list is closed on purpose
   ([ADR-0141](0141-the-license-stays-permissive-and-the-name-carries-the-credit.md)), no M2 row names
-  TLS, and the one planned application that needs HTTPS comes after M2. A half-built transport would be a claim without
+  TLS, and Charter's HTTPS is post-M2 by its own gate. A half-built transport would be a claim without
   evidence.
 - **Content-keyed recorded replies as a mechanism.** [ADR-0030](0030-deterministic-simulation.md)
   replays traces, and a recorded-response `net.Host` twin is an ordinary library on capability swapping,
@@ -172,3 +172,5 @@ which would add an explicit grant form for it rather than weaken the default. Or
 reopens `http.Endpoint`'s `https` and a transport crate under an ADR-0141 amendment.
 
 **Amended 2026-11-21.** An address in the IPv4-translated form `::ffff:0:a.b.c.d` is admitted by its IPv4 address's class, and the local-use NAT64 prefix `64:ff9b:1::/48` is internal as a whole ([ADR-0223](0223-eight-corrections-close-the-security-audit.md)).
+
+**Amended 2026-12-22 (Rejected, the TLS crate).** The application named there is a planned one, and [ROADMAP.md](../../ROADMAP.md) now describes planned applications by what they need instead of by name. The decision is unchanged: that application's HTTPS comes after M2.
