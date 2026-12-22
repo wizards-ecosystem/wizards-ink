@@ -16,9 +16,8 @@ cd wizards-ink
 
 Get `wzi` from a [release archive](https://github.com/wizards-ecosystem/wizards-ink/releases) if
 that page lists one. Otherwise [build it](../site/src/content/docs/learn/installation.md) with
-`cargo install --path crates/wzi --locked`. The first build
-compiles every dependency and is not part of the ten minutes: it took under three minutes on six
-cores of a desktop.
+`cargo install --path crates/wzi --locked`. The first build compiles every dependency and is not part
+of the ten minutes: it took under three minutes on six cores of a desktop.
 
 ## How the parts connect
 
@@ -266,8 +265,8 @@ The second takes ten to twenty seconds, because it compiles a whole compiler and
 With a `wzi` built from source, the two answers come from two compilers. With an archive they come
 from one compiler run two ways, so only a source build compares the two.
 
-The compiler in `compiler/` handles a subset of programs that includes its own source. Rust code still verifies its output,
-generates native code and links. [Reproducing the compiler](design/compiler-architecture.md#reproducing-the-compiler)
+The compiler in `compiler/` handles a subset of programs that includes its own source. Rust code still
+verifies its output, generates native code and links. [Reproducing the compiler](design/compiler-architecture.md#reproducing-the-compiler)
 has the longer check, in which the compiler builds itself.
 
 ## Ask the compiler
