@@ -1423,7 +1423,8 @@ python3 scripts/verify.py gates ../wizzy-toolchain
 
 `gates` runs the CLI, language server, package, native library and component tests
 this way, then two minutes of random image mutants. A mutant the verifier accepts
-must end the same way on the VM and as native code. The night adds the executable
+must end the same way on the VM and as native code. The mutants run last, with 3 GiB of
+memory and their own log, `image-mutants.log` in the target directory. The night adds the executable
 comparison, programs with their unreached statements deleted, the slow benchmarks, the
 generated and rewritten programs and the seeds of the image fuzz target. The generation
 comparison sweeps these images under the engine settings and the schedules.
@@ -1493,7 +1494,8 @@ It checks the installed `rustc` release
 against the source pin, sets an isolated Cargo home with vendored sources and offline mode,
 and invokes `verify.py bootstrap --against` using the installed Rust tools. The staged
 runtime maps registry and versioned vendor source directories to the same virtual path;
-a reference made before that normalization needs to be rebuilt before comparison. A successful
+a reference made before that normalization needs to be rebuilt before comparison. So does one
+whose archives name the standard library's files by the directory of an installed `rust-src`. A successful
 comparison writes `replay.json` with the source identity, the digests of the
 seed, reference and rebuilt manifests, every artifact's digest, the musl compiler and a
 digest that identifies the machine.
