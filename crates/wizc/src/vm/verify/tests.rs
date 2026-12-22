@@ -271,20 +271,15 @@ fn a_call_window_past_the_register_range_is_refused() {
 }
 
 #[test]
-fn a_callee_that_counts_takes_a_linear_value_but_no_resource() {
+fn a_callee_that_only_counts_takes_no_resource() {
     let mut program = crate::vm::seeds::compile_source(
-        "fn take(ch: Channel<Int>) -> Int { ch.receive() ?? 0 }\n\
-         fn main() {\n let _ = take(channel(1))\n}\n",
+        "resource Token {\n name: String\n}\n\
+         fn main() uses io {\n take(Token(name: \"a\"))\n}\n\
+         fn take(token: Token) uses io {\n print(token.name)\n}\n\
+         fn close(_token: Token) {\n}\n",
     );
-    let main = body_named(&mut program, "main");
-    let made = main
-        .code
-        .iter()
-        .position(|op| matches!(op, Op::Call(_, Callee::Builtin(_), ..)))
-        .expect("main makes a channel");
-    main.result_ownership[made] = OwnershipClass::Linear;
     assert_eq!(verify_program(&program), Ok(()));
-    body_named(&mut program, "main").result_ownership[made] = OwnershipClass::Resource;
+    body_named(&mut program, "take").params[0].ownership = OwnershipClass::Counted;
     assert_eq!(
         refused(&program),
         "ownership declarations agree with transferred payloads"
