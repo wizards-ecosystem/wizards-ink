@@ -103,8 +103,8 @@ pub fn run(caps: Caps, named: String?, words: tool_args.Invocation)
         if let Err(_) = query_accounting.admit(&budget, target, text) {
             tool_limits.check(machine, budget)
         }
-        let root = native_path(
-            query_inputs.package_root(slashed(target, windows)),
+        let root = tool_paths.native_path(
+            query_inputs.package_root(tool_paths.slashed(target, windows)),
             windows,
         )
         let level = match levels[root] {
@@ -203,18 +203,6 @@ pub fn run(caps: Caps, named: String?, words: tool_args.Invocation)
     }
 }
 
-fn slashed(path: String, windows: Bool) -> String {
-    if windows { path.split("\\").join("/") } else { path }
-}
-
-fn native_path(path: String, windows: Bool) -> String {
-    if !windows {
-        return path
-    }
-    let parent = path.split("/").join("\\")
-    if parent.ends_with(":") { "{parent}\\" } else { parent }
-}
-
 fn read_file(
     caps: Caps,
     file: tool_files.Resolved,
@@ -228,10 +216,10 @@ fn read_file(
         Ok(target) => target
         Err(why) => return Err(loader.unreadable_source(path, why))
     }
-    let (parent, name) = tool_paths.split(slashed(target.path, windows))
+    let (parent, name) = tool_paths.split(tool_paths.slashed(target.path, windows))
     let failed =
         fn(error: fs.Error) { loader.unreadable_source(path, manifest.reason(error)) }
-    let folder = match fs.read_only(caps, native_path(parent, windows)) {
+    let folder = match fs.read_only(caps, tool_paths.native_path(parent, windows)) {
         Ok(folder) => folder
         Err(error) => return Err(failed(error))
     }
@@ -381,8 +369,8 @@ fn discover(
         }
     }
     for path in paths {
-        let (parent, name) = tool_paths.split(slashed(path, windows))
-        let folder = match fs.read_only(caps, native_path(parent, windows)) {
+        let (parent, name) = tool_paths.split(tool_paths.slashed(path, windows))
+        let folder = match fs.read_only(caps, tool_paths.native_path(parent, windows)) {
             Ok(folder) => folder
             Err(error) =>
                 return Err(loader.unreadable_source(path, manifest.reason(error)))

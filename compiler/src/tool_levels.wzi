@@ -20,14 +20,7 @@ pub fn run(caps: Caps, named: String?, words: tool_args.Invocation)
     }
     let current = tree.running.levels[0]
     if machine {
-        let report = tool_json.object(
-            [
-                tool_json.member("current", json.Value.Text(current)),
-                tool_json.member("previous", json.Value.Null),
-                tool_json.member("supported", tool_json.strings(tree.running.levels)),
-            ],
-        )
-        io.write("{json.write(report)}\n")
+        io.write(report(tree.running.levels))
     } else {
         io.write("{current} (current)\n")
         for level in tree.running.levels {
@@ -37,6 +30,16 @@ pub fn run(caps: Caps, named: String?, words: tool_args.Invocation)
         }
     }
     io.flush()
+}
+
+/// The levels as `--json` writes them.
+pub fn report(levels: List<String>) -> String {
+    let fields = [
+        tool_json.member("current", json.Value.Text(levels[0])),
+        tool_json.member("previous", json.Value.Null),
+        tool_json.member("supported", tool_json.strings(levels)),
+    ]
+    "{json.write(tool_json.object(fields))}\n"
 }
 
 let accepted =

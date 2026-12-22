@@ -9,7 +9,6 @@ use std::time::{Duration, Instant};
 use wizc::authority::CheckedLaunch;
 
 use wizc::project::{self, ModuleData};
-use wizc::vm::fault_matrix::SimulationWorld;
 use wizc::{interp, vm};
 use wizexec::authority::Launch;
 use wizexec::execution::ExecutionProfile;
@@ -18,6 +17,7 @@ use wizexec::runtime::host::{HostOp, HostSignal, signals};
 use wizexec::runtime::{
     ProductionDriver, RuntimeDriver, ScheduleStrategy, ScriptedFault, SimulationDriver,
 };
+use wizhost::fault_matrix::SimulationWorld;
 
 mod support;
 

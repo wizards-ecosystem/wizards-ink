@@ -31,7 +31,6 @@ harness = false
 [dependencies]
 wizexec = { workspace = true, features = ["serde"] }
 wizir.workspace = true
-wizrt.workspace = true
 wizvm = { workspace = true, features = ["serde"] }
 serde.workspace = true
 serde_json.workspace = true
@@ -48,6 +47,8 @@ wit-parser.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 cap-std.workspace = true
+wizhost.workspace = true
+wizrt.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
 wizcomp.workspace = true

@@ -12,7 +12,8 @@ pub struct File {
     pub contents: Vec<u8>,
 }
 
-pub(crate) struct ClaimedPath {
+#[derive(Debug)]
+pub struct ClaimedPath {
     path: PathBuf,
     identity: same_file::Handle,
 }
@@ -30,11 +31,11 @@ struct Scaffold {
 }
 
 impl ClaimedPath {
-    pub(crate) fn path(&self) -> &Path {
+    pub fn path(&self) -> &Path {
         &self.path
     }
 
-    pub(crate) fn directory(root: &Path) -> std::io::Result<Self> {
+    pub fn directory(root: &Path) -> std::io::Result<Self> {
         std::fs::create_dir(root)?;
         let identity = match same_file::Handle::from_path(root) {
             Ok(identity) => identity,
@@ -49,7 +50,7 @@ impl ClaimedPath {
         })
     }
 
-    pub(crate) fn verify_directory(&self, kind: &str) -> std::io::Result<()> {
+    pub fn verify_directory(&self, kind: &str) -> std::io::Result<()> {
         verify_claimed(self, kind, true)
     }
 }
@@ -319,7 +320,7 @@ pub fn copy(
     copy_claimed(from, root, changes).map(drop)
 }
 
-pub(crate) fn copy_claimed(
+pub fn copy_claimed(
     from: &Path,
     root: &Path,
     changes: &BTreeMap<String, Option<String>>,

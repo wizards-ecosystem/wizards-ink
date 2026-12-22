@@ -8,11 +8,13 @@ use crate::project::LoadError;
 
 use super::activation::{self, Reach};
 use super::operations::{finish, sources_of};
+use super::refuse;
 use super::registry::{self, Judged, Predecessor, Registry};
 use super::resolution::{Online, read_member, resolve};
 use super::schema::PackageFile;
-use super::store::{Files, Project};
-use super::{PACKAGE_FILE, refuse};
+use super::store::Project;
+use wizexec::package::PACKAGE_FILE;
+use wizhost::trees::Files;
 
 /// Compares the package with the release before it in the registry, and refuses a version smaller than the interface
 /// difference needs. A new major satisfies every difference, so nothing is compared under one.

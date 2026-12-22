@@ -5,6 +5,7 @@ pub mod execution;
 pub mod foreign;
 pub mod interp;
 pub mod io;
+pub mod package;
 pub mod runtime;
 pub mod scheduler;
 pub mod sha256;

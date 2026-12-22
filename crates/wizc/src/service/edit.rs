@@ -783,7 +783,7 @@ fn target_covers_with_request(
                 .file_name()
                 .and_then(|name| name.to_str())
                 .is_some_and(|name| {
-                    name == crate::package::PACKAGE_FILE || name == crate::package::LOCK_FILE
+                    name == wizexec::package::PACKAGE_FILE || name == crate::package::LOCK_FILE
                 });
             if package_file {
                 return crate::project::same_file_with_request(

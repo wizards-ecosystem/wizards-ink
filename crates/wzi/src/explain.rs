@@ -1,8 +1,8 @@
 use std::path::Path;
 use std::process::ExitCode;
 
-use super::console::{self, WriteFailure, eoutln, out, outln};
 use super::{Failure, Format, exit_code, fail};
+use wizhost::console::{self, WriteFailure, eoutln, out, outln};
 
 pub(super) fn explain_memory(file: Option<&Path>, json: bool, offline: bool) -> ExitCode {
     let (session, _) = match super::open_clean_session(file, Format::of(json), offline) {

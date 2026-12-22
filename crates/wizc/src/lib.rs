@@ -6,6 +6,7 @@
 
 pub mod admission;
 pub mod api;
+#[cfg(not(target_family = "wasm"))]
 pub mod artifact;
 pub mod ast;
 pub mod authority;
