@@ -448,7 +448,7 @@ fn sources(
         .map(
             fn(source) {
                 (
-                    found.effects[source.effect].path,
+                    found.effects[source.id].path,
                     source.kind,
                     source.name,
                     source.reason,

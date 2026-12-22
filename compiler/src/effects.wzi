@@ -71,7 +71,7 @@ pub struct Analysis {
 
 /// Where an effect enters a body.
 pub struct EffectSource {
-    effect: Int
+    id: Int
     kind: String
     name: String
     reason: String
@@ -971,7 +971,7 @@ fn entering(
     (kind, name, reason, via): (String, String, String, String),
     at: Int,
 ) -> List<EffectSource> {
-    effects.map(fn(effect) { EffectSource(effect, kind, name, reason, via, at) })
+    effects.map(fn(id) { EffectSource(id, kind, name, reason, via, at) })
 }
 
 fn lead(w: inout Walk, into: Holder, from: Holder) {
