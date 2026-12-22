@@ -89,7 +89,7 @@ unsafe fn invoke(
             let result = match prepared {
                 Ok(Prepared::Submit(op)) => Ok(Err(host.driver().submit(op))),
                 Ok(Prepared::Done(reply)) => Ok(Ok(reply)),
-                Err(error) => Err(host_failure(error)),
+                Err(error) => Err(host_failure(*error)),
             };
             host.driver().observation_site(None);
             result
@@ -153,7 +153,7 @@ pub(super) unsafe extern "C" fn release(context: *mut Context, object: *mut Head
         });
         let status = match outcome {
             Ok(_) => abi::RETURNED,
-            Err(error) => start::deliver(context, host_failure(error.panic)),
+            Err(error) => start::deliver(context, host_failure(*error.panic)),
         };
         let released = start::wizzy_retire(context, object);
         start::merge(context, status, released)
@@ -264,7 +264,7 @@ pub unsafe extern "C" fn wizzy_host_call(
                     return tasks::perform(context, Request::Exit(*code, site));
                 }
                 drop(error.owned);
-                return failed(context, host_failure(error.panic), site, kind);
+                return failed(context, host_failure(*error.panic), site, kind);
             }
             Err(error) => return failed(context, error, site, kind),
         };
@@ -322,13 +322,13 @@ unsafe fn failed(context: *mut Context, failure: Failure, site: SiteId, kind: Bu
     }
 }
 
-fn host_failure(panic: Box<Panic>) -> Failure {
+fn host_failure(panic: Panic) -> Failure {
     enum Step {
         Enter(Panic),
         Finish(Panic, usize),
     }
 
-    let mut pending = vec![Step::Enter(*panic)];
+    let mut pending = vec![Step::Enter(panic)];
     let mut complete = Vec::<Failure>::new();
     while let Some(step) = pending.pop() {
         match step {

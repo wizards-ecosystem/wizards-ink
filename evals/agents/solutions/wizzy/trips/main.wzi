@@ -1,0 +1,59 @@
+interface Trip {
+    fn emission(trip: Self) -> Float
+    fn label(trip: Self) -> String
+}
+
+struct Car {
+    km: Float
+}
+
+struct Train {
+    km: Float
+}
+
+conform Car to Trip {
+    fn emission(car: Car) -> Float {
+        0.17 * car.km
+    }
+
+    fn label(car: Car) -> String {
+        "car {car.km} km"
+    }
+}
+
+conform Train to Trip {
+    fn emission(train: Train) -> Float {
+        0.04 * train.km + 0.5
+    }
+
+    fn label(train: Train) -> String {
+        "train {train.km} km"
+    }
+}
+
+fn total<T: Trip>(trips: List<T>) -> Float {
+    var kg = 0.0
+    for trip in trips {
+        kg += trip.emission()
+    }
+    kg
+}
+
+fn highest<T: Trip>(trips: List<T>) -> String {
+    var label = ""
+    var kg = -1.0
+    for trip in trips {
+        if trip.emission() > kg {
+            kg = trip.emission()
+            label = trip.label()
+        }
+    }
+    label
+}
+
+fn main() uses io {
+    let cars = [Car(km: 12.5), Car(km: 30.5)]
+    let trains = [Train(km: 120.5), Train(km: 80.5)]
+    print("cars: {total(cars):.2} kg, highest {highest(cars)}")
+    print("trains: {total(trains):.2} kg, highest {highest(trains)}")
+}

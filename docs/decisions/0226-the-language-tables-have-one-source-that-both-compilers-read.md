@@ -10,6 +10,7 @@
 - Amended 2026-12-07: the toolchain release and the levels it reads reach the Wizzy compiler from
   the toolchain that launches it (decision 6), and `[toolchain]` is not a table; a `[[type]]` row
   may say `prelude`; the other data tables of decision 3 are deferred, and `[effects]` then lands
+- Amended 2026-12-21: no package loads as `not-yet`; a level without switches is refused (decision 6)
 
 ## Problem
 
@@ -239,3 +240,10 @@ is written in Rust. The Wizzy compiler reads it with `compiler/src/instructions.
 each operand's `instructions.Kind` and each row's `instructions.ResultRule`.
 Prior art: LLVM's TableGen and Cranelift's `cranelift-codegen-meta` generate instruction enums and
 codecs from one description at build time; WebAssembly's single opcode table serves every tool.
+
+**Amended 2026-12-21 (decisions 3 and 6).** The 2026-12-07 sentence that a package at a level the Wizzy
+compiler reads but has no switches for loads as `not-yet` is withdrawn: no such verdict exists. The
+Wizzy compiler now takes the release and the levels from `toolchain.toml` in the installed toolchain.
+It has the switches of `2026` and of the test-only `rehearsal` level, and refuses a toolchain file that
+lists any other level, before it reads a package. A package that names a level the file does not list is
+refused as `unsupported-level`, naming the levels the toolchain reads, as stage 0 refuses it.

@@ -77,16 +77,30 @@ pub fn certificate(base: Snapshot, patch: Snapshot) -> Result<json.Value, String
     Ok(interface_certificate.structured(found))
 }
 
+/// Why a version does not follow the one before it: too small a step, or nothing to compare.
+pub enum Refusal {
+    Mislabelled(String)
+    Unread(String)
+}
+
+conform String to ConvertsTo<Refusal> {
+    fn convert(why: String) -> Refusal {
+        Refusal.Unread(why)
+    }
+}
+
 pub fn version(
     base: Snapshot,
     patch: Snapshot,
     previous: String,
     proposed: String,
-) -> Result<json.Value, String> {
-    let old = manifest.parse_version(previous) ?? return Err(unreadable(previous))
-    let new = manifest.parse_version(proposed) ?? return Err(unreadable(proposed))
+) -> Result<json.Value, Refusal> {
+    let old = manifest.parse_version(previous) ?? return Err(Unread(unreadable(previous)))
+    let new = manifest.parse_version(proposed) ?? return Err(Unread(unreadable(proposed)))
     if (new.major, new.minor, new.patch) <= (old.major, old.minor, old.patch) {
-        return Err("error[version-not-newer]: {proposed} does not follow {previous}")
+        return Err(
+            Unread("error[version-not-newer]: {proposed} does not follow {previous}"),
+        )
     }
     let before = try query_interface.read(base, "base")
     let after = try query_interface.read(patch, "patch")
@@ -107,7 +121,7 @@ pub fn version(
         after,
         changed_count(result),
     )
-    Err(refusal(result, old, previous, proposed, bound.sentence))
+    Err(Mislabelled(refusal(result, old, previous, proposed, bound.sentence)))
 }
 
 fn unreadable(version: String) -> String {

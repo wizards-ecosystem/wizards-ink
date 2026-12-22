@@ -336,12 +336,12 @@ conform Pair<T: Describe> to Describe { ... }
 A conformance is declared with the type, with the interface, or with a nominal type
 written directly as one of the interface's arguments: in the package that owns one of
 them ([ADR-0158](../decisions/0158-a-local-interface-argument-owns-its-conformance.md)).
-Every module of one program is one package until packages land (G-073), so a program may
+The modules of one package share that ownership, so a package may
 conform any of its own types to any interface, any type to an interface it declares, and
 any type to an interface instance that names one of its types as an argument, such as a
-standard error's `conform ParseError to ConvertsTo<AppError>` where the program declares
+standard error's `conform ParseError to ConvertsTo<AppError>` where the package declares
 `AppError`. An import alias names a type without owning it, and a type parameter or a
-standard container around a program's type, as in `ConvertsTo<List<AppError>>`, owns
+standard container around a package's type, as in `ConvertsTo<List<AppError>>`, owns
 nothing. A conformance between standard types and a standard interface is
 `foreign-conformance`; the program wraps the type in a struct it declares and conforms
 that. The added owner grants permission to declare and never chooses between
@@ -441,8 +441,9 @@ name, by dot, and through a bound.
 `Iterator<Item>` has one requirement, `fn next(items: inout Self) -> Item?`, also with no
 `uses` clause: `next` advances the value it is given and answers `None` once it is
 exhausted. A type becomes an iterator by conforming to it, and generic code consumes one
-through a bound, `<I: Iterator<T>>`, with `while let Some(item) = items.next()`. `for` does not consume an iterator: its iterable set stays `List`, `Map`, `Set`,
-`Deque`, `Bytes`, `Range`, and `Stride` ([chapter 4](04-expressions-and-control-flow.md)), and no prelude
+through a bound, `<I: Iterator<T>>`, with `while let Some(item) = items.next()`. `for` does
+not consume an iterator: its iterable set stays `List`, `Map`, `Set`, `Deque`, `Bytes`,
+`Range`, `Stride`, and `Arena` ([chapter 4](04-expressions-and-control-flow.md)), and no prelude
 collection conforms to `Iterator`. A program that declares its own `Iterator` uses its own,
 because a module's declaration shadows the prelude's.
 

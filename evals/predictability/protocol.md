@@ -76,10 +76,12 @@ item 8). Where a rule below is written for a person, it reads as this section sa
   repository is private no model has read it. Once it is public, a model trained after that date
   may have, and the record says which readers that touches.
 - **Sittings.** A reader's two sittings are two sessions of its model that share nothing.
-- **Phases.** Phase 1 allows no tool call: the session answers from the sheet and the source in
-  its prompt, and a session that calls a tool is discarded and recorded. Its answers are collected
-  before phase 2, which continues the same session with fresh sheets and a directory that holds
-  only its eight snippets and a `wzi` built at the study commit.
+- **Phases.** A session's packet is a directory outside the repository. In phase 1 a session may
+  read the files of its packet and write its answer sheet there, and nothing else: a session
+  that reads, lists, searches or runs anything outside its packet directory, in either phase, is
+  discarded and recorded, and its transcript is checked for that by program. Its phase 1 sheet is
+  copied out before phase 2, which continues the same session with a fresh sheet and a `wzi`
+  built at the study commit added to the directory.
 - **Timing.** The per-snippet caps do not apply. A session answers each snippet once, in its
   rotated order.
 - **Facilitator.** Nothing reaches a session after its packet and the sheet's instructions. The

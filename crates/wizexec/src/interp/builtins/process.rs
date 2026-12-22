@@ -367,14 +367,6 @@ impl dyn Host + '_ {
         Ok(HostOp::Sleep { ms: ms as u64 })
     }
 
-    /// A sleep on a machine with no scheduler: the calling thread waits.
-    pub(super) fn sleep_blocking(&mut self, ms: i64, module: ModuleId, span: Span) -> RawOutcome {
-        let op = self.sleep_op(ms, module, span)?;
-        crate::runtime::block_on(self.driver(), op)
-            .map_err(|error| self.panic_at(module, span, format!("sleep failed: {error}")))?;
-        Ok((Value::unit(), None))
-    }
-
     /// Checks a parking call's arguments and chooses its first step; the caller submits and parks.
     pub fn begin_wait(
         &mut self,

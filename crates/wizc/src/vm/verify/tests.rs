@@ -283,7 +283,7 @@ fn a_malformed_image_is_refused_or_traps() {
         let program = decoded.unwrap_or_else(|error| panic!("{name} is refused: {error:?}"));
         let launch = wizexec::authority::Launch::unflagged_for(&program);
         let mut driver = wizexec::runtime::SimulationDriver::with_profile(
-            crate::interp::eval::TEST_SEED,
+            crate::interp::TEST_SEED,
             wizexec::execution::ExecutionProfile::default(),
         );
         let outcome = crate::vm::run_compiled_main(
@@ -1504,7 +1504,7 @@ fn every_route_to_a_mistyped_register_is_refused() {
             (Traps(_) | Prints(_), Ok(decoded)) => {
                 let launch = wizexec::authority::Launch::unflagged_for(&decoded);
                 let mut driver = wizexec::runtime::SimulationDriver::with_profile(
-                    crate::interp::eval::TEST_SEED,
+                    crate::interp::TEST_SEED,
                     wizexec::execution::ExecutionProfile::default(),
                 );
                 let run = crate::vm::run_compiled_main(

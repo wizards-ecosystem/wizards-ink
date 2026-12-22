@@ -32,6 +32,7 @@ import {
   githubBlobBase,
   githubEditBase,
   githubTreeBase,
+  normalizedBase,
   repoRoot,
   routeHref,
   siteRoot,
@@ -109,15 +110,6 @@ export function machinePath(route) {
 function relativeMachineHref(fromRoute, toRoute) {
   const from = path.posix.dirname(machinePath(fromRoute));
   let relative = path.posix.relative(from, machinePath(toRoute));
-  if (!relative.startsWith(".")) relative = `./${relative}`;
-  return relative;
-}
-
-function relativeAssetHref(fromRoute, assetRoute) {
-  const from = fromRoute.endsWith("/index")
-    ? path.posix.dirname(fromRoute)
-    : fromRoute;
-  let relative = path.posix.relative(from, assetRoute);
   if (!relative.startsWith(".")) relative = `./${relative}`;
   return relative;
 }
@@ -303,9 +295,10 @@ export async function transformMarkdown(
             throw new Error(`${source}: image target is a directory: ${url}`);
           await (options.copyAsset ?? copyCanonicalAsset)(target.source);
           const assetRoute = `canonical-assets/${target.source}`;
-          node.url = options.machine
-            ? `/${assetRoute}${suffix}`
-            : `${relativeAssetHref(entry.route, assetRoute)}${suffix}`;
+          const base = options.machine
+            ? "/"
+            : normalizedBase(process.env.BASE_PATH);
+          node.url = `${base === "/" ? "" : base}/${assetRoute}${suffix}`;
           return;
         }
         node.url = `${target.directory ? githubTreeBase : githubBlobBase}${target.source}${suffix}`;

@@ -8,8 +8,8 @@ sidebar:
 Wizzy reports what a program may do, checks the `uses` clauses you write against it, and
 refuses to start a program that needs more than the launch grants. It does not confine a
 running process: there is no operating-system sandbox, and a child process or native code
-runs with the authority of the user who started it. This page describes the current source
-tree. No toolchain has been released.
+runs with the authority of the user who started it. This page describes the source tree it is
+kept in.
 
 Authority is what code may access or cause. An effect is one kind of authority: `io` to
 print, `fs.read` to read files, `net.listen` to accept connections. The
@@ -23,7 +23,7 @@ print, `fs.read` to read files, `net.listen` to accept connections. The
 | Declared authority  | A function's `uses` clause is checked against what its body reaches                                       | A check on source; a native binding's written `uses` row is trusted, not checked                                      |
 | Runtime enforcement | `--allow` and `--deny-all` are checked before `main` runs, and scoped grants bound the capability values  | One grant covers the whole program, dependencies included; ambient operations remain; children and native code escape |
 | Package approval    | Installing or updating a dependency shows what its authority, native code, build steps and source changed | A reviewed record in `wzi.lock`, not a limit at run time; directory registries only                                   |
-| Artifact integrity  | Packages are pinned by SHA-256 tree digests and can be signed; releases are designed to carry checksums   | Registry metadata has no freshness; no release has been published                                                     |
+| Artifact integrity  | Packages are pinned by SHA-256 tree digests and can be signed; releases are designed to carry checksums   | Registry metadata has no freshness                                                                                    |
 | OS sandboxing       | Not provided                                                                                              | Specified and not built                                                                                               |
 
 ## Effects are reported and declared
@@ -116,7 +116,7 @@ answers 500 on that connection when the handler fails, so one request's bug ends
 request and not the service. `supervise` is `tested` on the VM; the 500 answer is
 `implemented`. A `supervise` does not contain cancellation, process termination, a deadlock,
 a capability denial or a native crash. A guest memory limit reached inside the body comes
-back as a fault (`implemented`; no test exceeds the budget inside `supervise`), but memory
+back as a fault (`tested` on the VM and as native code), but memory
 the budget does not count, such as a native library's, and a failed host allocation still
 end the process.
 

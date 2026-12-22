@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 
@@ -21,6 +22,12 @@ from toolchain import stage_library  # noqa: E402
 HANDLE = re.compile(r"ws_[0-9a-f]{32}")
 KEY = re.compile(r"ed25519(?:-seed)?:[A-Za-z0-9+/]{43}=(?![A-Za-z0-9+/=])")
 TIMEOUT = 150
+TRANSCRIPTS = {
+    "query fits brief": "typed-hole",
+    "query session": "query",
+    "lsp session": "lsp",
+    "mcp modern": "mcp",
+}
 
 
 def fill(value, names):
@@ -181,6 +188,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("reference", help="stage 0's wzi, which also runs the compiler package when --compiler is absent")
     parser.add_argument("--compiler", type=Path, help="a compiled Wizzy compiler to compare instead of the package")
+    parser.add_argument("--transcripts", type=Path,
+                        help="run only the typed-hole, query, LSP and MCP sessions and write each one's requests and agreed replies here")
     arguments = parser.parse_args()
     reference = arguments.reference
     if "/" in reference:
@@ -191,6 +200,11 @@ def main():
     if not isinstance(cases, list) or not all(isinstance(case, dict) for case in cases):
         raise SystemExit("frontends.json must contain a list of sessions")
     cases = [case for case in cases if compiled is not None or not case.get("compiled")]
+    if arguments.transcripts is not None:
+        cases = [case for case in cases if case["name"] in TRANSCRIPTS]
+        if len(cases) != len(TRANSCRIPTS):
+            raise SystemExit("frontends.json lacks a transcript session")
+        arguments.transcripts.mkdir(parents=True, exist_ok=True)
     if not cases:
         raise SystemExit("frontends.json has no sessions for this compiler")
     failures = []
@@ -207,8 +221,10 @@ def main():
         installed = executable.parent.parent / "lib" / "wizzy" / "bin" / host
         (library / "bin").mkdir()
         shutil.copy(installed if installed.is_file() else executable.with_name(host), library / "bin")
-        for case in cases:
-            directory = scratch / "case"
+
+        def difference(numbered):
+            number, case = numbered
+            directory = scratch / str(number) / "case"
             names = {"dir": str(directory), "uri": directory.as_uri(), "toolchain": str(toolchain), "python": sys.executable}
             args = case.get("args")
             mine = ["--toolchain", "{toolchain}", *(case.get("candidate") or args)]
@@ -216,12 +232,25 @@ def main():
             oracle = [reference, *fill(case.get("reference") or args, names)]
             expected = replay(case, directory, oracle, names, dict(os.environ), framed, reference, reference_run=True)
             actual = replay(case, directory, [*launcher, *fill(mine, names)], names, dict(os.environ), framed, reference)
-            if actual != expected:
-                failures.append(case["name"])
-                print(f"--- {case['name']}: the compiler response differs")
-                print("".join(difflib.unified_diff(
-                    expected.splitlines(True), actual.splitlines(True), "expected", "compiler", n=2,
-                )))
+            if arguments.transcripts is not None and actual == expected:
+                received = json.loads(expected.replace(str(directory), "{dir}"))
+                replies = received["messages"] if "messages" in received else [received["stdout"]]
+                lines = [
+                    {"command": ["wzi", *args], "files": case["files"]}, *case.get("steps", []),
+                    *({"reply": reply} for reply in replies), {"status": received["status"]},
+                ]
+                path = arguments.transcripts / f"{TRANSCRIPTS[case['name']]}.jsonl"
+                path.write_text("".join(json.dumps(line, ensure_ascii=False) + "\n" for line in lines), encoding="utf-8", newline="\n")
+            return "".join(difflib.unified_diff(
+                expected.splitlines(True), actual.splitlines(True), "expected", "compiler", n=2,
+            ))
+
+        with ThreadPoolExecutor(os.process_cpu_count()) as pool:
+            for case, differs in zip(cases, pool.map(difference, enumerate(cases))):
+                if differs:
+                    failures.append(case["name"])
+                    print(f"--- {case['name']}: the compiler response differs")
+                    print(differs, flush=True)
     if failures:
         raise SystemExit(f"{len(failures)} of {len(cases)} sessions differ: {', '.join(failures)}")
     print(f"Wizzy tool frontends passed ({len(cases)} run)")

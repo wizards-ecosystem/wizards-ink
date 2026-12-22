@@ -981,7 +981,7 @@ pub fn closure_value(l: inout Lowering, node: NodeId, dst: Register) -> Bool {
         } else if !found.escaping || found.capture_cells.contains(index) {
             wirm.CaptureSource.Boxed(root)
         } else {
-            let mode = if copied(&l, ty) { Copied } else { Moved }
+            let mode = if lower.moves(&l, ty) { Moved } else { Copied }
             wirm
                 .CaptureSource
                 .Snapshot(
@@ -1030,8 +1030,9 @@ fn block(l: inout Lowering, node: NodeId, want: Want) -> Value? {
         let next = lower.next_sibling(l, current)
         if let (None, Some(tail)) = (next, tail_of(l, current)) {
             let found = lower.expr(&l, tail, want) ?? return None
+            let kept = outlasting(&l, found, tail)
             lower_cleanup.close(&l, node)
-            return Some(found)
+            return Some(kept)
         }
         let _ = lower.expr(&l, current, ForEffect) ?? return None
         l.b.free_to(mark)
@@ -1044,6 +1045,22 @@ fn block(l: inout Lowering, node: NodeId, want: Want) -> Value? {
     let dst = lower.target(&l, want)
     let _ = l.b.nullary("Unit", dst, lower.span(l, node))
     lower.delivered(want, dst)
+}
+
+/// A block's value as it leaves the block: a copyable binding the block releases is copied out
+/// before its scope's cleanup runs.
+fn outlasting(l: inout Lowering, found: Value, tail: NodeId) -> Value {
+    let reg = match found {
+        Named(reg) => reg
+        _ => return found
+    }
+    let owner = lower_cleanup.owner_of(l, reg.index)
+    let released = l.scopes.last().map(fn(open) { open.bound.contains(owner) }) ?? false
+    let ty = lower.type_of(l, tail) ?? return found
+    if !released || lower.class(&l, ty) != Counted {
+        return found
+    }
+    Written(lower_cleanup.acquire_copy(&l, found, ty, lower.span(l, tail)))
 }
 
 /// The expression a statement is when it ends a block.

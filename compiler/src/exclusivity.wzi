@@ -3,6 +3,7 @@
 // its slot, and an index reaches the whole collection it indexes, as Swift's static enforcement
 // of the law of exclusivity (SE-0176) treats a subscript; places overlap by ancestry.
 
+import meter.Meter
 import report
 import report.Diagnostic
 import storage
@@ -31,14 +32,14 @@ struct Walk {
 }
 
 /// Every refusal of exclusive access in a typed body, call by call in the body's order.
-pub fn check(s: Syntax, body: Body) -> List<Diagnostic> {
+pub fn check(s: Syntax, body: Body, meter: inout Meter) -> List<Diagnostic> {
     var w = Walk(s, body, frames: storage.frames(s, body), places: storage.places())
     var found = List<Diagnostic>()
     for row in 0..body.calls.len() {
         let call = body.calls[row] ?? continue
         let node = NodeId(index: body.first + row)
         if view.kind(s, node) == CallExpr && takes_places(call.callee) {
-            found.extend(call_site(&w, node, call))
+            found.extend(call_site(&w, node, call, &meter))
         }
     }
     found
@@ -55,7 +56,12 @@ fn takes_places(callee: Callee) -> Bool {
 
 /// One call: each pair of the places it holds that overlap, then each closure written in an
 /// ordinary argument that reaches one of them, since that closure may run while they are held.
-fn call_site(w: inout Walk, node: NodeId, call: typed.Call) -> List<Diagnostic> {
+fn call_site(
+    w: inout Walk,
+    node: NodeId,
+    call: typed.Call,
+    meter: inout Meter,
+) -> List<Diagnostic> {
     var held = List<Access>()
     if call.sources.get(0) == Some(FromReceiver) && lends_first(call) {
         if let Some(receiver) = view.receiver(w.s, node) {
@@ -72,6 +78,9 @@ fn call_site(w: inout Walk, node: NodeId, call: typed.Call) -> List<Diagnostic> 
             }
         }
     }
+    if held.len() == 0 || !meter.charge(held.len() * w.s.tree.size[node.index], 0) {
+        return []
+    }
     let start = view.start(w.s, node)
     let end = view.end(w.s, node)
     var found = List<Diagnostic>()
@@ -83,9 +92,6 @@ fn call_site(w: inout Walk, node: NodeId, call: typed.Call) -> List<Diagnostic> 
                 found.push(report.error("exclusivity", start, end, message))
             }
         }
-    }
-    if held.len() == 0 {
-        return found
     }
     for arg in args {
         if !arg.by_ref {

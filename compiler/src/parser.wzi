@@ -58,6 +58,8 @@ pub struct Parser {
     /// Every refusal at the nesting limit, so an enclosing construct sees a child's.
     depth_refusals: Int
     reported_too_deep: Bool
+    /// Whether this reads ahead on a copy that is dropped, which one refusal settles.
+    trial: Bool
     /// By node, the last node closed whose subtree starts there: a closing node's first child.
     outermost: List<Int>
 }
@@ -138,6 +140,7 @@ fn start(bytes: Bytes, tokens: Tokens) -> Parser {
         deepest_type: 0,
         depth_refusals: 0,
         reported_too_deep: false,
+        trial: false,
         outermost: [],
     )
 }
@@ -358,6 +361,11 @@ pub fn enter(p: inout Parser, angles: Bool) -> Bool {
         return true
     }
     too_deep(&p)
+    if p.trial {
+        p.position = p.kinds.len() - 1
+        p.current = Eof
+        return false
+    }
     let start = mark(p)
     skip_balanced(&p, angles)
     close(&p, start, ErrorTree)
@@ -375,6 +383,7 @@ pub fn type_application_ahead(p: Parser) -> Bool {
     trial.tree = tree.empty()
     trial.diagnostics = []
     trial.outermost = []
+    trial.trial = true
     parse_types.type_arguments(&trial)
     trial.diagnostics.len() == 0 && trial.depth_refusals == p.depth_refusals
         && trial.current == Lparen

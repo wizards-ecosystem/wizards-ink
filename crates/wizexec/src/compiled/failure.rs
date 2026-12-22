@@ -32,6 +32,8 @@ pub enum Cause {
     },
     FrameMemory(Box<MemoryLimit>),
     Memory(Refused),
+    /// A close found no room on the stack and runs once the stack has unwound.
+    Postponed,
 }
 
 impl Cause {
@@ -48,6 +50,7 @@ impl Cause {
             | Self::Termination(_)
             | Self::Flush
             | Self::Entry(_)
+            | Self::Postponed
             | Self::Memory(Refused::Exhausted) => None,
         }
     }
@@ -64,6 +67,7 @@ impl Cause {
             | Self::Flush
             | Self::Trap(_)
             | Self::Depth { .. }
+            | Self::Postponed
             | Self::Memory(Refused::Exhausted) => 0,
         }
     }
@@ -324,7 +328,23 @@ impl Unwind {
     }
 
     pub(super) fn suppress(&mut self) {
-        let mut secondary = self.pop().expect("a failed cleanup");
+        let secondary = self.pop().expect("a failed cleanup");
+        self.attach(secondary);
+    }
+
+    /// The failure that postponed a close is already reported, so its nest does not report it again.
+    pub(super) fn suppress_resumed(&mut self) {
+        let secondary = self.pop().expect("a failed close");
+        if matches!(secondary.cause, Cause::Postponed) {
+            for failure in secondary.suppressed {
+                self.attach(failure);
+            }
+        } else {
+            self.attach(secondary);
+        }
+    }
+
+    fn attach(&mut self, mut secondary: Failure) {
         let primary = &mut self.raised.last_mut().expect("a primary failure").failure;
         if matches!(primary.cause, Cause::Interrupted)
             && let Some(&site) = primary.trace.last()

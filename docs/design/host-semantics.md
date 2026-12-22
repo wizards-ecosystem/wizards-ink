@@ -78,8 +78,7 @@ packet to the completion port the wait dequeues from. A blocked wait therefore r
 nothing wakes on a timer, so a program parked on a sleep or a pipe still ends. A second interrupt
 before the first has been taken ends the process at once with status 130, which is the way out of a
 program that never reaches a scheduler turn. Every other console event, such as a close or a logoff,
-keeps the host's default. The tree-walking interpreter has no host waits, installs no handlers and
-never consults a pending signal.
+keeps the host's default.
 
 The simulation world scripts signals in its `signals` field as pairs such as
 `[100, "interrupt"]`, a virtual time in milliseconds and a driver signal; a blocked wait advances

@@ -149,9 +149,10 @@ state, and therefore its equality and its encoded slot table, does not depend on
 earlier removals.
 
 **Where the work goes.** Releasing a domain's last owner retires it in one step and counts
-`domains_retired`. Its slots then drain through the per-task deferred queue as a cursor, one budget
-unit per occupied slot, counted in `domain_slots_reclaimed`, on scheduler turns and ADR-0140's
-synthetic turns alike. A linear domain closes its live payloads in descending slot order when it is
+`domains_retired` and, when no copy still shares the slot list, its slots in `domain_slots_reclaimed`.
+The payloads then drain through the per-task deferred queue as any list's do, on scheduler turns and
+ADR-0140's synthetic turns alike; ADR-0206's per-slot cursor, which would count each slot as it is
+reclaimed, is not built. A linear domain closes its live payloads in descending slot order when it is
 abandoned.
 
 **Persistence.** `snapshot()` turns a domain into plain records, its tag and every slot with its
@@ -203,7 +204,8 @@ the release at its last use, which asks the value's cached answer to "reaches a 
 bits of each heap object's count word, forgotten whenever `make_mut` hands out the payload for
 writing), and a value that reaches one stays in a shadow register that the block's cleanup
 releases; until any shadow has been filled, a block end whose only owners are shadows is one
-instruction that tests one flag. The VM's unwind, call and cleanup plans name these owners with
+instruction that tests one flag. A failure before that last use finds the value still in the
+binding's own register, and unwinding releases it in the shadow's place. The VM's unwind, call and cleanup plans name these owners with
 the linear ones, and with each evaluated temporary that may reach a channel from its write to its
 last use, in acquisition order, and the WIR-M verifier rejects a body whose plans
 disagree with one order or leave out a held binding at any exit. Every other binding is compiled
@@ -379,8 +381,12 @@ after that pass. Reviewed source controls and corrected corpus, codec, runtime-c
 and measured-cost results are `tested` in
 [the WIR-M record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/wirm-plans-2026-09-22.md#2026-10-09-corrected-stage-5-evidence).
 Pointwise classes remain trusted typed facts, and ordered cleanup is tested separately.
-Liveness can turn a last use into a transfer. Closure cells, borrowed roots and
-unwind-owned slots remain protected. A counted `inout` value can move before
+Liveness can turn a last use into a transfer. Closure cells and borrowed roots remain
+protected. A value an unwind or write-back plan names does not move until the last plan
+that names it, and is not released early from the write that gives it to the instruction
+that ends it; a temporary is released after its last naming. A binding a block-end cleanup
+names does not move in its whole body. A later value of a temporary register a plan once
+named moves and is released like any other. A counted `inout` value can move before
 a whole replacement on every path, subject to the
 [writeback rules](compiler-architecture.md#ownership-declarations). A projection borrows a
 stable local base through a conservative scan that stops at control flow and
@@ -397,9 +403,7 @@ string is an immortal node published once per process into the literal root, whi
 it until the process exits. Every machine on every host thread that loads the same text
 shares that node, and a machine keeps the handle in a literal slot, so a repeated load
 neither consults the root nor writes a count. The root grows with the distinct literal
-texts the process has executed and never shrinks. Dynamic strings remain counted. Immortal
-literals belong to the VM backend: the tree-walking reference interpreter builds literal
-text as counted strings. Last-owner destruction walks payloads iteratively, and large
+texts the process has executed and never shrinks. Dynamic strings remain counted. Last-owner destruction walks payloads iteratively, and large
 drops move to a per-task queue drained in 256-value scheduler batches. Runtime
 counters cover every allocation/free, retain/release, COW clone, reuse, immortal hit, and
 deferred-queue level.
@@ -455,8 +459,7 @@ What an operation means is fixed by value semantics; what it costs is the engine
 business, and the two are stated separately. The semantic column is `specified` here for
 every engine: the complexity a program may plan around. The optimization column is what
 the current engine `implemented`, which may improve without any program changing meaning.
-Costs are for the VM and the native tier; the tree walker is a test-only reference
-and makes no cost claim.
+Costs are for the VM and the native tier.
 
 | Operation | Semantic complexity | Current optimization |
 | --- | --- | --- |

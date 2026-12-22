@@ -54,6 +54,9 @@ pub struct Resolver {
     registries: Map<String, Registry>
     releases: Map<(String, String), List<Release>>
     paths: Map<String, Member>
+    /// The one registry that answers for every name, yanked versions included, when a published
+    /// release is read back: nothing is installed.
+    published: Registry?
 }
 
 pub fn resolver(
@@ -76,6 +79,35 @@ pub fn resolver(
         registries: Map<String, Registry>(),
         releases: Map<(String, String), List<Release>>(),
         paths: Map<String, Member>(),
+        published: None,
+    )
+}
+
+pub fn published(
+    project: fs.Dir,
+    package: PackageFile,
+    from: Registry,
+    toolchain: Toolchain,
+) -> Resolver
+    uses fs.read
+{
+    let root = loader.Root(
+        folder: project,
+        shown: ".",
+        paths: Map<String, Result<fs.Dir, LoadError>>(),
+        tools: Map<String, String>(),
+    )
+    Resolver(
+        ..resolver(
+            project,
+            root,
+            package,
+            None,
+            false,
+            toolchain,
+            fn(path) { fs.read_only(project, path) },
+        ),
+        published: Some(from),
     )
 }
 
@@ -104,6 +136,9 @@ pub fn open_registry(
 }
 
 fn opened(r: inout Resolver, name: String) -> Result<Registry, LoadError> uses fs.read {
+    if let Some(held) = r.published {
+        return Ok(held)
+    }
     if let Some(held) = r.registries[name] {
         return Ok(held)
     }
@@ -188,7 +223,7 @@ fn path_member(r: inout Resolver, name: String) -> Result<Member, LoadError>
         r.root.paths[relative] ?? Err(loader.cannot_read(relative, "permission denied"))
     )
     let files = try loader.package_tree(folder, ".", relative)
-    let file = try loader.member_file(files, relative, name, r.toolchain)
+    let file = try loader.member_file(files, relative, name, None, r.toolchain)
     let member = Member(
         identity: Identity(registry: "", name, major: file.version.major),
         version: file.version,
@@ -223,26 +258,14 @@ fn requirements(r: inout Resolver, need: Need) -> Result<List<Need>, LoadError>
         try registry.manifest_of(try opened(&r, need.identity.registry), row.tree)
     }
     try registry.check_manifest(row, files, label)
-    let file = try identified(files, label, need, r.toolchain)
+    let file = try loader.member_file(
+        files,
+        label,
+        need.identity.name,
+        Some(need.version),
+        r.toolchain,
+    )
     Ok(needs(file))
-}
-
-/// The package file of a tree the dependency `need` reached, naming that package and version.
-fn identified(
-    files: List<TreeFile>,
-    label: String,
-    need: Need,
-    toolchain: Toolchain,
-) -> Result<PackageFile, LoadError> {
-    let file = try loader.member_file(files, label, need.identity.name, toolchain)
-    if file.version != need.version {
-        let why =
-            "the file says {file.name} {manifest.shown(file.version)}, but the dependency asked for {need.identity.name} {manifest.shown(need.version)}"
-        return Err(
-            manifest.refusal("package-identity-mismatch", "{label}/wzi.toml", None, why),
-        )
-    }
-    Ok(file)
 }
 
 /// The chosen version `need`, refused when its registry lacks it or newly yanked it, and cached.
@@ -261,8 +284,12 @@ fn chosen(r: inout Resolver, need: Need) -> Result<Member, LoadError> uses fs.re
             } else {
                 " (it has {rows.map(fn(held) { manifest.shown(held.version) }).join(", ")})"
             }
-            let why =
-                "registry `{identity.registry}` has no {identity.name} {manifest.shown(version)}{listed}"
+            let missing = "no {identity.name} {manifest.shown(version)}{listed}"
+            let why = if r.published.is_some() {
+                "the registry this release goes to has {missing}: publish that release there first"
+            } else {
+                "registry `{identity.registry}` has {missing}"
+            }
             return Err(manifest.refusal("unknown-version", "wzi.toml", None, why))
         }
     }
@@ -278,7 +305,7 @@ fn chosen(r: inout Resolver, need: Need) -> Result<Member, LoadError> uses fs.re
                 )
         None => false
     }
-    if row.yanked && !locked {
+    if row.yanked && !locked && r.published.is_none() {
         let why =
             "{identity.name} {manifest.shown(version)} was yanked from `{identity.registry}`: require a later version, or keep the one already locked"
         return Err(manifest.refusal("yanked-version", "wzi.toml", None, why))
@@ -296,7 +323,13 @@ fn chosen(r: inout Resolver, need: Need) -> Result<Member, LoadError> uses fs.re
     } else {
         try registry.artifact(try opened(&r, identity.registry), row.tree)
     }
-    let file = try identified(files, label, need, r.toolchain)
+    let file = try loader.member_file(
+        files,
+        label,
+        need.identity.name,
+        Some(need.version),
+        r.toolchain,
+    )
     let from = try opened(&r, identity.registry)
     Ok(
         Member(

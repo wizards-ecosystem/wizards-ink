@@ -155,7 +155,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         self.write(dst, converted.as_deref().unwrap_or(result))
     }
 
-    fn failed_delivery(&mut self, pending: &[Update], returned: &[Value], result: LayoutId) {
+    pub(super) fn abandon_delivered(&mut self, owners: &[Value]) {
         let depth = self.context_word(abi::CONTEXT_DEPTH);
         let occupied = self.b.ins().iadd_imm_s(depth, 1);
         self.b.ins().store(
@@ -164,17 +164,25 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             self.ctx,
             abi::CONTEXT_DEPTH,
         );
-        for update in pending.iter().rev() {
-            if self.counted_layout(update.returned) {
-                self.abandon_returned(returned[update.offset]);
-            }
-        }
-        if self.counted_layout(result) {
-            self.abandon_returned(returned[1]);
+        for &owner in owners {
+            self.abandon_returned(owner);
         }
         self.b
             .ins()
             .store(MemFlagsData::trusted(), depth, self.ctx, abi::CONTEXT_DEPTH);
+    }
+
+    fn failed_delivery(&mut self, pending: &[Update], returned: &[Value], result: LayoutId) {
+        let mut owners: Vec<Value> = pending
+            .iter()
+            .rev()
+            .filter(|update| self.counted_layout(update.returned))
+            .map(|update| returned[update.offset])
+            .collect();
+        if self.counted_layout(result) {
+            owners.push(returned[1]);
+        }
+        self.abandon_delivered(&owners);
         if let Some(plan) = pending.first().and_then(|update| update.plan) {
             let block = self.plan(plan);
             self.b.ins().jump(block, &[]);

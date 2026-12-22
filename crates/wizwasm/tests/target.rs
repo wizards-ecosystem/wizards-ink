@@ -38,7 +38,7 @@ fn compiled_blocks_match_the_vm_and_propagate_a_refused_write() {
         &checked,
         &units,
         Vec::new(),
-        wizc::interp::eval::TEST_SEED,
+        wizc::interp::TEST_SEED,
         &mut expected,
     )
     .unwrap();

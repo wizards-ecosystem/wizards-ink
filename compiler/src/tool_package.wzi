@@ -737,7 +737,7 @@ fn publish(
     Ok(relock)
 }
 
-fn pin_of(members: List<Member>, member: Member) -> loader.Pin {
+pub fn pin_of(members: List<Member>, member: Member) -> loader.Pin {
     let source = match member.path {
         Some(path) => lock.Source.Path(path)
         None => lock.Source.Registry(member.identity.registry)

@@ -33,15 +33,10 @@ fn execute(
     checked: &wizc::check::Checked,
     modules: &[ModuleData],
     launch: &Launch,
-    vm: bool,
 ) -> (u8, String, String, usize) {
     let units: Vec<_> = modules.iter().map(ModuleData::unit).collect();
-    let mut driver = SimulationDriver::new(wizc::interp::eval::TEST_SEED);
-    let result = if vm {
-        wizc::vm::run_main_with_driver(checked, &units, launch, &mut driver)
-    } else {
-        wizc::interp::run_main_with_driver(checked, &units, launch, &mut driver)
-    };
+    let mut driver = SimulationDriver::new(wizc::interp::TEST_SEED);
+    let result = wizc::vm::run_main_with_driver(checked, &units, launch, &mut driver);
     (
         result.code,
         driver.stdout_text(),
@@ -75,14 +70,12 @@ fn callbacks_cannot_launder_authority_past_the_launch_filter() {
                 .unwrap()
                 .unwrap();
             assert_eq!(launch.root().effects(), ["io"]);
-            for vm in [false, true] {
-                let result = execute(&checked, &modules, &launch, vm);
-                assert_eq!(
-                    (result.0, result.1.as_str(), result.2.as_str()),
-                    (0, output, "")
-                );
-                assert!(result.3 > 0);
-            }
+            let result = execute(&checked, &modules, &launch);
+            assert_eq!(
+                (result.0, result.1.as_str(), result.2.as_str()),
+                (0, output, "")
+            );
+            assert!(result.3 > 0);
         }
     }
     for (source, class) in [
@@ -153,12 +146,15 @@ fn a_target_beyond_the_grammar_is_refused_before_execution() {
     }
 }
 
-/// An edit of a verified image, by name, and the native reach a --deny-all launch then refuses, or `None` when the decoder refuses the edited image.
-type ImageEdit = (
-    &'static str,
-    fn(&mut wizir::code::Program),
-    Option<Vec<NativeReach>>,
-);
+/// What meets an edited image: the native reach a --deny-all launch refuses, or the decoder refusing the image.
+enum Edited {
+    Withheld(Vec<NativeReach>),
+    Malformed(&'static str),
+    Unverified,
+}
+
+/// An edit of a verified image, by name, and what meets it.
+type ImageEdit = (&'static str, fn(&mut wizir::code::Program), Edited);
 
 #[test]
 fn a_launch_requires_what_the_image_code_reaches_whatever_its_tables_claim() {
@@ -213,7 +209,7 @@ fn a_launch_requires_what_the_image_code_reaches_whatever_its_tables_claim() {
                         .collect(),
                 );
             },
-            Some(vec![toucher(EvidenceClass::OpaqueNative)]),
+            Edited::Withheld(vec![toucher(EvidenceClass::OpaqueNative)]),
         ),
         (
             "binding relabelled trusted",
@@ -221,15 +217,12 @@ fn a_launch_requires_what_the_image_code_reaches_whatever_its_tables_claim() {
                 std::sync::Arc::make_mut(&mut program.bindings[0].binding).class =
                     EvidenceClass::TrustedNative;
             },
-            Some(vec![toucher(EvidenceClass::TrustedNative)]),
+            Edited::Withheld(vec![toucher(EvidenceClass::TrustedNative)]),
         ),
         (
             "binding table cleared",
             |program| program.bindings.clear(),
-            Some(vec![NativeReach {
-                binding: format!("main.<item {item}>"),
-                class: EvidenceClass::OpaqueNative,
-            }]),
+            Edited::Unverified,
         ),
         (
             "binding declared twice",
@@ -242,25 +235,32 @@ fn a_launch_requires_what_the_image_code_reaches_whatever_its_tables_claim() {
                 };
                 program.bindings.push(twin);
             },
-            None,
+            Edited::Malformed("each binding declaration has its own module and item"),
         ),
     ];
-    for (name, edit, native) in edits {
+    for (name, edit, expected) in edits {
         let mut edited = wizir::image::decode(&bytes).unwrap();
         edit(&mut edited);
         let decoded = wizir::image::encode(&edited).and_then(|bytes| wizir::image::decode(&bytes));
-        let Some(native) = native else {
-            assert!(
-                matches!(
-                    decoded,
-                    Err(wizir::image::ImageError::Malformed {
-                        reason: "each binding declaration has its own module and item",
-                        ..
-                    })
-                ),
-                "{name}"
-            );
-            continue;
+        let native = match expected {
+            Edited::Withheld(native) => native,
+            Edited::Malformed(expected) => {
+                assert!(
+                    matches!(
+                        decoded,
+                        Err(wizir::image::ImageError::Malformed { reason, .. }) if reason == expected
+                    ),
+                    "{name}"
+                );
+                continue;
+            }
+            Edited::Unverified => {
+                assert!(
+                    matches!(decoded, Err(wizir::image::ImageError::Unverified(_))),
+                    "{name}"
+                );
+                continue;
+            }
         };
         let decoded = decoded.unwrap_or_else(|error| panic!("{name}: {error}"));
         let withheld = Launch::derive(&decoded, &deny_all).unwrap_err().withheld;
@@ -348,7 +348,7 @@ test \"holds the root\" (caps: Caps) {
     let main = program.main_fn().unwrap().0 as usize;
     program.fns[main] = program.tests[0];
     let launch = Launch::unflagged_for(&program);
-    let mut driver = SimulationDriver::new(wizc::interp::eval::TEST_SEED);
+    let mut driver = SimulationDriver::new(wizc::interp::TEST_SEED);
     let outcome = wizc::vm::run_compiled_main(
         &program,
         &launch,
@@ -384,17 +384,9 @@ fn capabilities_cannot_cross_a_data_channel() {
         .unwrap();
     assert!(launch.root().effects().is_empty());
     assert_eq!(
-        execute(&checked, &modules, &launch, true),
+        execute(&checked, &modules, &launch),
         (0, String::new(), String::new(), 0)
     );
-    let walked = execute(&checked, &modules, &launch, false);
-    assert_ne!(walked.0, 0);
-    assert!(
-        walked
-            .2
-            .contains("structured concurrency needs the bytecode VM")
-    );
-    assert_eq!(walked.3, 0);
 }
 
 #[test]
@@ -403,16 +395,14 @@ fn substituted_execution_units_are_refused_without_driver_effects() {
     let (other_modules, _) = clean(RETAINED);
     let units: Vec<_> = modules.iter().map(ModuleData::unit).collect();
     let launch = Launch::unflagged(&checked, &units).unwrap();
-    for vm in [false, true] {
-        let refused = execute(&checked, &other_modules, &launch, vm);
-        assert_ne!(refused.0, 0);
-        assert!(refused.1.is_empty());
-        assert!(!refused.2.is_empty());
-        assert_eq!(refused.3, 0);
-        let allowed = execute(&checked, &modules, &launch, vm);
-        assert_eq!(allowed.0, 0);
-        assert_eq!(allowed.1, "permitted\n");
-    }
+    let refused = execute(&checked, &other_modules, &launch);
+    assert_ne!(refused.0, 0);
+    assert!(refused.1.is_empty());
+    assert!(!refused.2.is_empty());
+    assert_eq!(refused.3, 0);
+    let allowed = execute(&checked, &modules, &launch);
+    assert_eq!(allowed.0, 0);
+    assert_eq!(allowed.1, "permitted\n");
 }
 
 #[test]
@@ -450,16 +440,14 @@ fn cleanup_runs_once_on_success_and_panic() {
         let launch = Launch::authorize(&checked, &modules, &allowance)
             .unwrap()
             .unwrap();
-        let walked = execute(&checked, &modules, &launch, false);
-        let compiled = execute(&checked, &modules, &launch, true);
-        assert_eq!(walked, compiled);
-        assert_eq!(walked.1, expected);
+        let run = execute(&checked, &modules, &launch);
+        assert_eq!(run.1, expected);
         if failure.is_empty() {
-            assert_eq!(walked.0, 0);
-            assert!(walked.2.is_empty());
+            assert_eq!(run.0, 0);
+            assert!(run.2.is_empty());
         } else {
-            assert_ne!(walked.0, 0);
-            assert!(walked.2.contains(failure), "{}", walked.2);
+            assert_ne!(run.0, 0);
+            assert!(run.2.contains(failure), "{}", run.2);
         }
     }
 }
@@ -471,19 +459,10 @@ fn vm_cancellation_shields_suspending_cleanup() {
     ));
     let units: Vec<_> = modules.iter().map(ModuleData::unit).collect();
     let launch = Launch::unflagged(&checked, &units).unwrap();
-    let result = execute(&checked, &modules, &launch, true);
+    let result = execute(&checked, &modules, &launch);
     assert_ne!(result.0, 0);
     assert_eq!(result.1, "closed sibling\n");
     assert!(result.2.contains("boom"), "{}", result.2);
-    let walked = execute(&checked, &modules, &launch, false);
-    assert_ne!(walked.0, 0);
-    assert!(
-        walked
-            .2
-            .contains("structured concurrency needs the bytecode VM")
-    );
-    assert!(walked.1.is_empty());
-    assert_eq!(walked.3, 0);
 }
 
 struct Simulated {
@@ -494,21 +473,17 @@ struct Simulated {
     delegations: u64,
 }
 
-fn simulate(source: &str, world: &str, launch: Option<&Launch>, vm: bool) -> Simulated {
+fn simulate(source: &str, world: &str, launch: Option<&Launch>) -> Simulated {
     let (modules, checked) = clean(source);
     let units: Vec<_> = modules.iter().map(ModuleData::unit).collect();
     let unflagged = Launch::unflagged(&checked, &units).unwrap();
     let launch = launch.unwrap_or(&unflagged);
     let world = wizc::vm::fault_matrix::SimulationWorld::from_json(world).unwrap();
     let mut driver = world.driver(
-        wizc::interp::eval::TEST_SEED,
+        wizc::interp::TEST_SEED,
         wizexec::execution::ExecutionProfile::default(),
     );
-    let result = if vm {
-        wizc::vm::run_main_with_driver(&checked, &units, launch, &mut driver)
-    } else {
-        wizc::interp::run_main_with_driver(&checked, &units, launch, &mut driver)
-    };
+    let result = wizc::vm::run_main_with_driver(&checked, &units, launch, &mut driver);
     assert_eq!(driver.open_files(), 0);
     Simulated {
         code: result.code,
@@ -523,17 +498,6 @@ fn simulate(source: &str, world: &str, launch: Option<&Launch>, vm: bool) -> Sim
     }
 }
 
-fn both(source: &str, world: &str) -> Simulated {
-    let walked = simulate(source, world, None, false);
-    let compiled = simulate(source, world, None, true);
-    assert_eq!(
-        (&walked.stdout, &walked.failure, &walked.trace),
-        (&compiled.stdout, &compiled.failure, &compiled.trace),
-        "the backends disagreed"
-    );
-    compiled
-}
-
 const SANDBOX: &str = r#"{"directories":["/sandbox/data"],
     "files":{"/sandbox/data/ok.txt":"ok","/sandbox/secret":"S3CRET"},
     "links":{"/sandbox/data/out":"../secret","/sandbox/data/up":"../../sandbox","/sandbox/data/abs":"/sandbox/secret"},
@@ -543,7 +507,7 @@ const ESCAPES: &str = include_str!("fixtures/embedded/programs/capability_threat
 
 #[test]
 fn a_path_leaving_the_root_is_denied_before_any_forbidden_read() {
-    let run = both(ESCAPES, SANDBOX);
+    let run = simulate(ESCAPES, SANDBOX, None);
     assert_eq!(run.failure, "");
     assert_eq!(
         run.stdout,
@@ -573,7 +537,7 @@ fn delegating_a_capability_is_one_audit_event_and_no_trace_event() {
     const SOURCE: &str = include_str!(
         "fixtures/embedded/programs/capability_threats/a_capability_crosses_into_a_task_only_inside_delegated-02.wzi"
     );
-    let run = simulate(SOURCE, WORLD, None, true);
+    let run = simulate(SOURCE, WORLD, None);
     assert_eq!(run.failure, "");
     assert_eq!(run.stdout, "1\n");
     assert_eq!(run.delegations, 1);
@@ -591,7 +555,7 @@ fn a_denial_reads_as_the_right_it_lacked_and_the_right_it_holds() {
     const WORLD: &str = r#"{"directories":["/data"],"files":{"/data/a":"x"},"roots":["/data"]}"#;
     const SOURCE: &str =
         include_str!("fixtures/embedded/programs/capability_threats/denial_message-01.wzi");
-    let run = both(SOURCE, WORLD);
+    let run = simulate(SOURCE, WORLD, None);
     assert_eq!(run.failure, "");
     assert_eq!(
         run.stdout,
@@ -611,14 +575,12 @@ fn a_scoped_grant_bounds_what_the_root_can_narrow() {
     let launch = Launch::authorize(&checked, &modules, &allowance)
         .unwrap()
         .unwrap();
-    for vm in [false, true] {
-        let run = simulate(SCOPED, SANDBOX, Some(&launch), vm);
-        assert_eq!(run.failure, "");
-        assert_eq!(
-            run.stdout,
-            "opened\ndenied fs.read_only \"/sandbox\"\ndenied fs.read_only \"/sandbox/data/../secret\"\ndenied fs.read_only \"/elsewhere\"\n"
-        );
-    }
+    let run = simulate(SCOPED, SANDBOX, Some(&launch));
+    assert_eq!(run.failure, "");
+    assert_eq!(
+        run.stdout,
+        "opened\ndenied fs.read_only \"/sandbox\"\ndenied fs.read_only \"/sandbox/data/../secret\"\ndenied fs.read_only \"/elsewhere\"\n"
+    );
 }
 
 #[test]
@@ -627,7 +589,7 @@ fn a_stat_names_the_opened_object_and_a_replacement_is_another_object() {
         r#"{"directories":["/w"],"files":{"/w/x":"one","/w/y":"two"},"roots":["/w"]}"#;
     const SOURCE: &str =
         include_str!("fixtures/embedded/programs/capability_threats/source-01.wzi");
-    let run = both(SOURCE, WORLD);
+    let run = simulate(SOURCE, WORLD, None);
     assert_eq!(run.failure, "");
     assert_eq!(run.stdout, "true false true false\n");
 }
@@ -638,7 +600,7 @@ fn a_read_only_recipient_cannot_write_and_keeps_its_root_after_the_sender_retire
         r#"{"directories":["/data"],"files":{"/data/metrics.csv":"a,b"},"roots":["/data"]}"#;
     const SOURCE: &str =
         include_str!("fixtures/embedded/programs/capability_threats/source-02.wzi");
-    let run = both(SOURCE, WORLD);
+    let run = simulate(SOURCE, WORLD, None);
     assert_eq!(run.failure, "");
     assert_eq!(
         run.stdout,
@@ -659,7 +621,7 @@ const REVOCATION: &str =
 fn revocation_denies_every_alias_and_stored_callback_after_it_and_not_before() {
     const WORLD: &str =
         r#"{"directories":["/data"],"files":{"/data/metrics.csv":"a,b"},"roots":["/data"]}"#;
-    let run = both(REVOCATION, WORLD);
+    let run = simulate(REVOCATION, WORLD, None);
     assert_eq!(run.failure, "");
     assert_eq!(
         run.stdout,
@@ -682,7 +644,7 @@ fn a_revoker_closes_once_when_its_task_is_cancelled() {
         r#"{"directories":["/data"],"files":{"/data/metrics.csv":"a,b"},"roots":["/data"]}"#;
     const SOURCE: &str =
         include_str!("fixtures/embedded/programs/capability_threats/source-03.wzi");
-    let run = simulate(SOURCE, WORLD, None, true);
+    let run = simulate(SOURCE, WORLD, None);
     assert!(run.failure.contains("cancelled"), "{}", run.failure);
     assert_eq!(run.code, 1);
     let revokes = run
@@ -834,7 +796,7 @@ fn the_trace_records_how_much_was_written_and_never_what() {
     const WORLD: &str = r#"{"directories":["/data"],"roots":["/data"]}"#;
     const SOURCE: &str =
         include_str!("fixtures/embedded/programs/capability_threats/trace_write-01.wzi");
-    let run = both(SOURCE, WORLD);
+    let run = simulate(SOURCE, WORLD, None);
     assert_eq!(run.failure, "");
     assert_eq!(run.stdout, "done\n");
     let writes: Vec<_> = run

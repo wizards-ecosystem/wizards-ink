@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 640" role="img" aria-labelledby="t d">
+<title id="t">How the parts of Wizzy connect</title>
+<desc id="d">Source and locked packages enter the query compiler, which answers the command line, language server, MCP and serve clients. It derives an authority report, which package approval compares when a dependency changes. It lowers the program to an image that is verified; the launch check compares what that image can reach with the grants before the bytecode VM runs it, and wzi build compiles it to native code.</desc>
+<defs><marker id="h" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#514e49"/></marker></defs>
+<style>text{font-family:"Instrument Sans",system-ui,sans-serif;fill:#272522}.t{font-size:17px;font-weight:600;text-anchor:middle}.l{font-size:13.5px;text-anchor:middle}.e{font-size:13px;fill:#514e49}</style>
+<rect width="980" height="640" rx="12" fill="#f7f6f2"/>
+<rect x="30" y="40" width="200" height="84" rx="8" fill="#ffffff" stroke="#aaa59b" stroke-width="1.5"/>
+<text x="130.0" y="66" class="t">Source</text>
+<text x="130.0" y="87" class="l">your .wzi files</text>
+<text x="130.0" y="105" class="l">and wzi.toml</text>
+<rect x="30" y="250" width="200" height="102" rx="8" fill="#ffffff" stroke="#aaa59b" stroke-width="1.5"/>
+<text x="130.0" y="276" class="t">Packages</text>
+<text x="130.0" y="297" class="l">directory registry,</text>
+<text x="130.0" y="315" class="l">pinned by digest</text>
+<text x="130.0" y="333" class="l">in wzi.lock</text>
+<rect x="330" y="40" width="300" height="130" rx="8" fill="#ffffff" stroke="#aaa59b" stroke-width="1.5"/>
+<text x="480.0" y="66" class="t">Query compiler</text>
+<text x="480.0" y="87" class="l">parses, types and checks ownership</text>
+<text x="480.0" y="105" class="l">infers the effects of every function</text>
+<text x="480.0" y="123" class="l">one engine, incremental answers</text>
+<rect x="720" y="40" width="230" height="130" rx="8" fill="#d9e9e8" stroke="#285e63" stroke-width="1.5"/>
+<text x="835.0" y="66" class="t">Tooling</text>
+<text x="835.0" y="87" class="l">wzi check, fmt, fix, query</text>
+<text x="835.0" y="105" class="l">language server (LSP)</text>
+<text x="835.0" y="123" class="l">MCP and wzi serve</text>
+<rect x="330" y="250" width="300" height="102" rx="8" fill="#f0dadd" stroke="#7a303b" stroke-width="1.5"/>
+<text x="480.0" y="276" class="t">Authority report</text>
+<text x="480.0" y="297" class="l">the effects a program or package</text>
+<text x="480.0" y="315" class="l">can exercise, derived from the</text>
+<text x="480.0" y="333" class="l">code and never handwritten</text>
+<rect x="30" y="440" width="200" height="102" rx="8" fill="#f0dadd" stroke="#7a303b" stroke-width="1.5"/>
+<text x="130.0" y="466" class="t">Package approval</text>
+<text x="130.0" y="487" class="l">install diff under a policy:</text>
+<text x="130.0" y="505" class="l">allow, warn or deny</text>
+<text x="130.0" y="523" class="l">recorded in wzi.lock</text>
+<rect x="330" y="440" width="300" height="102" rx="8" fill="#f0dadd" stroke="#7a303b" stroke-width="1.5"/>
+<text x="480.0" y="466" class="t">Launch check</text>
+<text x="480.0" y="487" class="l">--allow and --deny-all against</text>
+<text x="480.0" y="505" class="l">what the program can reach,</text>
+<text x="480.0" y="523" class="l">before main runs</text>
+<rect x="720" y="250" width="230" height="102" rx="8" fill="#ffffff" stroke="#aaa59b" stroke-width="1.5"/>
+<text x="835.0" y="276" class="t">Verified program image</text>
+<text x="835.0" y="297" class="l">register code the verifier</text>
+<text x="835.0" y="315" class="l">checks before anything</text>
+<text x="835.0" y="333" class="l">runs or links it</text>
+<rect x="720" y="420" width="230" height="62" rx="8" fill="#ffffff" stroke="#aaa59b" stroke-width="1.5"/>
+<text x="835.0" y="446" class="t">Bytecode VM</text>
+<text x="835.0" y="467" class="l">wzi run, wzi test</text>
+<rect x="720" y="500" width="230" height="62" rx="8" fill="#ffffff" stroke="#aaa59b" stroke-width="1.5"/>
+<text x="835.0" y="526" class="t">Native code</text>
+<text x="835.0" y="547" class="l">wzi build, through Cranelift</text>
+<path d="M230 82 H322" fill="none" stroke="#514e49" stroke-width="1.6" marker-end="url(#h)"/>
+<path d="M630 95 H712" fill="none" stroke="#514e49" stroke-width="1.6" marker-end="url(#h)"/>
+<text x="675" y="86" class="e" text-anchor="middle">answers</text>
+<path d="M480 170 V242" fill="none" stroke="#514e49" stroke-width="1.6" marker-end="url(#h)"/>
+<text x="488" y="212" class="e" text-anchor="start">effects</text>
+<path d="M630 150 C690 165 740 200 778 243" fill="none" stroke="#514e49" stroke-width="1.6" marker-end="url(#h)"/>
+<text x="668" y="208" class="e" text-anchor="start">lowers</text>
+<path d="M230 285 C290 270 290 150 324 142" fill="none" stroke="#514e49" stroke-width="1.6" marker-end="url(#h)"/>
+<path d="M330 318 C270 330 200 380 158 433" fill="none" stroke="#514e49" stroke-width="1.6" marker-end="url(#h)"/>
+<text x="214" y="420" class="e" text-anchor="start">a dependency’s change</text>
+<path d="M745 352 C730 400 690 420 638 452" fill="none" stroke="#514e49" stroke-width="1.6" marker-end="url(#h)"/>
+<path d="M835 352 V413" fill="none" stroke="#514e49" stroke-width="1.6" marker-end="url(#h)"/>
+<path d="M950 320 C972 380 972 490 958 528" fill="none" stroke="#514e49" stroke-width="1.6" marker-end="url(#h)"/>
+<path d="M630 505 C680 505 690 462 712 456" fill="none" stroke="#514e49" stroke-width="1.6" marker-end="url(#h)"/>
+<text x="650" y="528" class="e" text-anchor="start">if allowed</text>
+<text x="560" y="402" class="e" text-anchor="start">what it can reach</text>
+<path d="M130 440 V360" fill="none" stroke="#514e49" stroke-width="1.6" marker-end="url(#h)"/>
+<text x="490" y="608" class="e" text-anchor="middle">While the program runs, each host operation that takes a capability value checks that value’s bounds. There is no operating-system sandbox.</text>
+</svg>

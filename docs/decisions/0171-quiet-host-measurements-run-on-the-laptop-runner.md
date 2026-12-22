@@ -93,3 +93,8 @@ The laptop is replaced or its toolchain unpinned, or Tier B at 1M lines needs mo
 than it has, in which case the next reference machine is named the same way.
 
 **Amended 2026-12-07 (owner).** `benchmarks/run.py` replaces the two `run.ps1` scripts. Its counters are the regression signal on any host. Its `--time` measures only while the one-minute load average is under 0.3, and otherwise records that it skipped. Waiting for a quiet laptop and the three minutes' settle stay the operator's part of this procedure.
+
+**Amended 2026-12-21.** The laptop is a machine to measure on, not a runner of GitHub jobs: every workflow
+job runs on GitHub's standard runners (ADR-0235). Those are never quiet, so `benchmarks/run.py --time --any-load`
+times them for G-139 and the record says why the host was not quiet. Such a record shows that the workloads
+run on that host; a published number still comes from this procedure.

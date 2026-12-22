@@ -18,7 +18,10 @@ pub use set::EffectSet;
 pub use slots::SlotEffects;
 pub(super) use solver::check;
 pub(super) use summary::OrderedSet;
-pub use summary::{BehaviorFacet, CaptureOrigin, CaptureProvenance, EvidenceSet, FnEffects};
+pub use summary::{
+    BehaviorFacet, CaptureOrigin, CaptureProvenance, CloseReason, EffectSource, EvidenceSet,
+    FnEffects, SourceKind, SourceName,
+};
 
 use std::collections::HashMap;
 
@@ -89,16 +92,28 @@ impl Effects {
 pub struct EffectAnalysis {
     pub fns: Vec<FnEffects>,
     pub tests: Vec<FnEffects>,
+    /// Where each function's effects enter its body, by function.
+    pub sources: Vec<OrderedSet<EffectSource>>,
+    pub test_sources: Vec<OrderedSet<EffectSource>>,
 }
 
 impl Retirement for EffectAnalysis {
     fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        record(budget, [&self.fns, &self.tests])
+        record(
+            budget,
+            [
+                &self.fns as &dyn Retirement,
+                &self.tests,
+                &self.sources,
+                &self.test_sources,
+            ],
+        )
     }
 }
 
 pub(super) struct BodyEffects {
     summary: FnEffects,
+    sources: OrderedSet<EffectSource>,
     slots: SlotEffects,
     pub(super) calls: OrderedSet<FnId>,
     diagnostics: TransferredVec<Diagnostic>,
@@ -109,6 +124,11 @@ impl BodyEffects {
     pub(super) fn rebound(&self, rebind: &Rebinding<'_>) -> Result<Self, CompilerError> {
         let budget = rebind.budget;
         let summary = self.summary.rebound(rebind)?;
+        let mut sources = OrderedSet::<EffectSource>::new_in(budget)?;
+        for source in &self.sources {
+            budget.work(1)?;
+            sources.insert_in(budget, source.rebound(rebind)?)?;
+        }
         let slots = self.slots.rebound(rebind)?;
         let mut calls = OrderedSet::<FnId>::new_in(budget)?;
         for callee in &self.calls {
@@ -126,6 +146,7 @@ impl BodyEffects {
         Ok(owner
             .create(|| Self {
                 summary,
+                sources,
                 slots,
                 calls,
                 diagnostics,
@@ -141,6 +162,7 @@ impl Retirement for BodyEffects {
             budget,
             [
                 &self.summary as &dyn Retirement,
+                &self.sources,
                 &self.slots,
                 &self.calls,
                 &self.diagnostics,
@@ -162,6 +184,12 @@ impl Retirement for SlotEffects {
 }
 
 impl Retirement for OrderedSet<FnId> {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        Self::retirement_work_in(self, budget)
+    }
+}
+
+impl Retirement for OrderedSet<EffectSource> {
     fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
         Self::retirement_work_in(self, budget)
     }

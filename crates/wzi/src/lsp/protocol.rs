@@ -132,6 +132,12 @@ impl fmt::Display for CallableText<'_> {
                 )?;
             }
         }
+        if !facts.sources.is_empty() {
+            formatter.write_str("\n\nSources:")?;
+            for source in &facts.sources {
+                write!(formatter, "\n{}: {source}", source.effect)?;
+            }
+        }
         if !facts.forwards.is_empty() {
             formatter.write_str("\n\n")?;
             text_row(formatter, "Forwards", &facts.forwards)?;

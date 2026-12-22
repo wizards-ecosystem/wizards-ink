@@ -228,6 +228,8 @@ pub fn fail(machine: Bool, code: String, message: String) uses io {
             "{tool_json.pretty(tool_json.object([tool_json.member("error", detail)]))}\n",
         )
         io.flush()
+    } else if message.starts_with("error[") {
+        io.eprint("{message}\n")
     } else {
         io.eprint("error: {message}\n")
     }
@@ -353,13 +355,7 @@ fn doc(caps: Caps, tree: toolchain.Tree, parsed: tool_args.Parsed) -> Bool
             return false
         }
     }
-    let rows = match tool_sarif.checked_rows(snapshot) {
-        Ok(rows) => rows
-        Err(why) => {
-            fail(machine, "not-yet", why)
-            return false
-        }
-    }
+    let rows = tool_sarif.checked_rows(snapshot)
     let clean = rows.all(fn(row) { row.issue.warning })
     let issues = if machine {
         let found = rows.map(fn(row) { diagnostics.structured(row.source, row.issue) })

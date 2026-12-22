@@ -606,13 +606,22 @@ impl Vm<'_> {
         let entries = &program.writebacks[writebacks as usize];
         let (value, mut owned, primary) = match outcome {
             Ok(mut success) => {
-                let mut primary = None;
+                let mut primary = success
+                    .value
+                    .admit_host(&self.memory, self.current_key())
+                    .err()
+                    .map(|limit| self.allocation_failure(limit, site));
                 if let Some(new_first) = success.writeback {
                     let entry = entries
                         .first()
                         .copied()
                         .expect("an inout builtin has a place");
-                    if let Err(failure) = self.write_place(
+                    if primary.is_some() {
+                        success.owned.push(wizexec::interp::builtins::OwnedValue {
+                            param: entry.param as usize,
+                            value: new_first,
+                        });
+                    } else if let Err(failure) = self.write_place(
                         frame,
                         entry.source.place.root,
                         entry.source.place.path,
@@ -627,11 +636,6 @@ impl Vm<'_> {
                             value: failure.value,
                         });
                     }
-                }
-                if primary.is_none()
-                    && let Err(limit) = success.value.admit_host(&self.memory, self.current_key())
-                {
-                    primary = Some(self.allocation_failure(limit, site));
                 }
                 (Some(success.value), success.owned, primary)
             }

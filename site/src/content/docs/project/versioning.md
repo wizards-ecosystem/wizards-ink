@@ -6,7 +6,7 @@ sidebar:
 ---
 
 Today Wizzy promises no compatibility between development commits. Source that compiles
-now may be refused or need changes after a later commit, and no toolchain has been released.
+now may be refused or need changes after a later commit.
 The promises below grow in stages, and each stage starts only when its gate is declared
 ([ADR-0126](../../design/decisions/0126-stability-is-earned-in-stages/)).
 
@@ -27,7 +27,8 @@ the current stage's row is promised.
 A language level is a named version of the source language. The first is `2026`, and it is
 the only one this toolchain reads; `wzi levels` lists the levels a toolchain reads. A
 package names its level in `wzi.toml`, and a package with no `level` is read at `2026`
-permanently. Source with no package file is read at the toolchain's current level. `wzi new`
+permanently. Source with no package file is read at the toolchain's current level. A level
+holds everything that compiles at it, the graph types `Arena` and `Graph` included. `wzi new`
 writes both keys, as in this package file from the compiler's test corpus:
 
 ```toml
@@ -56,8 +57,8 @@ Nothing switches or downloads a toolchain for you.
 A toolchain version is `major.minor.patch`, and a release tag is that version with a `v`
 in front. A tag with a prerelease part, such as `v0.1.0-rc.1`, is published as a
 prerelease. Before 1.0 a version names the milestone gate it corresponds to rather than
-measuring maturity: `0.3.0` means the v0.3 gate holds, and nothing has been published at
-any version yet ([tooling](../../design/tooling/#distribution)).
+measuring maturity: `0.3.0` means the v0.3 gate holds
+([tooling](../../design/tooling/#distribution)).
 
 ## Images and bytecode have their own versions
 
@@ -78,17 +79,19 @@ level.
 
 The `wzi.toml` schema is closed: an unknown key is refused, never ignored. `wzi.lock`
 starts with `lock = "wizzy.lock-v1"`, and a directory registry identifies its protocol as
-`wizzy.registry-v1`. Each is at its first version, and no policy for reading a later version
-of either has been written yet. A lock records the toolchain that wrote it, and a new
+`wizzy.registry-v1`. Each is at its first version. A toolchain reads only the version it knows
+and refuses a lock or a registry of any other; it never guesses at a later format. A lock
+records the toolchain that wrote it, and a new
 toolchain does not make it stale.
 
 A package's own version follows its public interface. `wzi interface-diff` reports whether
 a change to its `pub` items needs a patch, minor or major version, and a widened `uses`
-ceiling needs a major one. Nothing yet refuses a mislabelled version bump at publish time.
+ceiling needs a major one. `wzi publish` makes the same comparison with the release before it in the
+registry and refuses a smaller version than the change needs.
 
 ## Security fixes
 
 A security fix lands on `main` and is disclosed through a GitHub security advisory once the
-fix exists. Only `main` and the latest release are fixed, and the project makes no promise
-about timing. Once a release exists, a fix to it ships as a patch release.
+fix exists. Only `main` and the latest release are fixed, and no time is promised for a reply
+or a fix. A fix to a published release ships as a patch release.
 [Security reporting](../security/) gives the private route for a report.

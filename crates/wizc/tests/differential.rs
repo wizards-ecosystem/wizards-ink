@@ -1,4 +1,5 @@
-//! Generated well-typed programs held to the two-backend gate; one failing to check is a bug.
+//! Generated well-typed programs that the VM, native code and the reference oracle must answer alike; one failing
+//! to check is a bug.
 //! A panic is meaning too: [ADR-0030].
 
 #[path = "support/generated.rs"]
@@ -27,9 +28,7 @@ use wizir::span::Span;
 use generated::{
     PARTIES, Recorded, Replayed, Seen, native_outcome, parties_outcome, probed, rich_program,
 };
-use generated::{
-    PRELUDE, Piece, Rng, SEEDS, assemble, both, first_line, outcome, per_seed, program,
-};
+use generated::{PRELUDE, Piece, Rng, SEEDS, assemble, first_line, per_seed, program, ran};
 
 const SAMPLE_CASES: usize = 3;
 
@@ -37,20 +36,6 @@ type Answer = Vec<(&'static str, Span, String)>;
 
 fn shrink(pieces: &[Piece], fails: impl Fn(&str) -> bool) -> String {
     assemble(&shrink::smallest(pieces, |kept| fails(&assemble(kept))))
-}
-
-fn report(statements: &[Piece], seed: u64, case: usize, what: &str) -> String {
-    let smallest = shrink(
-        statements,
-        |source| matches!(outcome(source), Ok((walked, compiled)) if walked != compiled),
-    );
-    let (walked, compiled) = both(&smallest);
-    format!(
-        "seed {seed}, case {case}: {what} diverged\n\
-         {smallest}\n\
-         tree-walker: {walked:?}\n\
-         vm:          {compiled:?}"
-    )
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -127,8 +112,8 @@ fn disagreement_in(outcomes: &[Option<Seen>]) -> Option<String> {
 
 /// Rich and plain generated programs, every party on each; a disagreement shrinks by its choice sequence.
 #[cfg(not(target_family = "wasm"))]
-fn assert_parties_agree(cases: usize) {
-    let joined: usize = per_seed(SEEDS, |seed| {
+fn assert_parties_agree(seeds: &[u64], cases: usize) {
+    let joined: usize = per_seed(seeds, |seed| {
         let mut joined = 0;
         for rich in [true, false] {
             let mut rng = Recorded {
@@ -180,9 +165,10 @@ fn assert_parties_agree(cases: usize) {
     })
     .into_iter()
     .sum();
-    eprintln!(
-        "parties: the reference oracle joined {joined} of {} generated programs",
-        SEEDS.len() * 2 * cases
+    assert_eq!(
+        joined,
+        seeds.len() * 2 * cases,
+        "every party runs every generated program"
     );
 }
 
@@ -202,14 +188,7 @@ fn generated_bindings_format_check_launch_and_refuse_their_mutants_in_a_larger_c
 #[cfg(not(target_family = "wasm"))]
 #[test]
 fn generated_programs_with_tasks_resources_and_errors_agree_on_every_party() {
-    assert_parties_agree(1);
-}
-
-#[cfg(not(target_family = "wasm"))]
-#[test]
-#[ignore = "long party differential soak"]
-fn generated_programs_with_tasks_resources_and_errors_agree_on_every_party_in_a_larger_corpus() {
-    assert_parties_agree(60);
+    assert_parties_agree(SEEDS, 1);
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -347,27 +326,6 @@ fn work_needed(modules: &[ModuleData]) -> u64 {
     low
 }
 
-#[test]
-fn the_two_backends_agree_on_programs_nobody_wrote() {
-    per_seed(SEEDS, |seed| {
-        let mut rng = Rng(seed);
-        for case in 0..SAMPLE_CASES {
-            let statements = program(&mut rng);
-            let (walked, compiled) = both(&assemble(&statements));
-            assert!(
-                walked.0 == compiled.0,
-                "{}",
-                report(&statements, seed, case, "output")
-            );
-            assert!(
-                walked.1 == compiled.1,
-                "{}",
-                report(&statements, seed, case, "panic")
-            );
-        }
-    });
-}
-
 #[cfg(not(target_family = "wasm"))]
 #[test]
 fn native_regions_agree_on_generated_programs() {
@@ -398,16 +356,15 @@ fn native_regions_agree_on_a_larger_generated_corpus() {
 }
 
 /// `fmt` verifies its output by comparing tokens; this runs it.
-#[test]
-fn formatting_does_not_change_what_a_program_does() {
-    per_seed(SEEDS, |seed| {
+fn assert_formatting_keeps_meaning(seeds: &[u64], cases: usize) {
+    per_seed(seeds, |seed| {
         let mut rng = Rng(seed ^ 0x5EED);
-        for case in 0..SAMPLE_CASES {
+        for case in 0..cases {
             let source = assemble(&program(&mut rng));
             let formatted = wizc::fmt::format(&source)
                 .unwrap_or_else(|found| panic!("seed {seed}, case {case}: {found:?}\n{source}"));
-            let before = both(&source).0;
-            let after = both(&formatted).0;
+            let before = ran(&source);
+            let after = ran(&formatted);
             assert_eq!(
                 before.0, after.0,
                 "seed {seed}, case {case}: formatting changed what it printed\n\
@@ -425,48 +382,17 @@ fn formatting_does_not_change_what_a_program_does() {
 }
 
 #[test]
+fn formatting_does_not_change_what_a_program_does() {
+    assert_formatting_keeps_meaning(SEEDS, SAMPLE_CASES);
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
 #[ignore = "long soak, run by the nightly soak"]
 fn a_long_soak_finds_nothing_either() {
     let seeds: Vec<u64> = (0..400).collect();
-    let counts = per_seed(&seeds, |seed| {
-        let (mut ran, mut trapped) = (0, 0);
-        let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9));
-        for case in 0..50 {
-            let statements = program(&mut rng);
-            let source = assemble(&statements);
-            let (walked, compiled) = both(&source);
-            assert!(
-                walked.0 == compiled.0,
-                "{}",
-                report(&statements, seed, case, "output")
-            );
-            assert!(
-                walked.1 == compiled.1,
-                "{}",
-                report(&statements, seed, case, "panic")
-            );
-            let formatted = wizc::fmt::format(&source)
-                .unwrap_or_else(|found| panic!("seed {seed}, case {case}: {found:?}\n{source}"));
-            let after = both(&formatted).0;
-            assert_eq!(
-                walked.0, after.0,
-                "seed {seed}, case {case}: formatting changed what it printed\n{source}"
-            );
-            assert_eq!(
-                first_line(&walked.1),
-                first_line(&after.1),
-                "seed {seed}, case {case}: formatting changed the panic\n{source}"
-            );
-            ran += 1;
-            if !walked.1.is_empty() {
-                trapped += 1;
-            }
-        }
-        (ran, trapped)
-    });
-    let ran: usize = counts.iter().map(|(ran, _)| ran).sum();
-    let trapped: usize = counts.iter().map(|(_, trapped)| trapped).sum();
-    println!("{ran} programs, {trapped} of them trapped");
+    assert_parties_agree(&seeds, 25);
+    assert_formatting_keeps_meaning(&seeds, 25);
 }
 
 /// A cancelled request ends in the answer or the typed cancellation and publishes nothing.

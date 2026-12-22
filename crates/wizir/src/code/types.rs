@@ -95,7 +95,7 @@ pub enum Shape {
     Set(TypeId),
     Deque(TypeId),
     Heap(TypeId),
-    /// At least one element.
+    /// Without elements only as what is left of a resource with no fields taken apart; `()` is `Unit`.
     Tuple(Vec<TypeId>),
     /// A declaration at its type arguments; its fields are the declaration's field types instantiated.
     Struct(StructId, Vec<TypeId>),

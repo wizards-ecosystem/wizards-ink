@@ -200,6 +200,8 @@ pub struct Vm<'program> {
     /// Drops first: what the fields retire afterwards is freed, since no instruction runs again.
     _running: heap::RunningMachine,
     memory: GuestMemory,
+    /// The frames of implicit closes, which enter at the memory limit and so are counted apart.
+    close_frames: GuestMemory,
     program: &'program Program,
     linear: Vec<wizir::memory::LinearRegisters>,
     coverage: Option<crate::coverage::Collector>,
@@ -1127,6 +1129,9 @@ impl Vm<'_> {
             Op::TupleWrite(root, path, source, source_path, _) => {
                 let site = Site { module, span };
                 let value = self.swap_tuple_reg(base, source, source_path, Value::unit(), site)?;
+                if path == 0 && !info.shadows.is_empty() {
+                    self.forget_shadow(index, base, root);
+                }
                 if let Err(failure) =
                     self.write_place(index, root, path, value, base, Site { module, span })
                 {

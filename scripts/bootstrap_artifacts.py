@@ -92,6 +92,12 @@ def link_inputs(toolchain: Path):
     }
 
 
+def require_fixed_point(items):
+    for left, right in (("first/A", "second/A"), ("B", "C"), ("B.wzm", "C.wzm")):
+        if items[left] != items[right]:
+            raise ValueError(f"retained outputs disagree: {left} and {right}")
+
+
 def artifacts(out):
     """Input and output digests that must survive a rebuild in another directory."""
     first = out / "builds" / "first"
@@ -109,9 +115,7 @@ def artifacts(out):
         "B.wzm": fingerprint(first / "B.wzm"),
         "C.wzm": fingerprint(second / "C.wzm"),
     }
-    for left, right in (("first/A", "second/A"), ("B", "C"), ("B.wzm", "C.wzm")):
-        if items[left] != items[right]:
-            raise ValueError(f"retained outputs disagree: {left} and {right}")
+    require_fixed_point(items)
     for name in ("compiler", "toolchain"):
         if items[name] != tree_fingerprint(second / name):
             raise ValueError(f"bootstrap source copies differ: {name}")
@@ -156,6 +160,20 @@ def read_manifest(path: Path):
 
 def expected(path: Path):
     return read_manifest(path)["artifacts"]
+
+
+def released_compiler(path: Path, commit: str, checkout: Path) -> str:
+    """The SHA-256 of the compiler a clean bootstrap of `commit` reproduced."""
+    manifest = read_manifest(path)
+    source = manifest.get("source")
+    if not isinstance(source, dict) or source.get("revision") != commit:
+        raise ValueError("the bootstrap manifest is for another commit")
+    if source.get("dirty") is not False:
+        raise ValueError("the bootstrap manifest does not come from a clean checkout")
+    items = manifest["artifacts"]
+    require_fixed_point(items)
+    verify_sources(checkout, items)
+    return items["B"]["sha256"]
 
 
 def verify_retained(out: Path, original: dict | None = None):

@@ -237,6 +237,9 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                     failed = self.retire_index(place, failed)?;
                 }
             }
+            if unwinding && let Some(binding) = self.guest().body.shadowed_by(drop.slot) {
+                self.release(binding);
+            }
             if drop.holds_resource {
                 let previous = if unwinding { None } else { self.link_caller() };
                 failed = self.abandon(drop.slot, self.runtime.cleanup, failed);

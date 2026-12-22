@@ -1,0 +1,34 @@
+resource Probe {
+    next: Int
+}
+
+fn close(probe: Probe) uses io {
+    let Probe(next: _) = probe
+    print("probe released")
+}
+
+fn read_forever(out: Channel<Int>) uses io {
+    var probe = Probe(next: 12)
+    loop {
+        out.send(probe.next)
+        probe.next += 3
+    }
+}
+
+fn first_above(limit: Int) -> Int uses io {
+    let readings: Channel<Int> = channel(2)
+    scope {
+        let producer = spawn read_forever(readings)
+        var reading = readings.receive() ?? 0
+        while reading <= limit {
+            reading = readings.receive() ?? 0
+        }
+        producer.cancel()
+        reading
+    }
+}
+
+fn main() uses io {
+    let found = first_above(40)
+    print("first above 40: {found}")
+}

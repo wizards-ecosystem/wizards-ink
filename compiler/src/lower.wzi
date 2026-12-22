@@ -20,7 +20,6 @@ import lower_patterns
 import lower_places
 import lower_tasks
 import lower_world
-import lower_world.Unlowered
 import ownership_flow
 import releases
 import seating
@@ -122,9 +121,8 @@ pub struct Lowering {
     enclosed: Map<Int, Enclosed>
     /// How many instances of each closure are lowered, which numbers the next one's site.
     instances: Map<wirm.Definition, Int>
-    /// Why the lowering stopped: the first construct no piece lowers yet, or the first fact an
-    /// earlier pass owed it and did not give.
-    missing: Unlowered?
+    /// Why the lowering stopped: the first fact an earlier pass owed it and did not give.
+    missing: String?
 }
 
 /// The bodies of `program`, whose world tables and roots `lower_world` has filled, lowered from
@@ -138,7 +136,7 @@ pub fn lower(
     checked: List<typed.Body>,
     session_main: Int?,
     observed: Bool,
-) -> Result<wirm.Program, Unlowered> {
+) -> Result<wirm.Program, String> {
     let first = units.get(0) ?? return Ok(program)
     var typed_functions = Map<Int, typed.Body>()
     var typed_tests = Map<Int, typed.Body>()
@@ -288,6 +286,7 @@ fn function_body(l: inout Lowering, id: wirm.BodyId, index: Int, wanted: List<Ty
             l.b.entry.push(wirm.Type.Owned(ty))
         }
     }
+    shadow_slots(&l)
     l.b.retires_argument = holds.retired_resource(l.world, index).is_some()
     l.b.result = shape(&l, f.signature.result)
     for index in 0..hidden {
@@ -364,6 +363,7 @@ fn test_body(l: inout Lowering, id: wirm.BodyId, index: Int) {
     begin(&l, t, declared.module, [], [])
     let span = span(l, declared.node)
     l.b = wirm.body(l.program.table, name, declared.module, span, [], t.slots.len())
+    shadow_slots(&l)
     if declared.takes_caps {
         test_root(&l, span)
     }
@@ -463,6 +463,7 @@ fn closure_body(
     }
     let span = span(l, node)
     l.b = wirm.body(l.program.table, "fn(..)", module, span, params, found.slots.len())
+    shadow_slots(&l)
     l.b.generics = match enclosed.owner {
         OfFunction(owner) if l.erased => l.world.fns[owner].generics.names.len()
         _ => 0
@@ -561,7 +562,66 @@ fn finish(l: inout Lowering, id: wirm.BodyId) {
     }
     let movable = movable_inputs(&l)
     releases.last_uses(&l.program, &l.b, movable)
+    if l.b.shadow_end > l.b.shadow_start {
+        shadow_cleanups(&l)
+    }
     wirm.complete(&l.program, id, l.b)
+}
+
+/// A copyable binding whose type is a function value or a type parameter, and no parameter, cell
+/// or session local, is released at its last use into a shadow that keeps the value to its
+/// block's end only when it reaches a channel (ADR-0209); the shadows follow the slots.
+fn shadow_slots(l: inout Lowering) {
+    var shadows = List<Int>()
+    var next = l.b.slots
+    for slot in 0..l.b.slots {
+        shadows.push(-1)
+        if slot < l.b.params.len() || slot < l.b.persistent
+            || l.typed.cells.contains(slot) {
+            continue
+        }
+        let ty = l.typed.slots[slot]
+        if class(&l, ty) != Counted {
+            continue
+        }
+        let closed = holds.release(l.world, l.held, closed(&l, ty))
+        if closed == holds.Release.Tested
+            || (
+                closed == holds.Release.Lexical
+                    && holds.release(l.world, l.held, ty) == holds.Release.Tested
+            ) {
+            shadows[slot] = next
+            next += 1
+        }
+    }
+    if next > l.b.slots {
+        l.b.shadows = shadows
+        l.b.shadow_end = next
+        l.b.top = next
+        l.b.registers = next
+    }
+}
+
+/// Every register's shadow, and the `Cleanup` plans whose every owner is a shadow, which have
+/// nothing to do while none is filled.
+fn shadow_cleanups(l: inout Lowering) {
+    while l.b.shadows.len() < l.b.registers {
+        l.b.shadows.push(-1)
+    }
+    let (start, end) = (l.b.shadow_start, l.b.shadow_end)
+    var plans = Set<Int>()
+    for pc in 0..l.b.ops.len() {
+        let operands = disposition.derived(l.b, pc, "cleanup") ?? continue
+        let id = l.b.words[disposition.word_of(l.b, pc, operands[0])]
+        let plan = l.program.plans.items[id]
+        if plan.retiring.is_none() && plan.vacancies.len() == 0
+            && plan
+                .entries
+                .all(fn(entry) { start <= entry.slot.index && entry.slot.index < end }) {
+            plans.add(id)
+        }
+    }
+    l.b.shadow_cleanups = plans.to_list().sorted()
 }
 
 fn plan_cleanup(l: inout Lowering) {
@@ -671,9 +731,8 @@ fn frame(l: inout Lowering, root: NodeId, passing: List<Passing>) {
 fn move_in_captures(l: inout Lowering, at: wirm.Span) {
     for index in 0..l.captured.len() {
         let ty = l.captured[index].ty
-        match class(&l, ty) {
-            Linear | Resource => {}
-            Plain | Counted => continue
+        if !moves(&l, ty) {
+            continue
         }
         let reg = l.b.temp()
         let source = wirm.Operand(
@@ -711,7 +770,7 @@ pub fn expr(l: inout Lowering, node: NodeId, want: Want) -> Value? {
 /// compiler is broken, not the program; the first stop is the lowering's answer.
 pub fn broken(l: inout Lowering, what: String) {
     if l.missing.is_none() {
-        l.missing = Some(Broken(what))
+        l.missing = Some(what)
     }
 }
 
@@ -1016,5 +1075,15 @@ pub fn class(l: inout Lowering, ty: TypeId) -> Ownership {
         Resource
     } else {
         Linear
+    }
+}
+
+/// Whether a value of a type as the definition writes it moves: a `resource T` moves at every
+/// instance, one whose values can be copied included.
+pub fn moves(l: inout Lowering, ty: TypeId) -> Bool {
+    match class(&l, ty) {
+        Plain => false
+        Linear | Resource => true
+        Counted => !traits.holds(l.world, l.copies, ty, l.bounds)
     }
 }

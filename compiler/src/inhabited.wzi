@@ -4,6 +4,7 @@
 // itself with no way out. Each round reads only what the previous round left, so the patterns a
 // definition needs depend on the program alone, and one that needs more than the limit is refused.
 
+import meter.Meter
 import report
 import report.Diagnostic
 import types.Type
@@ -28,7 +29,7 @@ struct Table {
     over: Bool
 }
 
-fn solve(found: World, seed: Bool) -> Table {
+fn solve(found: World, seed: Bool, meter: inout Meter) -> Table {
     var table = Table(
         seed,
         points: [],
@@ -53,6 +54,10 @@ fn solve(found: World, seed: Bool) -> Table {
         let added = table.points.len()
         var values = List<Bool>()
         for at in work {
+            let (def, _) = table.points[at]
+            if !meter.charge(1 + world.parts(found.defs[def]).len(), 64) {
+                return table
+            }
             values.push(evaluate(found, &table, at))
         }
         if table.over {
@@ -163,12 +168,12 @@ fn holds(
 }
 
 /// The diagnostics for the types whose recursion cannot bottom out, each with its module.
-pub fn check(found: World) -> List<(Int, Diagnostic)> {
-    let least = solve(found, false)
+pub fn check(found: World, meter: inout Meter) -> List<(Int, Diagnostic)> {
+    let least = solve(found, false, &meter)
     if least.over {
         return limit(found, least)
     }
-    let greatest = solve(found, true)
+    let greatest = solve(found, true, &meter)
     if greatest.over {
         return limit(found, greatest)
     }

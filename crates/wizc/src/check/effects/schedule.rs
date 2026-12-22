@@ -10,7 +10,7 @@ use wizir::ids::{ExprId, Site};
 
 use super::solver::retire_effects;
 use super::walker::{Position, Walk};
-use super::{BehaviorFacet, FnEffects};
+use super::{BehaviorFacet, CloseReason, FnEffects, SourceKind, SourceName};
 
 enum Step<'statement> {
     Expr(ExprId, Position),
@@ -20,7 +20,8 @@ enum Step<'statement> {
     /// An assignment target and, when the source pairs them, the value that reaches it.
     Assign(ExprId, Option<ExprId>),
     Structural(ExprId, Position),
-    Default(FnId, ExprId),
+    /// A forwarded parameter's default a call leaves out: the callee, the default and the call.
+    Default(FnId, ExprId, ExprId),
     /// A default left out of a call, whose value reaches what it holds whatever its parameter does with it.
     Held(FnId, ExprId),
     CallTarget(ExprId, Option<ExprId>, Option<CallTarget>),
@@ -127,9 +128,11 @@ impl<'budget> Walk<'budget> {
                 Step::Abandon(site) => self.abandon(site)?,
                 Step::Assign(target, value) => self.schedule_assign(target, value, &mut pending)?,
                 Step::Structural(expr, position) => self.place_structural_fn(expr, position)?,
-                Step::Default(callee, default) => {
+                Step::Default(callee, default, call) => {
                     let found = self.default_effects(callee, default)?;
                     self.effects.absorb_in(self.budget, &found)?;
+                    let kind = SourceKind::Argument(SourceName::Fn(callee));
+                    self.note(&found.unplaced, kind, self.start(call))?;
                     retire_effects(self.budget, found)?;
                 }
                 Step::Held(callee, default) => {
@@ -207,6 +210,7 @@ impl<'budget> Walk<'budget> {
             }
             ExprKind::Unary { operand, .. } => pending.push_value(*operand)?,
             ExprKind::Binary { lhs, rhs, .. } => {
+                pending.push(|| Step::Structural(expr, position))?;
                 pending.push_value(*rhs)?;
                 pending.push_value(*lhs)?;
             }
@@ -235,11 +239,7 @@ impl<'budget> Walk<'budget> {
             ExprKind::Hole | ExprKind::Missing(_) => {
                 self.schedule_unknown(expr, position, &expression.kind, pending)?;
             }
-            ExprKind::Return(value) => {
-                if let Some(value) = value {
-                    pending.push_value(*value)?;
-                }
-            }
+            ExprKind::Return(Some(value)) => pending.push_value(*value)?,
             ExprKind::Try(inner) => self.schedule_try(expr, position, *inner, pending)?,
             ExprKind::Spawn(thunk) => self.schedule_spawn(*thunk, pending)?,
             ExprKind::Supervise { policy, thunk } => {
@@ -248,7 +248,10 @@ impl<'budget> Walk<'budget> {
                     pending.push_value(*policy)?;
                 }
             }
-            ExprKind::Scope { body } => pending.push_value(*body)?,
+            ExprKind::Scope { body } => {
+                let position = self.branch_position(expr, position)?;
+                pending.push(|| Step::Expr(*body, position))?;
+            }
             ExprKind::List(elements) | ExprKind::Tuple(elements) => {
                 pending.extend(
                     elements
@@ -259,7 +262,8 @@ impl<'budget> Walk<'budget> {
             }
             ExprKind::MapLit(entries) => self.schedule_map_entries(entries, pending)?,
             ExprKind::Str(parts) => self.schedule_holes(parts, pending)?,
-            ExprKind::Break
+            ExprKind::Return(None)
+            | ExprKind::Break
             | ExprKind::Continue
             | ExprKind::Int(_)
             | ExprKind::Float(_)
@@ -282,7 +286,10 @@ impl<'budget> Walk<'budget> {
                 pending.push(|| Step::Pattern(*target))?;
                 self.budget.lookup(4)?;
                 let position = match self.tables.pattern_resolutions.get(target) {
-                    Some(PatRes::Binding(slot)) => Position::Bind(self.scopes.len() - 1, *slot),
+                    Some(PatRes::Binding(slot)) => {
+                        self.initialize_slot(*slot)?;
+                        Position::Bind(self.scopes.len() - 1, *slot)
+                    }
                     _ => Position::Value,
                 };
                 pending.push(|| Step::Expr(*value, position))?;
@@ -435,7 +442,8 @@ impl<'budget> Walk<'budget> {
             Some(CallTarget::Fn(id)) => {
                 self.calls.insert_in(self.budget, id)?;
                 self.budget.work(1)?;
-                self.apply_call_summary(expr, &self.analysis.fns[id.0 as usize])?;
+                let analysis = self.analysis;
+                self.apply_call_summary(expr, &analysis.fns[id.0 as usize], SourceName::Fn(id))?;
                 self.absorb_conformance_evidence(expr)?;
             }
             Some(CallTarget::Builtin(id)) => {
@@ -445,7 +453,7 @@ impl<'budget> Walk<'budget> {
                 let mut found = self.primitive_summary(builtin)?;
                 self.component_summary(expr, kind, &mut found)?;
                 self.native_summary(expr, kind, &mut found)?;
-                self.apply_call_summary(expr, &found)?;
+                self.apply_call_summary(expr, &found, SourceName::Builtin(id))?;
                 retire_effects(self.budget, found)?;
             }
             Some(CallTarget::Requirement {
@@ -455,7 +463,7 @@ impl<'budget> Walk<'budget> {
             }) => {
                 self.budget.work(1)?;
                 let found = self.requirement_summary(interface, requirement)?;
-                self.apply_call_summary(expr, &found)?;
+                self.apply_call_summary(expr, &found, self.written_name(expr)?)?;
                 retire_effects(self.budget, found)?;
             }
             Some(
@@ -468,6 +476,8 @@ impl<'budget> Walk<'budget> {
                 } else if let Some(row) = self.method_field_row(expr, target)? {
                     let found = self.row_summary(&row)?;
                     self.effects.absorb_in(self.budget, &found)?;
+                    let kind = SourceKind::Call(self.written_name(expr)?);
+                    self.note(&found.unplaced, kind, self.start(expr))?;
                     retire_effects(self.budget, found)?;
                 } else {
                     self.effects.unknown = true;
@@ -621,7 +631,7 @@ impl<'budget> Walk<'budget> {
                     continue;
                 };
                 if poly.iter().any(|&forwarded| forwarded as usize == param) {
-                    pending.push(|| Step::Default(callee, *default))?;
+                    pending.push(|| Step::Default(callee, *default, expr))?;
                 } else {
                     pending.push(|| Step::Held(callee, *default))?;
                 }
@@ -649,7 +659,7 @@ impl<'budget> Walk<'budget> {
             let position = if arg.by_ref {
                 Position::Inout
             } else if is_poly {
-                Position::PolyArg
+                Position::PolyArg(expr)
             } else {
                 Position::Value
             };
@@ -672,7 +682,7 @@ impl<'budget> Walk<'budget> {
             let position = if self.receiver_is_inout(resolved)? {
                 Position::Inout
             } else if is_poly {
-                Position::PolyArg
+                Position::PolyArg(expr)
             } else {
                 Position::Value
             };
@@ -709,6 +719,7 @@ impl<'budget> Walk<'budget> {
         arms: &[ast::MatchArm],
         pending: &mut Pending<'budget>,
     ) -> Result<(), CompilerError> {
+        self.take_argument(scrutinee)?;
         let position = self.branch_position(expr, position)?;
         for arm in arms.iter().rev() {
             self.budget.work(1)?;
@@ -777,7 +788,8 @@ impl<'budget> Walk<'budget> {
             let target = conversion.target;
             pending.push(|| Step::CallTarget(expr, None, Some(target)))?;
         }
-        pending.push(|| Step::Expr(inner, position))
+        pending.push(|| Step::Structural(expr, position))?;
+        pending.push_value(inner)
     }
 
     fn schedule_spawn(
@@ -839,6 +851,7 @@ impl<'budget> Walk<'budget> {
             _ => None,
         };
         if let Some((scope, slot)) = slot {
+            self.keep_slot_row(scope, slot)?;
             pending.push(|| Step::Expr(value, Position::Bind(scope, slot)))
         } else {
             pending.push_value(value)?;
@@ -846,8 +859,21 @@ impl<'budget> Walk<'budget> {
         }
     }
 
-    fn apply_call_summary(&mut self, expr: ExprId, found: &FnEffects) -> Result<(), CompilerError> {
+    fn apply_call_summary(
+        &mut self,
+        expr: ExprId,
+        found: &FnEffects,
+        name: SourceName,
+    ) -> Result<(), CompilerError> {
         self.absorb_direct(found)?;
+        let at = self.start(expr);
+        let kind = match name {
+            SourceName::Builtin(id) if self.world.builtin(id).written.wrapper_only => {
+                SourceKind::Contract
+            }
+            _ => SourceKind::Call(name),
+        };
+        self.note(&found.ground, kind, at)?;
         self.budget.lookup(4)?;
         if let Some(resolution) = self.tables.call_resolutions.get(&expr)
             && let CallTarget::Fn(id) = resolution.target
@@ -868,7 +894,7 @@ impl<'budget> Walk<'budget> {
                         .get(&expr)
                         .map_or(&[][..], Vec::as_slice);
                     let ty = info.params[index].ty.instantiate_in(args, self.budget)?;
-                    self.absorb_cleanup(&ty)?;
+                    self.absorb_cleanup(&ty, CloseReason::Owned, at)?;
                     self.retire_ty(ty)?;
                 }
             }
@@ -879,7 +905,7 @@ impl<'budget> Walk<'budget> {
             if let Some(args) = self.tables.call_type_args.get(&expr) {
                 self.budget.work(1)?;
                 if let Some(ty) = args.get(param as usize) {
-                    self.absorb_cleanup(ty)?;
+                    self.absorb_cleanup(ty, CloseReason::Handoff(name), at)?;
                 }
             }
         }

@@ -153,21 +153,19 @@ declared by the release delegate of
 exit was a sandboxed third-party package installed, capability-audited, and run with
 attenuated authority end to end; the Windows and macOS runs are G-139.
 
-**Named downstream test surfaces:** Courier, Conclave, and Charter are future application
-tests for the G-110 backend and package/interop crucibles. Their specifications can supply
+**Downstream test surfaces:** three planned applications are future application
+tests for the G-110 backend and package/interop crucibles. Their requirements can supply
 bounded standalone language fixtures.
 
-| Project and requirement owner | When the application becomes a useful test surface | What it exercises |
+| Application | When it becomes a useful test surface | What it exercises |
 | --- | --- | --- |
-| Courier acceptance | Once its WC gate capabilities coexist in one pinned revision: scoped processes and filesystem operations (M2-S2), secrets and HMAC (M2-S3), TCP (M2-S4), and the host/data semantics of G-081. Its first transport is TCP; HTTP and SQLite are not prerequisites. | Exact argv, cwd, and replacement environment; owned children and cancellation; live pipes and JSON/NDJSON framing; authenticated private IPC; durable append, flush, locks, and atomic replacement; deadlines, restart reconciliation, process identity, and path containment. Queue leases and job policy remain Courier code. |
-| Conclave acceptance | Once its WZ gate capabilities coexist in one pinned revision: process ownership and TCP, ordinary-Wizzy HTTP and JSON/NDJSON (G-070/G-081), byte hashing (G-134), and a standalone package that runs on clean Windows without Rust (G-073). | Bounded HTTP requests and responses, split UTF-8 and malformed NDJSON, CLI/HTTP parity, process cancellation and descendants, durable event recovery, and file containment. As G-090 lands, request failure injection also exercises supervision. Review policy, vendor workflows, and replay rules remain Conclave code. |
-| Charter build plan | After the full M2 authority, package, and interop exit gate plus outbound HTTP, as Charter's own gate requires. Its record codec comes before providers and the Assess, Form, and Conform workflows. | Deterministic versioned JSON and retained provenance; concurrent provider deadlines, bounded retries, rate limits, and malformed or application-error HTTP responses; narrowed provider authority and secrets that redact and cannot serialize. Locked dependencies and attributable authority diffs exercise G-073/G-074; evidence, verdicts, and repository standards remain Charter code. |
+| A job runner | Once these coexist in one pinned revision: scoped processes and filesystem operations (M2-S2), secrets and HMAC (M2-S3), TCP (M2-S4), and the host/data semantics of G-081. Its first transport is TCP; HTTP and SQLite are not prerequisites. | Exact argv, cwd, and replacement environment; owned children and cancellation; live pipes and JSON/NDJSON framing; authenticated private IPC; durable append, flush, locks, and atomic replacement; deadlines, restart reconciliation, process identity, and path containment. Queue leases and job policy remain application code. |
+| A review service | Once these coexist in one pinned revision: process ownership and TCP, ordinary-Wizzy HTTP and JSON/NDJSON (G-070/G-081), byte hashing (G-134), and a standalone package that runs on clean Windows without Rust (G-073). | Bounded HTTP requests and responses, split UTF-8 and malformed NDJSON, CLI/HTTP parity, process cancellation and descendants, durable event recovery, and file containment. As G-090 lands, request failure injection also exercises supervision. Review policy, vendor workflows, and replay rules remain application code. |
+| A repository-standards checker | After the full M2 authority, package, and interop exit gate plus outbound HTTP. Its record codec comes before its providers and workflows. | Deterministic versioned JSON and retained provenance; concurrent provider deadlines, bounded retries, rate limits, and malformed or application-error HTTP responses; narrowed provider authority and secrets that redact and cannot serialize. Locked dependencies and attributable authority diffs exercise G-073/G-074; evidence, verdicts, and repository standards remain application code. |
 
-The [Foundation acceptance mapping](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/consumer-foundation-acceptance.md)
-indexes every Courier WC and Conclave WZ identifier under existing rows and preserves the
-trusted-core and ordinary-library split; Charter's linked plan owns its requirements. These
-projects add no fifth crucible and no application-specific builtins. Ink owns bounded
-standalone language fixtures and the owner writes the applications; no external result is
+Their requirements map onto existing rows and preserve the trusted-core and ordinary-library
+split. These applications add no fifth crucible and no application-specific builtins. Ink owns
+bounded standalone language fixtures and the owner writes the applications; no external result is
 an Ink prerequisite, and naming a test surface opens no gate.
 
 #### M2 delivery stages
@@ -285,7 +283,7 @@ through a named language-level transition with a migration or a targeted error.
 
 | ID | Status | Decision | Depends on | Record | Acceptance |
 | --- | --- | --- | --- | --- | --- |
-| G-115 | open | The first public preview ships as a concentrated proof, and its release is promoted once the gate holds | G-113, G-116, G-117 | [ADR-0126](docs/decisions/0126-stability-is-earned-in-stages.md), [ADR-0235](docs/decisions/0235-the-repository-goes-public-when-a-checklist-holds-and-work-lands-on-main-continuously.md) | Every Gate 2 artifact is bound to one candidate source SHA and nothing beyond the release contents is claimed |
+| G-115 | open | The first public preview ships as a concentrated proof, and its release is promoted once the gate holds | G-113, G-116, G-117 | [ADR-0126](docs/decisions/0126-stability-is-earned-in-stages.md), [ADR-0235](docs/decisions/0235-the-repository-goes-public-when-a-checklist-holds-and-work-lands-on-main-continuously.md), [ADR-0244](docs/decisions/0244-the-first-preview-offers-x86-64-linux-only.md) | Every Gate 2 artifact is bound to one candidate source SHA and nothing beyond the release contents is claimed |
 | G-117 | open | Public infrastructure is boring and trustworthy: protected `main`, required CI, release signing and attestation, a vulnerability route, a license inventory, an immutable release record, backup ownership, contributor terms, templates, support boundaries | G-111 | none yet | A public contributor cannot bypass the evidence gates by accident |
 | G-123 | open | Novelty claims stay conservative: Wizzy is a coherent synthesis of proven ideas and current research, and original research is claimed only after a publication-quality search, artifact, and result | G-001 | none yet | No "first" rests on a casual web search; the candidate contributions are listed as candidates |
 | G-130 | open | The root story is one falsifiable thesis about designing value semantics, optimized reuse, capture-aware effects, capability security, structured concurrency, and a queryable compiler as one system; AI appears late, as a consequence of richer compiler contracts | G-001 | none yet | A technical reader explains why Wizzy exists without reciting a feature list |
@@ -307,7 +305,8 @@ cycle detector, no cycle collector, ever
 ([ADR-0032](docs/decisions/0032-shared-acyclic.md)). Identity that must cycle lives in an
 owned graph domain with typed generational handles
 ([ADR-0131](docs/decisions/0131-identity-lives-in-an-owned-graph-domain.md)), whose design
-is fixed before the Foundation Baseline by [ADR-0206](docs/decisions/0206-a-graph-domain-is-a-tagged-value-whose-handles-are-checked-positions.md) and whose implementation is here;
+is fixed before the Foundation Baseline by [ADR-0206](docs/decisions/0206-a-graph-domain-is-a-tagged-value-whose-handles-are-checked-positions.md) and whose
+remaining work is here: the types already compile, so level `2026` holds them;
 the M4 compiler's route to it is [ADR-0207](docs/decisions/0207-the-m4-compiler-uses-typed-ids-until-arenas-land-at-m6.md). Supervision
 matures from the minimal boundary M2 ships into the operability tooling a long-running
 service needs. Package-manager integrations start only after G-115 has proved the
@@ -491,6 +490,8 @@ item re-enters only when identity-level evidence changes, which the identity reg
   later takes nothing from anyone
   ([ADR-0122](docs/decisions/0122-the-freeze-covers-what-compiles.md),
   [sketch](examples/future/tagged_strings.wzi))
+- a fixed-size array type ([ADR-0022](docs/decisions/0022-shortcuts.md))
+- `query fn`, whose word stays reserved ([ADR-0035](docs/decisions/0035-query-fn.md))
 - partial execution around typed holes ([ADR-0029](docs/decisions/0029-marked-core.md))
 - broad metaprogramming, with typed derives first if it returns
   ([ADR-0024](docs/decisions/0024-derived-traits.md))

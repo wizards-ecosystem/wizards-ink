@@ -1,6 +1,6 @@
 //! Programs nobody wrote: the generator, the facts it records about every piece, and the runner on each backend.
 //! No form of `program` suspends, so a piece's effects are its output and its traps; `rich_program` adds tasks,
-//! channels, resources, errors and supervision for the VM and native code.
+//! channels, resources, errors and supervision.
 
 #![allow(
     dead_code,
@@ -65,8 +65,8 @@ pub(super) const ANY: &[Ty] = &[
 /// Seeds, not a count: each names a run that can be re-run on its own.
 pub(super) const SEEDS: &[u64] = &[1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233];
 
-/// What one program did on each backend: `(output, panic)`.
-pub(super) type Ran = ((String, String), (String, String));
+/// What one program did on the VM: `(output, panic)`.
+pub(super) type Ran = (String, String);
 
 #[cfg(not(target_family = "wasm"))]
 pub(super) type NativeObserved = (String, String, String);
@@ -1017,7 +1017,7 @@ fn inout_call(rng: &mut impl Choices, pieces: &mut Vec<Piece>, scope: &mut Scope
     scope.names.push((name, Ty::Int));
 }
 
-// A copy, mutated, with both printed: an ownership-threading VM may reuse a buffer the tree walker copies.
+// A copy, mutated, with both printed: an ownership-threading VM may reuse a buffer it has to copy.
 fn mutated_copy(rng: &mut impl Choices, pieces: &mut Vec<Piece>, scope: &mut Scope) {
     let original = format!("v{}", scope.names.len());
     let copy = format!("v{}", scope.names.len() + 1);
@@ -1174,8 +1174,8 @@ fn plain_function(
 /// The declarations every rich program shares: a resource and its `close`, a task body, a producer and a `Result`.
 const RICH: &str = include_str!("../fixtures/embedded/templates/differential/rich-01.wzi");
 
-/// `program` with the forms the tree walker does not run: tasks joined in a scope, a channel filled by a task, a
-/// resource closed by hand, one a failing `try` abandons, and a supervised body. For the VM and native code.
+/// `program` with the forms it leaves out: tasks joined in a scope, a channel filled by a task, a
+/// resource closed by hand, one a failing `try` abandons, and a supervised body.
 pub(super) fn rich_program(rng: &mut impl Choices) -> Vec<Piece> {
     let mut pieces = vec![Piece::item(RICH)];
     let mut scope = Scope {
@@ -1369,26 +1369,13 @@ fn front(source: String) -> Result<(Vec<project::ModuleData>, wizc::check::Check
     Ok((modules, checked))
 }
 
-fn walk_and_compile(checked: &wizc::check::Checked, units: &[ModuleUnit<'_>]) -> Ran {
+fn compile_and_run(checked: &wizc::check::Checked, units: &[ModuleUnit<'_>]) -> Ran {
     let args = vec!["main.wzi".to_string()];
-    let mut walked = Vec::new();
-    let walk_panic = interp::run_main(
-        checked,
-        units,
-        args.clone(),
-        interp::eval::TEST_SEED,
-        &mut walked,
-    )
-    .err()
-    .unwrap_or_default();
-    let mut compiled = Vec::new();
-    let vm_panic = vm::run_main(checked, units, args, interp::eval::TEST_SEED, &mut compiled)
+    let mut out = Vec::new();
+    let panic = vm::run_main(checked, units, args, interp::TEST_SEED, &mut out)
         .err()
         .unwrap_or_default();
-    (
-        (String::from_utf8(walked).expect("utf-8"), walk_panic),
-        (String::from_utf8(compiled).expect("utf-8"), vm_panic),
-    )
+    (String::from_utf8(out).expect("utf-8"), panic)
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -1431,7 +1418,7 @@ fn observed(
     let panic = {
         let mut driver = wizexec::runtime::ProductionDriver::new(
             vec!["main.wzi".to_string()],
-            interp::eval::TEST_SEED,
+            interp::TEST_SEED,
             &mut stdout,
             &mut stderr,
         );
@@ -1519,8 +1506,7 @@ fn seen(
     run: impl FnOnce(&mut dyn wizexec::runtime::RuntimeDriver) -> wizexec::interp::RunOutcome,
 ) -> Seen {
     let profile = wizexec::execution::ExecutionProfile::default();
-    let mut driver =
-        wizexec::runtime::SimulationDriver::with_profile(interp::eval::TEST_SEED, profile);
+    let mut driver = wizexec::runtime::SimulationDriver::with_profile(interp::TEST_SEED, profile);
     driver.strategy = wizexec::runtime::ScheduleStrategy::Fifo;
     driver.args = arguments.to_vec();
     let outcome = catch_unwind(AssertUnwindSafe(|| run(&mut driver)));
@@ -1572,7 +1558,7 @@ fn oracle_run(
         schedule: wizcore::Schedule::Fifo,
     };
     let mut simulated =
-        wizexec::runtime::SimulationDriver::with_profile(interp::eval::TEST_SEED, profile);
+        wizexec::runtime::SimulationDriver::with_profile(interp::TEST_SEED, profile);
     simulated.args = arguments.to_vec();
     let mut world = world::World::new(simulated, modules, launch);
     let budget = wizcore::Budget {
@@ -1711,13 +1697,13 @@ pub(super) fn probed(pieces: &[Piece]) -> Vec<Piece> {
     probed
 }
 
-/// One program's run on both backends, or why it never ran.
+/// One program's run on the VM, or why it never ran.
 pub(super) fn outcome(source: &str) -> Result<Ran, String> {
     let source = source.to_string();
     std::thread::spawn(move || {
         let (modules, checked) = front(source)?;
         let units: Vec<ModuleUnit<'_>> = modules.iter().map(|module| module.unit()).collect();
-        Ok(walk_and_compile(&checked, &units))
+        Ok(compile_and_run(&checked, &units))
     })
     .join()
     .expect("the compiler thread finishes")
@@ -1736,23 +1722,7 @@ pub(super) fn native_outcome(source: &str) -> Result<NativeRan, String> {
     .expect("the compiler thread finishes")
 }
 
-/// One program, checked once, run on the tree walker, the VM and as its executable's code.
-#[cfg(not(target_family = "wasm"))]
-pub(super) fn every_outcome(source: &str) -> Result<(Ran, NativeRan), String> {
-    let source = source.to_string();
-    std::thread::spawn(move || {
-        let (modules, checked) = front(source)?;
-        let units: Vec<ModuleUnit<'_>> = modules.iter().map(|module| module.unit()).collect();
-        let ran = walk_and_compile(&checked, &units);
-        let native = native_runs(&checked, &units)?;
-        Ok((ran, native))
-    })
-    .join()
-    .expect("the compiler thread finishes")
-}
-
-/// `outcome` for a program the generator wrote, where anything but a run is a generator bug.
-pub(super) fn both(source: &str) -> Ran {
+pub(super) fn ran(source: &str) -> Ran {
     outcome(source).unwrap_or_else(|why| panic!("the generator wrote a program that {why}"))
 }
 

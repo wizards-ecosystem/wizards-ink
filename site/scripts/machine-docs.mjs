@@ -5,7 +5,7 @@ import remarkGfm from "remark-gfm";
 import remarkStringify from "remark-stringify";
 import { visit } from "unist-util-visit";
 import { exampleSources } from "../src/generated/examples.mjs";
-import { sitePublicDocs } from "./site-metadata.mjs";
+import { releaseStatus, sitePublicDocs } from "./site-metadata.mjs";
 
 const processor = unified()
   .use(remarkParse)
@@ -29,10 +29,12 @@ function relativeMachineHref(fromId, toId) {
 }
 
 function expandExamples(body, id) {
-  let expanded = body.replace(
-    /^import\s+WizzyExample\s+from\s+[^\n]+;?\s*$/gm,
-    "",
-  );
+  let expanded = body
+    .replace(
+      /^import\s+(?:WizzyExample|ReleaseStatus)\s+from\s+[^\n]+;?\s*$/gm,
+      "",
+    )
+    .replace(/<ReleaseStatus\s*\/>/g, releaseStatus());
   expanded = expanded.replace(
     /<WizzyExample\s+name="([a-z_]+)"(?:\s+title="[^"]+")?\s*\/>/g,
     (_, name) => {

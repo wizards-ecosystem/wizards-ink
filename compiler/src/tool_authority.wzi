@@ -142,7 +142,7 @@ fn dependency_json(
 
 fn report_effects(snapshot: Snapshot, machine: Bool) -> Bool uses io {
     let rows = query_authority.effects(snapshot)
-    var clean = snapshot.analysis.pending.is_none()
+    var clean = true
     var rendered = List<String>()
     for index in 0..snapshot.count {
         for issue in diagnostics.ordered(snapshot.analysis.issues[index]) {
@@ -185,6 +185,20 @@ fn human_effects(rows: List<EffectRow>) -> String {
             lines.push(module)
         }
         lines.push("  {row.name}: inferred: {inferred_summary(row.callable)}")
+        let sources = row.callable.sources
+        var said = List<String>()
+        for at in 0..sources.len() {
+            let (authority, _, _, _, _, _) = sources[at]
+            said.push(query_authority.source_phrase(sources[at]))
+            let last = match sources.get(at + 1) {
+                Some((next, _, _, _, _, _)) => next != authority
+                None => true
+            }
+            if last {
+                lines.push("    {authority}: {said.join("; ")}")
+                said = []
+            }
+        }
     }
     "{lines.join("\n")}\n"
 }

@@ -129,7 +129,7 @@ fn dump_output(mut driver: SimulationDriver) -> Result<Vec<u8>, String> {
 }
 
 fn frontend_driver(args: &[&str], host: &Host, stdin: &[u8]) -> SimulationDriver {
-    let mut driver = seeded_frontend_driver(args, host, stdin, interp::eval::TEST_SEED);
+    let mut driver = seeded_frontend_driver(args, host, stdin, interp::TEST_SEED);
     driver.strategy = ScheduleStrategy::Fifo;
     driver
 }
@@ -194,7 +194,7 @@ fn run_frontend(driver: &mut SimulationDriver) -> wizexec::interp::RunOutcome {
         send
     });
     let (reply, receive) = sync_channel(0);
-    let host = std::mem::replace(driver, SimulationDriver::new(interp::eval::TEST_SEED));
+    let host = std::mem::replace(driver, SimulationDriver::new(interp::TEST_SEED));
     compiler
         .send(Run { host, reply })
         .expect("the compiler is available");
@@ -1879,7 +1879,7 @@ fn verified_case_image(
         let run = |tests: Tests<'_>| {
             tests
                 .run_bounded(
-                    interp::eval::TEST_SEED,
+                    interp::TEST_SEED,
                     ExecutionProfile::default(),
                     &Allowance::default(),
                     None,
@@ -1953,7 +1953,10 @@ fn compare_image_on(
         && image.stderr == reference.stderr
         && image.exit == reference.exit
         && image.counted.allocations == image.counted.logical_frees
-        && image.counted.unpaired_releases == reference.counted.unpaired_releases;
+        && image.counted.unpaired_releases == reference.counted.unpaired_releases
+        && image.counted.cow_clones == reference.counted.cow_clones
+        && image.counted.crossing_moves == reference.counted.crossing_moves
+        && image.counted.crossing_copies == reference.counted.crossing_copies;
     let mut failures = Vec::new();
     if !alike {
         failures.push(format!(

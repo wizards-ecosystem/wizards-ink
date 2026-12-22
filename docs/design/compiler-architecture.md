@@ -91,7 +91,7 @@ parameters bounded by `Json`; a type that refers to itself holds unless somethin
 refuses it. The derived functions take their signatures from the requirements, and their
 identity and reuse read the declaration's text, so editing a declaration re-derives and
 re-checks its codec. A derived call is an ordinary call through the existing interface
-dictionaries on the tree walker, the VM and the native tier; there is no reflection and no
+dictionaries on the VM and the native tier; there is no reflection and no
 encoding setting. This boundary is also how a later compiler written in Wizzy can load
 its own library.
 
@@ -215,28 +215,17 @@ back through the guest before the caller unwinds.
 
 **A supported semantic surface never depends on the backend**: the spec plus decided
 designs define one meaning, and each backend must implement it or refuse the unsupported
-program explicitly. The shared non-concurrent corpus and semantics probes run in-process
-on the VM and the tree walker and require byte-identical output, panic text and stack trace
-included. VM-only concurrency cases instead require the tree walker's named refusal and successful VM
-execution.
+program explicitly. The corpus and the generated programs run on the VM and as native code and
+require byte-identical output, panic text and stack trace included. The Core oracle in
+`crates/wizcore` judges the same programs against a meaning written apart from both engines
+([ADR-0224](../decisions/0224-a-core-machine-is-the-oracle-the-engines-are-checked-against.md)).
 
-The tree walker tracks the non-concurrent language as it grows: fixed-width numerics and
-`Bytes` run on it (`crates/wizexec/src/interp/builtins/bytes.rs`). It has no scheduler, so a
-program that reaches `spawn`, `scope`, `join` or a channel operation stops with the panic
-"structured concurrency needs the bytecode VM"; making a channel with no
-`spawn` is enough.
-The gate reads that refusal and checks the VM ran the
-program, so the comparison covers everything both backends implement and skips nothing
-silently.
-Both backends keep guest call frames as data. The tree walker drives the typed AST with
-its own explicit continuation machine; it does not borrow the VM's bytecode or native
-stack. The [G-027 implementation](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/guest-depth-runtime-2026-09-05.md)
+The VM keeps guest call frames as data. The [G-027 implementation](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/guest-depth-runtime-2026-09-05.md)
 implements the declared per-task budget and the typed resource-limit outcome (FD-08 in
 [interactions.md](interactions.md)) of
 [ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md);
 [STATUS.md](../../STATUS.md) states what holds today.
-Its execution machinery is independent, but it shares parsing, lowering,
-checking and primitive implementations with the VM. Backend agreement alone therefore
+The two engines share parsing, lowering, checking and primitive implementations. Backend agreement alone therefore
 does not establish a semantic law; G-023 requires expectations derived independently
 from the Core rules and spec beside that comparison.
 Two language rules remove common sources of backend disagreement, both `specified` in
@@ -559,7 +548,7 @@ The language catalogue marks the host's opaque structs. WIR-M typing excludes th
 constructor calls, constructor references, field projections and decomposition. A program's
 own opaque types still use records inside their defining modules.
 
-The interpreter, VM and native runtime carry the root grant, derived capabilities and
+The VM and native runtime carry the root grant, derived capabilities and
 resource handles in the host heap. Only the host can create these values. A root holds
 the launch's grant directly. A directory shares its lease with revocable copies, a file
 inherits its directory's revocation chain and a child owns the pipes still attached to it.
@@ -1059,7 +1048,7 @@ a fit**, however well it types, so the ranking separates code that would compile
 that would compile at this position. A function that still has a hole is exempt from clause
 checking in both directions, because a clause describes a body and this body is not written
 yet. *Executing* a hole panics with the type that belonged there ("reached a hole: `???`
-here has to be Int"), identically on both backends; Hazel-style evaluation *around* holes is a research option for
+here has to be Int"), identically on both engines; Hazel-style evaluation *around* holes is a research option for
 later.
 
 ## Pass contracts
@@ -1087,7 +1076,7 @@ limit's verdict on the sources under the profile ([ADR-0177](../decisions/0177-t
 | Pass | Preconditions | Preserved observations | Permitted changes | Refusal or fallback | Evidence owner |
 | --- | --- | --- | --- | --- | --- |
 | Source to lossless tree and arena AST | A source admitted under the declared compiler profile (`source_bytes` and the other limits); a request above the ceiling is refused with `compiler-unsupported-limits` before any work | For an operation that completes: the bytes reconstruct, and literal meaning and the surface evaluation order are preserved | Recoverable mistakes become diagnostics, error nodes and marks, including the parser's nesting limit and ADR-0121's type ceiling, each reported once | A recoverable mistake never stops the tree ([ADR-0029](../decisions/0029-marked-core.md)); an operation that passes a limit, is cancelled, cannot allocate or is invalidated stops with the typed `compiler-program-limit`, `compiler-answer-limit`, `compiler-budget-exceeded`, `compiler-cancelled`, `compiler-allocation-failed` or `compiler-invalidated` outcome and publishes no tree | G-023, with the formatter and reconstruction gates. Debug inspection of lexer partitions, lossless-tree structure and arena references before return is `implemented`; bounded success, corruption, refusal, cancellation and panic controls are `tested` in the [source-boundary record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/semantic-oracles-2026-09-05.md#2026-10-09-source-and-arena-boundaries). Those checks establish structural consistency, not literal meaning or evaluation order; G-024 owns the typed stops |
-| Checked program to WIR-M bytecode | A diagnostic-free check bound to the exact analyzed modules ([ADR-0100](../decisions/0100-only-bound-clean-programs-execute.md)) | Resolved calls, evaluation order, places and writebacks, ownership metadata, cleanup plans and their order, source attribution | Type-specialized opcodes, register assignment, explicit duplicates | A structured preparation error | G-023: the Core and scalar models (the Core model also admits bounded `for` and `while` loops and direct calls with `inout` writeback between generated functions: 96 programs match it on the tree walker and the VM, and it rejects both backends when a range's lowering is made wrong in an isolated copy, `tested`), the bytecode validator, and the metamorphic relations: renaming a binding, trading independent statements or functions, inlining a pure `let` read once, extracting statements into a function with `inout` writebacks and adding a dead branch leave the VM's output, panic message and exit unchanged on 720 generated programs per rewrite (`tested`), and each relation catches a deliberately wrong rewrite of its class applied in an isolated copy (`tested`) |
+| Checked program to WIR-M bytecode | A diagnostic-free check bound to the exact analyzed modules ([ADR-0100](../decisions/0100-only-bound-clean-programs-execute.md)) | Resolved calls, evaluation order, places and writebacks, ownership metadata, cleanup plans and their order, source attribution | Type-specialized opcodes, register assignment, explicit duplicates | A structured preparation error | G-023: the Core oracle, which judges the covered corpus and every program the all-party differential generates, 24 in the commit tier and 20,000 in the nightly soak (`tested`), the bytecode validator, and the metamorphic relations: renaming a binding, trading independent statements or functions, inlining a pure `let` read once, extracting statements into a function with `inout` writebacks and adding a dead branch leave the VM's output, panic message and exit unchanged on 720 generated programs per rewrite (`tested`), and each relation catches a deliberately wrong rewrite of its class applied in an isolated copy (`tested`) |
 | Ownership optimization (WIR-M) | Structurally valid bytecode with explicit duplicates and unwind metadata | Observable values; every cleanup obligation and its order; for a linear resource, exactly one owner and exactly one close; for an ordinary value, which any number of counted references may share, every retain matched by one release and no read of a released reference; aligned metadata | Last-use transfers, projection borrows of stable bases, release placement on CFG edges | None needed: a shape the pass cannot prove keeps its explicit duplicate | G-023: the relational ownership model on both sides of the pass, validation before and after. The validator's place-hole and capture-window checks are `implemented`: no read, projection or transfer reaches a hole a `Move` operand, `TupleWrite` or consuming iteration left unfilled, and every closure capture window covers the captures its body uses. Declared capture arity and storage, parameter modes, exact direct-call writebacks and inout initialization at return are also checked (ADR-0145 migration step 2, `implemented` and `tested`). Explicit operand modes supply transfer operations from which the independent ownership validator derives live-owner, moved-path, vacancy and resolved writeback-delivery state. Its analysis is `implemented` and its reviewed source controls are `tested`; corrected stage-5 corpus, codec, runtime-counter and compiler-cost evidence is `tested` in the [semantic-oracle record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/semantic-oracles-2026-09-05.md#2026-10-09-corrected-stage-5-corpus-and-measured-costs). Pointwise classes remain trusted typed facts, and cleanup order is tested separately by ordered traces. The metamorphic relations move last uses, call boundaries and writebacks around the pass, and the VM's observations do not change (`tested`, 720 generated programs per rewrite) |
 | WIR-M to native (Cranelift) | A verified image, monomorphized or not (a body with type parameters is lowered once, holding type-parameter values in erased form), and a launch checked against its reachable declarations; [what native code relies on](#what-native-code-relies-on-in-a-verified-image) | Results, failures, driver observations, cleanup order, scheduling checkpoints, logical call depth and source locations | Machine layout, register allocation and local optimization | An unsupported operation stops the build | [ADR-0236](../decisions/0236-native-code-holds-machine-values-and-runs-each-task-on-its-own-stack.md) assigns the in-process comparisons and standalone executable sweep. Cranelift's verifier checks the generated IR in debug and release builds. It checks structure and types. The VM and Core comparisons check behavior. |
 | WIR-M to the portable image (WIR-L) | The admitted scalar contract | The contract and its budgets ([ADR-0114](../decisions/0114-portable-bytecode-is-a-closed-runtime-contract.md), [ADR-0115](../decisions/0115-portable-images-are-verified-and-budgeted.md)) | Canonical encoding | Validation failure before any effect | The artifact, runtime and runner gates |
@@ -1184,7 +1173,7 @@ The [2026-10-09 reference extension](https://github.com/wizards-ecosystem/wizard
 adds independent observations beside the pass-contract table. Standard-library-only
 models admit 57 capture cases and 14 owner-delivery cases, including ordered
 cleanup on ordinary and abnormal exits. Typed primary and suppressed failures and output
-are compared with the tree walker, VM and native code, `tested`.
+were compared with the engines of that date, `tested`.
 
 A finite scheduler model enumerates legal blocking, wakeup, shielded cleanup and nested
 join transitions. Declared-depth and cleanup profiles run under FIFO and four seeds on
@@ -1303,7 +1292,7 @@ the VM on syntax, formatting, diagnostics and every image the
 [frontend tests](../../crates/wizc/tests/corpus/frontend.rs) pin. Each image has to
 verify and run alike on the VM and native tier, including a program that reaches a typed
 hole. Direct and nested lookup cases must also link and run alone, including their
-bounds panics. B also compiles the 130 LeetCode drivers and all 14 Are We Fast Yet
+bounds panics. B also compiles the 130 LeetCode drivers and all 12 Are We Fast Yet
 benchmarks. Their verified images must match the recorded answers and stage 0 on the
 VM, and the native tier must agree with the VM. The full corpus, alternate
 schedules and offline replay from a frozen seed remain separate
@@ -1406,7 +1395,7 @@ Completion and immediate host calls share argument transfer, writeback and the
 cleanup of retained values before the result reaches the caller. Cancellation
 can abandon the operation and unwind the frame without undoing a partial move.
 
-The bootstrap also links each image B emits for the 130 LeetCode and 14 Are We
+The bootstrap also links each image B emits for the 130 LeetCode and 12 Are We
 Fast Yet programs. Every image must pass source-bound verification and agree with
 the stage 0 result, the native tier and the recorded answer. The standalone run
 uses the same input as the VM, including each LeetCode program's input file.
@@ -1741,8 +1730,10 @@ The package store checks names, sizes and digest before publication. An
 existing directory must contain the same files, even if another writer
 created it during publication.
 
-For `publish`, the Wizzy driver parses the package and passes its tree digest
-to the host. The host checks the digest again and takes the manifest and
+For `publish`, the Wizzy driver parses the package, compares it with the
+release before it in the registry, and passes its tree digest and that
+release's version and digest to the host. The host checks both again under
+the registry lock and takes the manifest and
 the files it signs from one snapshot. It holds the registry lock while
 updating the owner list and version index. `yank` uses the same lock.
 `key` draws its seed from the operating system and creates the named file
@@ -1807,7 +1798,8 @@ The Wizzy driver reads `--compiler-limits` on `check`, `fmt`, `fix`, `query`,
 The module and import counts follow the entry's reachable imports. Candidate
 edits share the request's source and program allowances. Each checked version
 has its own diagnostic ceiling. A speculative completion counts only the
-diagnostics in its answer.
+diagnostics in its answer. One meter counts the request's `work` and `storage`
+through every read and pass ([tooling](tooling.md#declared-compiler-profile)).
 
 The query service holds programs and buffers. Each frontend supplies its
 toolchain, limits and file access when it calls the service. An MCP session

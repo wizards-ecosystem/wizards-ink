@@ -127,8 +127,10 @@ pub fn render(failure: &Failure, sites: &[Site], names: &str) -> String {
         }
         writeln!(rendered, "  --> {}", location(suppressed, sites, names))
             .expect("a String accepts every write");
-        if matches!(suppressed.cause, Cause::Memory(Refused::Exhausted))
-            && suppressed.suppressed.is_empty()
+        if matches!(
+            suppressed.cause,
+            Cause::Memory(Refused::Exhausted) | Cause::Postponed
+        ) && suppressed.suppressed.is_empty()
         {
             let before = pending.len();
             while pending.last().is_some_and(|(next, _)| {
@@ -175,7 +177,7 @@ pub fn message(cause: &Cause) -> String {
             } = **refusal;
             format!("resource limit reached: guest-memory (limit {limit}, attempted {attempted})")
         }
-        Cause::Memory(Refused::Exhausted) => "host allocation failed".to_owned(),
+        Cause::Memory(Refused::Exhausted) | Cause::Postponed => "host allocation failed".to_owned(),
     }
 }
 

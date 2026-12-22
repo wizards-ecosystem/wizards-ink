@@ -3,6 +3,7 @@
 // parameters, the least fixed point since a definition may hold itself; how a value that is no
 // resource is released (ADR-0209); and the `close` cleanup runs for each resource.
 
+import meter.Meter
 import report
 import report.Diagnostic
 import shape_reach
@@ -36,7 +37,7 @@ pub struct Holds {
 /// Both least fixed points, found by a worklist that revisits a definition only when one it reads
 /// changed; a release only rises, at most twice, so each definition is settled a bounded number of
 /// times.
-pub fn solve(found: World, readers: List<List<Int>>) -> Holds {
+pub fn solve(found: World, readers: List<List<Int>>, meter: inout Meter) -> Holds {
     var held = Holds(
         readers,
         resources: [],
@@ -48,7 +49,7 @@ pub fn solve(found: World, readers: List<List<Int>>) -> Holds {
         held.resources.push(Reach(ground, params: []))
         pending.push(index)
     }
-    propagate(found, &held, pending)
+    propagate(found, &held, pending, &meter)
     held
 }
 
@@ -60,6 +61,7 @@ pub fn require_cleanup(
     def: Int,
     closer: Signature,
     params: List<Int>,
+    meter: inout Meter,
 ) {
     let first = closer.params.get(0) ?? return
     let args = match found.types.kind(first.ty) {
@@ -77,11 +79,11 @@ pub fn require_cleanup(
     if required != held.resources[def].params {
         held.resources[def].params = required
         let readers = held.readers[def]
-        propagate(found, &held, readers)
+        propagate(found, &held, readers, &meter)
     }
 }
 
-fn propagate(found: World, held: inout Holds, inputs: List<Int>) {
+fn propagate(found: World, held: inout Holds, inputs: List<Int>, meter: inout Meter) {
     var pending = inputs
     var queued = found.defs.map(fn(_) { false })
     for index in inputs {
@@ -91,6 +93,9 @@ fn propagate(found: World, held: inout Holds, inputs: List<Int>) {
         queued[index] = false
         let def = found.defs[index]
         let parts = world.parts(def)
+        if !meter.charge(1 + parts.len(), 32) {
+            return
+        }
         let reach = if def.kind == ResourceDef {
             held.resources[index]
         } else {
@@ -133,12 +138,13 @@ pub fn release(found: World, held: Holds, ty: TypeId) -> Release {
 /// dependency graph needs every possible edge. Afterwards only the arguments selected
 /// by the closer contribute, and a definition without ground resources has no more
 /// concrete closers in its fields. Generic positions are translated by reach_of.
-pub fn closers(found: World, solved: Holds?, ty: TypeId) -> List<Int> {
+pub fn closers(found: World, solved: Holds?, ty: TypeId, steps: inout Int) -> List<Int> {
     var resources = Set<Int>()
     var seen = Set<Int>()
     var pending = [ty]
     var visited = Set<Int>()
     while let Some(next) = pending.pop() {
+        steps += 1
         if visited.contains(next.index) {
             continue
         }
@@ -240,12 +246,16 @@ pub fn closes(
     json: Int,
     out: inout List<Diagnostic>,
 ) {
-    var candidates = List<Int>()
+    var closers = Map<Int, Int>()
+    var written = false
     for index in fns {
         let function = found.fns[index]
         if function.name == "close"
             && !(module == json && function.conformance.is_some()) {
-            candidates.push(index)
+            written = true
+            if let Some(def) = resource_parameter(found, index) {
+                closers[def] = closers[def] ?? index
+            }
         }
     }
     for index in defs {
@@ -253,19 +263,13 @@ pub fn closes(
         if info.kind != ResourceDef {
             continue
         }
-        var named: Int? = None
-        for candidate in candidates {
-            if named.is_none() && resource_parameter(found, candidate) == Some(index) {
-                named = Some(candidate)
-            }
-        }
-        match named {
+        match closers[index] {
             Some(close) => {
                 found.defs[index].close = Some(ClosedBy(close))
                 close_contract(found, info, found.fns[close], &out)
             }
             None => {
-                let (message, help) = if candidates.len() == 0 {
+                let (message, help) = if !written {
                     (
                         "`{info.name}` is a resource, so this module needs a `close`",
                         "write `fn close(r: {info.name})`: a `return` or a failing `try` abandons the value to it",

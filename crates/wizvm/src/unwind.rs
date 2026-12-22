@@ -113,8 +113,10 @@ impl Vm<'_> {
     }
 
     pub(super) fn begin_unwind(&mut self, panic: Box<Panic>) {
-        for id in self.frames.iter().filter_map(|frame| frame.cache_const) {
-            self.consts.remember_panic(id, &panic);
+        if self.const_frames > 0 {
+            for id in self.frames.iter().filter_map(|frame| frame.cache_const) {
+                self.consts.remember_panic(id, &panic);
+            }
         }
         self.begin_termination(&panic);
         let site = Site {
@@ -428,11 +430,13 @@ impl Vm<'_> {
 
     /// An unstarted frame owns its parameters and its linear captures.
     fn entry_unwind_cursor(&mut self, site: Site) -> FrameUnwind {
-        let Some((base, count, body)) = self.frames.last_mut().and_then(|frame| {
+        // A close that never started is not closed again: its argument is cleaned by field.
+        let Some((base, count, body, closing)) = self.frames.last_mut().and_then(|frame| {
+            let closing = matches!(frame.ownership, CallOwnership::Cleanup);
             frame
                 .entry_params
                 .take()
-                .map(|count| (frame.base, count, frame.body))
+                .map(|count| (frame.base, count, frame.body, closing))
         }) else {
             return self.unwind_cursor(site);
         };
@@ -452,12 +456,16 @@ impl Vm<'_> {
             anchor,
             observations,
             vacancies: Vec::new(),
-            drops: parameter_drops(
-                &self.regs[base..base + count],
-                &self.program.body(body).params,
-            ),
+            drops: if closing {
+                Vec::new()
+            } else {
+                parameter_drops(
+                    &self.regs[base..base + count],
+                    &self.program.body(body).params,
+                )
+            },
             next: 0,
-            retiring: None,
+            retiring: closing.then_some(0),
             leaves,
             arg: 0,
         }
@@ -572,11 +580,27 @@ impl Vm<'_> {
         });
         let base = self.frames.last().expect("frame being unwound").base;
         self.retire_vacancies(vacancies, site);
+        self.release_shadowed(base, drop.slot);
         let value = self.take_cleanup_reg(base, drop.slot);
         let mut leaves = owned_plan(value, &self.program.world, &drop.moved, drop.holds_resource);
         leaves.extend(self.retired_leaves());
         self.queue_unwind_leaves(leaves, drop.slot);
         true
+    }
+
+    /// A failure can come before the last use that fills a shadow, so its binding still holds the
+    /// value; it goes in the shadow's place.
+    fn release_shadowed(&mut self, base: usize, shadow: Reg) {
+        let frame = self.frames.last().expect("frame being unwound");
+        let Some(binding) = self.program.body(frame.body).shadowed_by(shadow) else {
+            return;
+        };
+        if frame
+            .persistent_slots
+            .is_none_or(|count| binding as usize >= count)
+        {
+            self.regs[base + binding as usize] = Slot::Uninit;
+        }
     }
 
     fn unwind_retiring_register(&mut self) -> bool {

@@ -2,6 +2,9 @@
 
 use std::path::{Path, PathBuf};
 
+use wizc::compiler_control::{CompilerProfile, CompilerRequest};
+use wizc::package::{self, Version};
+
 mod support;
 
 use support::{copy_tree, text, wzi};
@@ -184,4 +187,80 @@ fn every_load_holds_the_lock_to_the_package_files_and_judges_policy_on_the_sourc
         }
         let _ = std::fs::remove_dir_all(&parent);
     }
+}
+
+/// ADR-0034's rule at the one place that can enforce it: a release is held to the interface of the release before it.
+#[test]
+fn a_mislabelled_version_is_refused_at_publish() {
+    let world = world("versions");
+    let registry = world.parent.join("fresh");
+    let shown = registry.display().to_string();
+    let index = registry.join("index/kit/versions.toml");
+    let release = |version: &str, source: &str| {
+        let dir = world.parent.join(format!("kit-{version}"));
+        std::fs::create_dir_all(dir.join("src")).expect("source");
+        let file = format!("[package]\nname = \"kit\"\nversion = \"{version}\"\n");
+        std::fs::write(dir.join("wzi.toml"), file).expect("package file");
+        std::fs::write(dir.join("src/kit.wzi"), source).expect("module");
+        dir
+    };
+    let publish = |dir: &Path| wzi(dir, &["publish", "--registry", &shown]);
+    let quiet = "pub fn load() -> Int { 1 }\n";
+    let loud = "pub fn load() -> Int uses io {\n    print(\"loaded\")\n    1\n}\n";
+    let more = "pub fn load() -> Int { 1 }\n\npub fn unload() {}\n";
+    for (version, source, refused) in [
+        ("1.2.3", quiet, None),
+        (
+            "1.2.4",
+            loud,
+            Some("error[mislabelled-version]: 1.2.4 over 1.2.3 widens a public clause"),
+        ),
+        ("1.2.4", more, Some("required: a new minor version (1.3.0)")),
+        ("1.3.0", more, None),
+        ("2.0.0", loud, None),
+        ("1.2.5", quiet, None),
+        (
+            "2.0.1",
+            "pub fn load() -> Int { missing() }\n",
+            Some("incomparable-release"),
+        ),
+        ("3.0.0", "pub fn load() -> Int { missing() }\n", None),
+        ("3.0.1", quiet, Some("the base has 1 error diagnostics")),
+    ] {
+        let before = std::fs::read(&index).ok();
+        let output = publish(&release(version, source));
+        let said = text(&output);
+        match refused {
+            None => assert!(output.status.success(), "{version}: {said}"),
+            Some(needle) => {
+                assert!(!output.status.success(), "{version}: {said}");
+                assert!(said.contains(needle), "{version}: {said}");
+                assert_eq!(std::fs::read(&index).ok(), before, "{version}");
+            }
+        }
+    }
+
+    // A yank withdraws a release from new resolutions, not from what the next one is held to.
+    let yanked = wzi(
+        &world.parent,
+        &["yank", "kit", "1.2.5", "--registry", &shown],
+    );
+    assert!(yanked.status.success(), "{}", text(&yanked));
+    let next = release("1.2.6", loud);
+    assert!(text(&publish(&next)).contains("1.2.6 over 1.2.5"));
+    let again = publish(&release("1.2.5", quiet));
+    assert!(
+        text(&again).contains("already published"),
+        "{}",
+        text(&again)
+    );
+
+    // What a publish racing another one holds: a judgment made before 1.2.5 was listed.
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let mut judged = package::judge(&request, &release("1.2.6", quiet), &registry).expect("judged");
+    judged.after.as_mut().expect("a predecessor").version =
+        Version::parse("1.2.3").expect("a version");
+    let error = package::publish_judged(&request, &next, &registry, None, &judged)
+        .expect_err("a stale judgment");
+    assert_eq!(error.code(), "registry-changed", "{error}");
 }

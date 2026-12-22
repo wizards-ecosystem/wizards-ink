@@ -314,6 +314,7 @@ pub fn check_program(
     order: List<Int>,
     demand: Demand,
 ) -> Program {
+    var found = found
     let catalog = catalog(found)
     let known = entail.known(found, solved)
     var declared = Definitions(
@@ -334,6 +335,10 @@ pub fn check_program(
         let module = found.fns[at].module - hosts
         if let (Some(body), Some(unit)) = (found.fns[at].body, units.get(module)) {
             let names = found.fns[at].signature.params.map(fn(param) { param.label })
+            let size = unit.syntax.tree.size[body.index]
+            if !found.types.meter.charge(size * names.len(), 0) {
+                break
+            }
             nonescaping[at] = escape.nonescaping(unit.syntax, body, names)
         }
     }
@@ -353,6 +358,9 @@ pub fn check_program(
     for id in order {
         let index = c.world.consts[id].module - hosts
         let node = constant_node(units, index, c.world.consts[id]) ?? continue
+        if !c.world.types.meter.charge(units[index].outline.items.nodes.len(), 0) {
+            break
+        }
         if entered != Some(index) {
             if let Some(left) = entered {
                 written[left] = kept(c)
@@ -933,7 +941,9 @@ fn finish(c: inout Checker) {
     uninferred(&c)
     let current = c.current ?? return
     let root = current.root
-    let first = root.index - c.s.tree.size[root.index] + 1
+    let rows = c.s.tree.size[root.index]
+    let _ = c.world.types.meter.charge(4 * rows, 128 * rows)
+    let first = root.index - rows + 1
     var body = typed.empty(current.owner, c.module, first, root)
     body.bounds = c.witnesses
     for node in unreached {
@@ -990,11 +1000,13 @@ fn finish(c: inout Checker) {
                 }
             },
         )
-    var rejected = List<(Int, Int)>()
-    for at in first..root.index {
+    // Stage 0 writes down no name, call, closure or iteration slot of a rejected function.
+    var recovered = Set<Int>()
+    var before = root.index
+    for at in (first..root.index).reversed() {
         match view.kind(c.s, NodeId(index: at)) {
             RejectedFunction => {
-                rejected.push((at - c.s.tree.size[at], at))
+                before = min(before, at - c.s.tree.size[at])
                 incomplete = true
             }
             FieldExpr if member_word(c, NodeId(index: at)).is_none() => {
@@ -1002,12 +1014,10 @@ fn finish(c: inout Checker) {
             }
             _ => {}
         }
-    }
-    // Stage 0 writes down no name, call, closure or iteration slot of a rejected function.
-    let recovered =
-        fn(index: Int) {
-            rejected.any(fn((before, last)) { before < index && index <= last })
+        if at > before {
+            recovered.add(at)
         }
+    }
     for binding in c.local_uses {
         if incomplete || binding.used {
             continue
@@ -1080,7 +1090,7 @@ fn finish(c: inout Checker) {
         }
     }
     for (index, found) in c.resolutions.entries {
-        if recovered(index) {
+        if recovered.contains(index) {
             continue
         }
         if let Some(at) = typed.row(body, NodeId(index)) {
@@ -1088,7 +1098,7 @@ fn finish(c: inout Checker) {
         }
     }
     for (index, pending) in c.calls.entries {
-        if recovered(index) {
+        if recovered.contains(index) {
             continue
         }
         let site = NodeId(index)
@@ -1107,7 +1117,7 @@ fn finish(c: inout Checker) {
         }
     }
     for (index, made) in c.closures.entries {
-        if recovered(index) {
+        if recovered.contains(index) {
             continue
         }
         if let Some(at) = typed.row(body, NodeId(index)) {
@@ -1157,7 +1167,7 @@ fn finish(c: inout Checker) {
         }
     }
     for (index, (slot, held)) in c.iterations.entries {
-        if recovered(index) {
+        if recovered.contains(index) {
             continue
         }
         let node = NodeId(index)
@@ -1180,6 +1190,8 @@ fn finish(c: inout Checker) {
             }
         }
     }
+    let closures = c.closures.entries.len()
+    let _ = c.world.types.meter.charge(closures * closures, 0)
     let lending = lending_closures(c, recovered)
     for at in 0..body.types.len() {
         let node = NodeId(index: first + at)
@@ -1228,7 +1240,7 @@ fn finish(c: inout Checker) {
             }
         }
     }
-    c.diagnostics.extend(exclusivity.check(c.s, body))
+    c.diagnostics.extend(exclusivity.check(c.s, body, &c.world.types.meter))
     c.bodies.push(body)
 }
 
@@ -1279,10 +1291,10 @@ fn index_text(kind: typed.IndexKind) -> String {
 }
 
 /// The closures with a non-escaping closure directly inside them, by node, among those written down.
-fn lending_closures(c: Checker, recovered: fn(Int) -> Bool) -> Set<Int> {
+fn lending_closures(c: Checker, recovered: Set<Int>) -> Set<Int> {
     var found = Set<Int>()
     for (inner, made) in c.closures.entries {
-        if made.escaping || recovered(inner) {
+        if made.escaping || recovered.contains(inner) {
             continue
         }
         var parent: Int? = None
@@ -1646,6 +1658,7 @@ fn uninferred(c: inout Checker) {
     var reported = List<(Int, Int)>()
     for typed in c.typed {
         if !typed.pattern && infer.unsolved(c.infer, &c.world.types, typed.ty) {
+            let _ = c.world.types.meter.charge(reported.len(), 0)
             let holds_reported = reported.any(
                 fn(span) {
                     let (start, end) = span
@@ -1964,6 +1977,9 @@ fn infer_expr(
     expected: TypeId?,
     what: String = "this expression",
 ) -> TypeId {
+    if !c.world.types.meter.charge(8, 256) {
+        return c.world.types.failed()
+    }
     if view.kind(c.s, node) == ParenExpr {
         return match view.children(c.s, node).get(0) {
             Some(inner) => infer_expr(&c, inner, expected, what)
@@ -2833,21 +2849,7 @@ fn let_statement(
     assignable: Bool,
 ) -> Bool {
     let target = parts.get(0) ?? return false
-    let annotation = if parts.len() == 3 {
-        let written = parts[1]
-        let ty = lower(&c, written)
-        match c.world.types.kind(ty) {
-            Callable(params, result, _) if view
-                .child(c.s, written, UsesClause)
-                .is_none() => {
-                let row = infer.fresh_row(&c.infer)
-                Some(c.world.types.intern(Callable(params, result, row)))
-            }
-            _ => Some(ty)
-        }
-    } else {
-        None
-    }
+    let annotation = if parts.len() == 3 { Some(lower(&c, parts[1])) } else { None }
     // As stage 0 reads written source: the first expression from the `=` on, or none, failed over
     // the statement. Generated source shares one span, and its value is its last part.
     let after = match view.token_of(c.s, statement, Eq) {
@@ -3789,7 +3791,7 @@ fn unknown_name(c: inout Checker, word: view.Word) -> TypeId {
         Some(help) => help
         None => match enum_with_variant(c, word.text) {
             Some(owner) => ". Did you mean `{owner}.{word.text}`?"
-            None => match suggestion(c, word.text) {
+            None => match suggestion(&c, word.text) {
                 Some(near) => ". Did you mean `{near}`?"
                 None => ""
             }
@@ -3840,7 +3842,11 @@ fn enum_with_variant(c: Checker, written: String) -> String? {
 
 /// The name in reach nearest to `written`, a nearer scope winning at equal distance: locals, the
 /// module's functions and constants, its variants, the prelude's values, then its functions.
-fn suggestion(c: Checker, written: String) -> String? {
+fn suggestion(c: inout Checker, written: String) -> String? {
+    let count = c.locals.names.len() + c.catalog.fns.len() + c.catalog.consts.len()
+    if !c.world.types.meter.charge(count, 0) {
+        return None
+    }
     var ranks = Map<String, Int>()
     for held in c.locals.names {
         offer(&ranks, held, 0)
@@ -3886,6 +3892,9 @@ fn suggestion(c: Checker, written: String) -> String? {
     var best_distance = 0
     var best_rank = 0
     for (name, rank) in offered {
+        if !charge_nearness(&c, name, written) {
+            return None
+        }
         if let Some(distance) = names.nearness(name, written) {
             let nearer =
                 distance < best_distance
@@ -3898,6 +3907,10 @@ fn suggestion(c: Checker, written: String) -> String? {
         }
     }
     best
+}
+
+fn charge_nearness(c: inout Checker, name: String, written: String) -> Bool {
+    c.world.types.meter.charge(name.byte_count() * written.byte_count(), 0)
 }
 
 fn offer(ranks: inout Map<String, Int>, name: String, rank: Int) {
@@ -4554,6 +4567,7 @@ fn field_type(
             }
             let args = c.world.types.items(run)
             let fields = c.world.defs[def].fields
+            let _ = c.world.types.meter.charge(fields.len(), 0)
             for at in 0..fields.len() {
                 if fields[at].name == member.text {
                     put(&c.fields, &c.writes, node.index, at)
@@ -4849,7 +4863,9 @@ fn call_at(
     parts: List<NodeId>,
     expected: TypeId?,
 ) -> TypeId {
-    let callee = parts.get(0) ?? return c.world.types.failed()
+    let written = parts.get(0) ?? return c.world.types.failed()
+    let inner = unwrapped(c.s, written)
+    let callee = if view.kind(c.s, inner) == NameExpr { inner } else { written }
     let args = arguments(&c, view.child(c.s, node, ArgList))
     match view.kind(c.s, callee) {
         FieldExpr => method(&c, node, callee, args, expected)
@@ -4901,7 +4917,7 @@ fn call_at(
             }
             if local(c, word.text).is_some()
                 || c.catalog.consts.contains_key((c.module, word.text)) {
-                let ty = infer_expr(&c, callee, None)
+                let ty = infer_expr(&c, written, None)
                 return call_value(&c, node, ty, args, expected)
             }
             let required = if c.const_mode {
@@ -4947,7 +4963,7 @@ fn call_at(
                 ignored(&c, args)
                 return c.world.types.failed()
             }
-            let ty = infer_expr(&c, callee, None)
+            let ty = infer_expr(&c, written, None)
             call_value(&c, node, ty, args, expected)
         }
         _ => {
@@ -5849,6 +5865,7 @@ fn argument_slot(
     written: Int,
     seen_label: Bool,
 ) -> Int? {
+    let _ = c.world.types.meter.charge(slots.len(), 0)
     let positional = if arg.at < slots.len() { Some(arg.at) } else { None }
     match shape {
         Parameters => {
@@ -6527,6 +6544,9 @@ fn unknown_method(
 }
 
 fn method_suggestion(c: inout Checker, written: String, receiver: TypeId) -> String? {
+    if !c.world.types.meter.charge(c.catalog.fns.len(), 0) {
+        return None
+    }
     let home = home_module(&c, receiver)
     var candidates = Set<String>()
     for ((module, name), ids) in c.catalog.fns {
@@ -6545,6 +6565,9 @@ fn method_suggestion(c: inout Checker, written: String, receiver: TypeId) -> Str
     }
     var best: (Int, String)? = None
     for candidate in candidates.to_list().sorted() {
+        if !charge_nearness(&c, candidate, written) {
+            return None
+        }
         if let Some(distance) = names.nearness(candidate, written) {
             if best.map(fn((old, _)) { distance < old }) != Some(false)
                 && dot_targets(&c, candidate, receiver).len() > 0 {
@@ -6570,7 +6593,8 @@ fn held_function(
     let fields = c.world.defs[def].fields
     for at in 0..fields.len() {
         if fields[at].name == member {
-            let ty = c.world.types.instantiate(fields[at].ty, args)
+            let declared = c.world.types.instantiate(fields[at].ty, args)
+            let ty = shallow(&c, declared)
             return match c.world.types.kind(ty) {
                 Callable(_, _, _) => Some((def, at, ty))
                 _ => None
@@ -7178,6 +7202,9 @@ fn home_module(c: inout Checker, ty: TypeId) -> Int? {
 fn viable(c: inout Checker, targets: List<Target>, receiver: TypeId) -> List<Target> {
     var found = List<Target>()
     for target in targets {
+        if !c.world.types.meter.charge(16, 64) {
+            break
+        }
         let before = mark(c)
         let (slots, _, _) = signature(&c, target)
         if let Some(first) = slots.get(0) {
@@ -7327,11 +7354,22 @@ fn lower(c: inout Checker, node: NodeId) -> TypeId {
     let generics = world.Generics(names: c.generics, bounds: c.bounds, witnesses: [])
     let reading = declare.Reading(module: c.module, generics, now: Some(c.known.traits))
     var postponed = List<declare.Check>()
-    declare.lower_written(&c.world, c.s, node, reading, &c.diagnostics, &postponed)
+    let ty = declare.lower_written(
+        &c.world,
+        c.s,
+        node,
+        reading,
+        &c.diagnostics,
+        &postponed,
+    )
+    infer.numbered(&c.infer, &c.world.types, ty)
 }
 
 /// Binds a pattern against the type of what it matches, writing down every pattern node.
 fn bind_pattern(c: inout Checker, node: NodeId, ty: TypeId) {
+    if !c.world.types.meter.charge(8, 128) {
+        return
+    }
     let parts = view.children(c.s, node)
     // A pattern has no one-element tuple: a refused `(p)` is `p`.
     if view.kind(c.s, node) == TuplePat && parts.len() == 1 {
@@ -7968,6 +8006,7 @@ fn field_patterns(
             mark_names(&c, inner)
             continue
         }
+        let _ = c.world.types.meter.charge(fields.len() + slots.len(), 0)
         var index: Int? = None
         for at in 0..fields.len() {
             let (name, _) = fields[at]

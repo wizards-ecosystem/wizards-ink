@@ -24,8 +24,8 @@ use crate::code::{
 };
 use crate::types::Context;
 use crate::verify;
-use borrows::{CallBorrows, borrow_call_arguments, borrow_projection_bases, plan_owned_registers};
-use liveness::{body_flows, plan_flows, root_local, solve_liveness};
+use borrows::{CallBorrows, borrow_call_arguments, borrow_projection_bases};
+use liveness::{PlanOwned, body_flows, plan_flows, plan_named, root_local, solve_liveness};
 use releases::insert_releases;
 use scalars::propagate_scalars;
 
@@ -183,7 +183,8 @@ struct RetainedRegisters<'body> {
     /// A binding a shadow keeps to its block's end leaves its register only by `Release`,
     /// whose run-time test fills the shadow ([ADR-0209]).
     shadows: &'body [Reg],
-    /// A binding held to its block's end leaves its register only by its `Cleanup` or `Release`.
+    /// A binding held to its block's end leaves its register only by its `Cleanup` or `Release`; a
+    /// temporary a `Cleanup` ends is read by it, so liveness keeps it until then.
     cleanup_slots: Vec<Reg>,
     borrowed_roots: Vec<Reg>,
     borrowed_values: Vec<Vec<Root>>,
@@ -453,7 +454,7 @@ pub fn strengthen_inout_seating(
     let registers = body.registers as usize;
     let (live_in, _) = solve_liveness(&body.code, &body_flows(body, program.tables()), registers);
     let loans = loans_at_calls(program, body, &live_in);
-    let plan_held = plan_owned_registers(program.tables(), body);
+    let plan_held = PlanOwned::of(body, program.tables(), &plan_named(body, program.tables()));
     let mut replacements = Vec::new();
     OwnershipFlow::new(program, body).walk(program, body, |pc, classes| {
         let Op::Call(_, _, _, _, writebacks) = body.code[pc] else {
@@ -468,7 +469,7 @@ pub fn strengthen_inout_seating(
             let held = match root {
                 Root::Local(reg) => {
                     body.cells.contains(&reg)
-                        || (!classes[reg as usize].is_linear() && plan_held.contains(&reg))
+                        || (!classes[reg as usize].is_linear() && plan_held.before(pc, reg))
                 }
                 Root::Capture(_) => true,
             };
@@ -502,22 +503,40 @@ pub fn strengthen_inout_seating(
     }
 }
 
-/// A by-value argument may be lent when the callee only reads it; a parameter the callee's
-/// cleanup releases, one held to its return ([ADR-0209]), owns its argument.
+/// A by-value argument may be lent when the callee only reads it; a parameter the callee moves
+/// out of, or one its cleanup releases at its return ([ADR-0209]), owns its argument.
 pub(crate) fn borrowable_params(bodies: &[Body], tables: Tables<'_>) -> Vec<Vec<bool>> {
     bodies
         .iter()
         .map(|body| {
-            let cleaned = cleaned_slots(body, tables);
+            let owned = consumed_slots(body, tables);
             body.params
                 .iter()
                 .enumerate()
                 .map(|(reg, param)| {
                     !param.ownership.is_linear()
                         && param.mode == ParamMode::ByValue
-                        && !cleaned.contains(&(reg as Reg))
+                        && !owned.contains(&(reg as Reg))
                 })
                 .collect()
+        })
+        .collect()
+}
+
+/// The registers a body's cleanup releases or its code moves a value or a part out of.
+fn consumed_slots(body: &Body, tables: Tables<'_>) -> Vec<Reg> {
+    body.code
+        .iter()
+        .flat_map(|op| {
+            let cleanup = matches!(op, Op::Cleanup(..));
+            op.effects(tables)
+                .accesses
+                .into_iter()
+                .filter(move |(_, access)| {
+                    matches!(access, Access::Take(_) | Access::Update(_))
+                        || cleanup && access.reads()
+                })
+                .map(|(reg, _)| reg)
         })
         .collect()
 }
@@ -542,7 +561,7 @@ fn optimize_body(
     borrowable: &[Vec<bool>],
     movable_inouts: &[Reg],
 ) {
-    let unwound = plan_owned_registers(tables, body);
+    let owned = PlanOwned::of(body, tables, &plan_named(body, tables));
     let flows = body_flows(body, tables);
     let (_, live_out) = solve_liveness(&body.code, &flows, body.registers as usize);
     borrow_call_arguments(
@@ -555,7 +574,7 @@ fn optimize_body(
             fns,
             dictionary_calls,
             borrowable,
-            owned: &unwound,
+            owned: &owned,
         },
     );
     let planned = plan_flows(body, tables);
@@ -566,11 +585,11 @@ fn optimize_body(
         &planned,
         &plan_live_out,
         movable_inouts,
-        &unwound,
+        &owned,
     );
     // The rewrites preserve liveness: a moving load's added definition is also a use.
-    borrow_projection_bases(body, tables, &live_out, &unwound);
-    insert_releases(body, tables, &unwound);
+    borrow_projection_bases(body, tables, &live_out, &owned);
+    insert_releases(body, tables);
 }
 
 /// Scalar copy propagation over every body, after ownership insertion.
@@ -631,13 +650,16 @@ fn strengthen_copies(
     flows: &[liveness::Flow],
     live_out: &[Vec<bool>],
     movable_inouts: &[Reg],
-    unwound: &[Reg],
+    owned: &PlanOwned,
 ) {
     let retained = RetainedRegisters {
         params: body.param_count(),
         cells: &body.cells,
         shadows: &body.shadows,
-        cleanup_slots: cleaned_slots(body, tables),
+        cleanup_slots: cleaned_slots(body, tables)
+            .into_iter()
+            .filter(|&reg| reg < body.shadow_end)
+            .collect(),
         // A callee's borrowed parameter reads the root while the borrow is live.
         borrowed_roots: borrowed_roots(&body.code).collect(),
         borrowed_values: borrowed_values(&body.code, body.registers as usize),
@@ -648,7 +670,7 @@ fn strengthen_copies(
         .filter(|&reg| {
             body.params.get(reg as usize).is_some_and(|param| {
                 param.mode == ParamMode::Inout && param.ownership == OwnershipClass::Counted
-            }) && !unwound.contains(&reg)
+            }) && !owned.names(reg)
                 && retained.unretained(reg)
         })
         .map(|reg| (reg, must_replace(body, flows, reg)))
