@@ -1,37 +1,34 @@
 package main
 
-import "fmt"
+import (
+	"bufio"
+	"fmt"
+	"log"
+	"os"
+	"strings"
+)
 
-type Position struct{ X, Y int }
-
-func (p Position) Step(move rune) Position {
-	switch move {
-	case 'U':
-		p.Y++
-	case 'D':
-		p.Y--
-	case 'L':
-		p.X--
-	case 'R':
-		p.X++
-	}
-	return p
-}
+type Date struct{ Month, Day int }
 
 func main() {
-	var moves string
-	fmt.Scanln(&moves)
-	var at Position
-	visits := map[Position]int{at: 1}
-	order := []Position{at}
-	for _, move := range moves {
-		at = at.Step(move)
-		if visits[at] == 0 {
-			order = append(order, at)
+	people := map[Date][]string{}
+	var order []Date
+	lines := bufio.NewScanner(os.Stdin)
+	for lines.Scan() {
+		var name string
+		var date Date
+		if _, err := fmt.Sscanf(lines.Text(), "%s %d-%d", &name, &date.Month, &date.Day); err != nil {
+			log.Fatal(err)
 		}
-		visits[at]++
+		if people[date] == nil {
+			order = append(order, date)
+		}
+		people[date] = append(people[date], name)
 	}
-	for _, position := range order {
-		fmt.Printf("%d,%d: %d\n", position.X, position.Y, visits[position])
+	if err := lines.Err(); err != nil {
+		log.Fatal(err)
+	}
+	for _, date := range order {
+		fmt.Printf("%d-%d: %s\n", date.Month, date.Day, strings.Join(people[date], ", "))
 	}
 }

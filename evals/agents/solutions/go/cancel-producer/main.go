@@ -6,30 +6,31 @@ import (
 	"sync"
 )
 
-func naturals(ctx context.Context, out chan<- int) {
-	for n := 1; ; n++ {
+func readForever(ctx context.Context, out chan<- int) {
+	defer fmt.Println("probe released")
+	for reading := 12; ; reading += 3 {
 		select {
-		case out <- n:
+		case out <- reading:
 		case <-ctx.Done():
 			return
 		}
 	}
 }
 
-func sumFirst(count int) int {
+func firstAbove(limit int) int {
 	ctx, cancel := context.WithCancel(context.Background())
-	numbers := make(chan int, 4)
-	var producer sync.WaitGroup
-	producer.Go(func() { naturals(ctx, numbers) })
-	total := 0
-	for range count {
-		total += <-numbers
+	readings := make(chan int, 2)
+	var probe sync.WaitGroup
+	probe.Go(func() { readForever(ctx, readings) })
+	reading := <-readings
+	for reading <= limit {
+		reading = <-readings
 	}
 	cancel()
-	producer.Wait()
-	return total
+	probe.Wait()
+	return reading
 }
 
 func main() {
-	fmt.Printf("sum of first 10: %d\n", sumFirst(10))
+	fmt.Printf("first above 40: %d\n", firstAbove(40))
 }

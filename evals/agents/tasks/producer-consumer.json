@@ -1,4 +1,4 @@
 {
-  "prompt": "Write a program with two concurrent tasks that cooperate. One produces the whole numbers 1 to 10 and hands them over one at a time through a channel that buffers at most four numbers; the other receives them as they arrive and adds them up. Both must finish on their own: the consumer stops because the producer is done, nothing is left running and nothing panics. Print `sum of first 10: 55`. Put the program in `{file}`.{checked}",
-  "stdout": "sum of first 10: 55\n"
+  "prompt": "Two turnstiles let visitors in at the same time, each in its own concurrent task: the north one lets in groups of 3, 5 and 2, the south one groups of 4, 1, 6 and 7. Each hands every group, with the name of its turnstile, to one counting task through a single channel that buffers at most two groups. The counting task receives while the turnstiles are still sending, and stops because both are done; nothing is left running and nothing panics. Print `north 10 in 3 groups, south 18 in 4 groups`. Put the program in `{file}`.{checked}",
+  "stdout": "north 10 in 3 groups, south 18 in 4 groups\n"
 }

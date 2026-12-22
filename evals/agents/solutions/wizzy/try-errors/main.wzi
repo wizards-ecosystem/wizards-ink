@@ -1,37 +1,44 @@
 import std.io
 
-enum SumError {
-    BadNumber(line: Int, text: String)
+enum LogError {
+    BadDuration(line: Int, text: String)
 }
 
-fn parse_line(number: Int, text: String) -> Result<Int, SumError> {
-    match text.trim().parse_int() {
-        Ok(value) => Ok(value)
-        Err(_) => Err(BadNumber(line: number, text: text))
+fn seconds(text: String) -> Int? {
+    let parts = text.split(":")
+    if parts.len() != 2 || parts[1].len() != 2 {
+        return None
+    }
+    match (parts[0].parse_int(), parts[1].parse_int()) {
+        (Ok(m), Ok(s)) if m >= 0 && 0 <= s < 60 => Some(m * 60 + s)
+        _ => None
     }
 }
 
-fn sum_lines(lines: List<String>) -> Result<Int, SumError> {
-    var total = 0
+fn parse_line(number: Int, text: String) -> Result<Int, LogError> {
+    let found = seconds(text) ?? return Err(BadDuration(line: number, text: text))
+    Ok(found)
+}
+
+fn total(lines: List<String>) -> Result<Int, LogError> {
+    var sum = 0
     for i in 0..lines.len() {
-        total += try parse_line(i + 1, lines[i])
+        sum += try parse_line(i + 1, lines[i])
     }
-    Ok(total)
+    Ok(sum)
 }
 
-fn main() uses io, proc {
+fn main() -> Result<(), Utf8Error> uses io, proc {
     var lines: List<String> = []
-    loop {
-        match io.read_line() {
-            Ok(Some(line)) => lines.push(line)
-            _ => break
-        }
+    while let Some(line) = try io.read_line() {
+        lines.push(line)
     }
-    match sum_lines(lines) {
-        Ok(total) => print("sum: {total}")
-        Err(BadNumber(line, text)) => {
-            print("line {line}: not a number: {text}")
+    match total(lines) {
+        Ok(sum) => print("total: {sum} seconds")
+        Err(BadDuration(line, text)) => {
+            print("line {line}: bad duration: {text}")
             exit(1)
         }
     }
+    Ok(())
 }

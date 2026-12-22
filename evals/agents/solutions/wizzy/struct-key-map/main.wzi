@@ -1,34 +1,26 @@
 import std.io
 
-struct Cell {
-    x: Int
-    y: Int
+struct Date {
+    month: Int
+    day: Int
 }
 
-fn step(at: Cell, move: String) -> Cell {
-    match move {
-        "U" => Cell(x: at.x, y: at.y + 1)
-        "D" => Cell(x: at.x, y: at.y - 1)
-        "L" => Cell(x: at.x - 1, y: at.y)
-        "R" => Cell(x: at.x + 1, y: at.y)
-        _ => at
-    }
+fn parse(text: String) -> Date {
+    let parts = text.split("-")
+    Date(month: parts[0].parse_int().unwrap(), day: parts[1].parse_int().unwrap())
 }
 
-fn main() uses io {
-    let line = match io.read_line() {
-        Ok(Some(line)) => line
-        _ => ""
+fn main() -> Result<(), Utf8Error> uses io {
+    var people = Map<Date, List<String>>()
+    while let Some(line) = try io.read_line() {
+        let fields = line.split(" ")
+        let date = parse(fields[1])
+        var names = people[date] ?? []
+        names.push(fields[0])
+        people[date] = names
     }
-    let moves = line.trim().chars()
-    var at = Cell(x: 0, y: 0)
-    var visits = Map<Cell, Int>()
-    visits[at] = 1
-    for move in moves {
-        at = step(at, "{move}")
-        visits[at] = (visits[at] ?? 0) + 1
+    for (date, names) in people {
+        print("{date.month}-{date.day}: {names.join(", ")}")
     }
-    for (cell, count) in visits {
-        print("{cell.x},{cell.y}: {count}")
-    }
+    Ok(())
 }

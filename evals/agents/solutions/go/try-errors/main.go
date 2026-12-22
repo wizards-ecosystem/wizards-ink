@@ -4,44 +4,54 @@ import (
 	"bufio"
 	"fmt"
 	"os"
+	"regexp"
 	"strconv"
-	"strings"
 )
 
-type NotANumber struct {
+var duration = regexp.MustCompile(`^(\d+):([0-5]\d)$`)
+
+type BadDuration struct {
 	Line int
 	Text string
 }
 
-func (e NotANumber) Error() string {
-	return fmt.Sprintf("line %d: not a number: %s", e.Line, e.Text)
+func (e BadDuration) Error() string {
+	return fmt.Sprintf("line %d: bad duration: %s", e.Line, e.Text)
 }
 
 func parseLine(number int, text string) (int, error) {
-	value, err := strconv.Atoi(strings.TrimSpace(text))
-	if err != nil {
-		return 0, NotANumber{number, text}
+	parts := duration.FindStringSubmatch(text)
+	if parts == nil {
+		return 0, BadDuration{number, text}
 	}
-	return value, nil
+	minutes, err := strconv.Atoi(parts[1])
+	if err != nil {
+		return 0, BadDuration{number, text}
+	}
+	seconds, err := strconv.Atoi(parts[2])
+	if err != nil {
+		return 0, BadDuration{number, text}
+	}
+	return minutes*60 + seconds, nil
 }
 
-func sumLines(lines *bufio.Scanner) (int, error) {
-	total := 0
+func total(lines *bufio.Scanner) (int, error) {
+	sum := 0
 	for number := 1; lines.Scan(); number++ {
-		value, err := parseLine(number, lines.Text())
+		seconds, err := parseLine(number, lines.Text())
 		if err != nil {
 			return 0, err
 		}
-		total += value
+		sum += seconds
 	}
-	return total, lines.Err()
+	return sum, lines.Err()
 }
 
 func main() {
-	total, err := sumLines(bufio.NewScanner(os.Stdin))
+	sum, err := total(bufio.NewScanner(os.Stdin))
 	if err != nil {
 		fmt.Println(err)
 		os.Exit(1)
 	}
-	fmt.Printf("sum: %d\n", total)
+	fmt.Printf("total: %d seconds\n", sum)
 }

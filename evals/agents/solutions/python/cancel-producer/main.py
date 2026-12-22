@@ -3,21 +3,23 @@ from contextlib import suppress
 from itertools import count
 
 
-async def naturals(out: asyncio.Queue[int]) -> None:
-    for n in count(1):
-        await out.put(n)
+async def read_forever(out: asyncio.Queue[int]) -> None:
+    try:
+        for reading in count(12, 3):
+            await out.put(reading)
+    finally:
+        print("probe released")
 
 
-async def sum_first(wanted: int) -> int:
-    numbers: asyncio.Queue[int] = asyncio.Queue(maxsize=4)
-    producer = asyncio.create_task(naturals(numbers))
-    total = 0
-    for _ in range(wanted):
-        total += await numbers.get()
-    producer.cancel()
+async def first_above(limit: int) -> int:
+    readings: asyncio.Queue[int] = asyncio.Queue(maxsize=2)
+    probe = asyncio.create_task(read_forever(readings))
+    while (reading := await readings.get()) <= limit:
+        pass
+    probe.cancel()
     with suppress(asyncio.CancelledError):
-        await producer
-    return total
+        await probe
+    return reading
 
 
-print(f"sum of first 10: {asyncio.run(sum_first(10))}")
+print(f"first above 40: {asyncio.run(first_above(40))}")

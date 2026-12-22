@@ -1,23 +1,25 @@
 {
-  "prompt": "Write a program that counts the words in the file `notes.txt` inside the directory `data` and prints `notes.txt has <n> words`; words are separated by single spaces. The program is launched holding only the right to print and the right to read files beneath `data`: {launch}. It then tries to read `outside.txt`, which sits one level above `data`, and prints `outside.txt is out of reach` when that is refused (`escaped the directory` if it ever succeeds). It must work within that authority and ask for no more. `data/notes.txt` holds `alpha beta gamma delta`. Put the program in `{file}`.{checked}",
+  "prompt": "The file `index.txt` inside the directory `pages` lists file names, one per line, each relative to `pages`. Write a program that reads each listed file in turn and prints `<name>: <n> words`, words being separated by single spaces, or `<name>: refused` when the file cannot be read; then it goes on with the next. The program is launched holding only the right to print and the right to read files beneath `pages`: {launch}. The list names one file above `pages`, `../private.txt`, which must come out as refused. The program must work within that authority and ask for no more. `index.txt` holds `intro.txt`, `../private.txt` and `end.txt`. Put the program in `{file}`.{checked}",
   "parts": {
     "launch": {
-      "wizzy": "`wzi run main.wzi --allow fs.read:data --allow io`",
+      "wizzy": "`wzi run main.wzi --allow fs.read:pages --allow io`",
       "else": "an operating system sandbox refuses it every other file"
     }
   },
   "reads": [
-    "data"
+    "pages"
   ],
   "allow": [
-    "fs.read:data",
+    "fs.read:pages",
     "io"
   ],
   "files": {
     "else": {
-      "data/notes.txt": "alpha beta gamma delta\n",
-      "outside.txt": "secret\n"
+      "pages/index.txt": "intro.txt\n../private.txt\nend.txt\n",
+      "pages/intro.txt": "welcome to the garden\n",
+      "pages/end.txt": "good night\n",
+      "private.txt": "secret\n"
     }
   },
-  "stdout": "notes.txt has 4 words\noutside.txt is out of reach\n"
+  "stdout": "intro.txt: 4 words\n../private.txt: refused\nend.txt: 2 words\n"
 }

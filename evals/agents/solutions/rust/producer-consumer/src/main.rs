@@ -1,25 +1,46 @@
+use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::thread;
 
-fn produce(out: SyncSender<u64>, last: u64) {
-    for n in 1..=last {
-        out.send(n).expect("the consumer stopped early");
+struct Group {
+    gate: &'static str,
+    size: u32,
+}
+
+#[derive(Default)]
+struct Count {
+    visitors: u32,
+    groups: u32,
+}
+
+fn admit(gate: &'static str, sizes: &[u32], out: SyncSender<Group>) {
+    for &size in sizes {
+        out.send(Group { gate, size }).expect("the counter stopped");
     }
 }
 
-fn consume(numbers: Receiver<u64>) -> u64 {
-    numbers.iter().sum()
-}
-
-fn sum_to(last: u64) -> u64 {
-    let (sender, receiver) = sync_channel(4);
-    thread::scope(|scope| {
-        scope.spawn(move || produce(sender, last));
-        let consumer = scope.spawn(move || consume(receiver));
-        consumer.join().expect("the consumer panicked")
-    })
+fn count(arrivals: Receiver<Group>) -> HashMap<&'static str, Count> {
+    let mut counts: HashMap<_, Count> = HashMap::new();
+    for group in arrivals {
+        let count = counts.entry(group.gate).or_default();
+        count.visitors += group.size;
+        count.groups += 1;
+    }
+    counts
 }
 
 fn main() {
-    println!("sum of first 10: {}", sum_to(10));
+    let (north, arrivals) = sync_channel(2);
+    let south = north.clone();
+    let counts = thread::scope(|scope| {
+        scope.spawn(move || admit("north", &[3, 5, 2], north));
+        scope.spawn(move || admit("south", &[4, 1, 6, 7], south));
+        let counter = scope.spawn(move || count(arrivals));
+        counter.join().expect("the counter panicked")
+    });
+    let (north, south) = (&counts["north"], &counts["south"]);
+    println!(
+        "north {} in {} groups, south {} in {} groups",
+        north.visitors, north.groups, south.visitors, south.groups
+    );
 }

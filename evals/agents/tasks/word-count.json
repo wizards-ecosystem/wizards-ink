@@ -1,5 +1,0 @@
-{
-  "prompt": "Write a program that reads text from standard input until it ends and counts how often each word occurs. Words are separated by single spaces; ignore case, so `The` and `the` are the same word. Print one line per distinct word, `<word> <count>`, the most frequent first and, among words with equal counts, alphabetically. Put the program in `{file}`.{checked}",
-  "stdin": "the cat a the\nThe cat sat\n",
-  "stdout": "the 3\ncat 2\na 1\nsat 1\n"
-}

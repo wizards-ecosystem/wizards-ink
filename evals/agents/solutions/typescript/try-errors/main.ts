@@ -1,26 +1,27 @@
 import { readFileSync } from "node:fs";
 
-class NotANumber extends Error {
+class BadDuration extends Error {
   constructor(line: number, text: string) {
-    super(`line ${line}: not a number: ${text}`);
+    super(`line ${line}: bad duration: ${text}`);
   }
 }
 
 function parseLine(number: number, text: string): number {
-  if (!/^[+-]?\d+$/.test(text.trim())) throw new NotANumber(number, text);
-  return Number(text);
+  const match = /^(\d+):([0-5]\d)$/.exec(text);
+  if (match === null) throw new BadDuration(number, text);
+  return Number(match[1]) * 60 + Number(match[2]);
 }
 
-function sumLines(lines: string[]): number {
-  return lines.reduce((total, text, index) => total + parseLine(index + 1, text), 0);
+function total(lines: string[]): number {
+  return lines.reduce((sum, text, index) => sum + parseLine(index + 1, text), 0);
 }
 
 function main(): void {
   const input = readFileSync(0, "utf8").replace(/\n$/, "");
   try {
-    console.log(`sum: ${sumLines(input === "" ? [] : input.split("\n"))}`);
+    console.log(`total: ${total(input === "" ? [] : input.split("\n"))} seconds`);
   } catch (error) {
-    if (!(error instanceof NotANumber)) throw error;
+    if (!(error instanceof BadDuration)) throw error;
     console.log(error.message);
     process.exitCode = 1;
   }

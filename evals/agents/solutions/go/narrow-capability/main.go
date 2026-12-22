@@ -8,20 +8,23 @@ import (
 )
 
 func main() {
-	data, err := os.OpenRoot("data")
+	pages, err := os.OpenRoot("pages")
 	if err != nil {
 		log.Fatal(err)
 	}
-	defer data.Close()
-	notes, err := data.ReadFile("notes.txt")
+	defer pages.Close()
+	index, err := pages.ReadFile("index.txt")
 	if err != nil {
 		log.Fatal(err)
 	}
-	words := strings.Split(strings.TrimSpace(string(notes)), " ")
-	fmt.Printf("notes.txt has %d words\n", len(words))
-	if _, err := data.ReadFile("../outside.txt"); err != nil {
-		fmt.Println("outside.txt is out of reach")
-	} else {
-		fmt.Println("escaped the directory")
+	for name := range strings.Lines(string(index)) {
+		name = strings.TrimSpace(name)
+		text, err := pages.ReadFile(name)
+		if err != nil {
+			fmt.Printf("%s: refused\n", name)
+			continue
+		}
+		words := strings.Split(strings.TrimSpace(string(text)), " ")
+		fmt.Printf("%s: %d words\n", name, len(words))
 	}
 }

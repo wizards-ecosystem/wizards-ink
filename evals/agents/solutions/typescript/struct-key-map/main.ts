@@ -1,30 +1,21 @@
 import { readFileSync } from "node:fs";
 
-type Position = { x: number; y: number };
+type Birthday = { month: number; day: number };
 
-const key = ({ x, y }: Position): string => `${x},${y}`;
+const key = ({ month, day }: Birthday): string => `${month}-${day}`;
 
-function step({ x, y }: Position, move: string): Position {
-  switch (move) {
-    case "U":
-      return { x, y: y + 1 };
-    case "D":
-      return { x, y: y - 1 };
-    case "L":
-      return { x: x - 1, y };
-    case "R":
-      return { x: x + 1, y };
-    default:
-      throw new Error(`unknown move ${move}`);
-  }
+function parse(line: string): { name: string; birthday: Birthday } {
+  const [, name, month, day] = /^(\S+) (\d+)-(\d+)$/.exec(line) ?? [];
+  if (name === undefined) throw new Error(`not a birthday: ${line}`);
+  return { name, birthday: { month: Number(month), day: Number(day) } };
 }
 
-let at: Position = { x: 0, y: 0 };
-const visits = new Map([[key(at), 1]]);
-for (const move of readFileSync(0, "utf8").trim()) {
-  at = step(at, move);
-  visits.set(key(at), (visits.get(key(at)) ?? 0) + 1);
+const people = new Map<string, string[]>();
+for (const line of readFileSync(0, "utf8").trim().split("\n")) {
+  const { name, birthday } = parse(line);
+  const names = people.get(key(birthday)) ?? [];
+  people.set(key(birthday), [...names, name]);
 }
-for (const [position, count] of visits) {
-  console.log(`${position}: ${count}`);
+for (const [birthday, names] of people) {
+  console.log(`${birthday}: ${names.join(", ")}`);
 }

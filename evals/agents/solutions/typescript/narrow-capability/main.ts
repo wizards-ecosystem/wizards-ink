@@ -1,15 +1,11 @@
 import { readFileSync } from "node:fs";
 
-const words = readFileSync("data/notes.txt", "utf8").trim().split(" ");
-console.log(`notes.txt has ${words.length} words`);
+const read = (name: string): string => readFileSync(`pages/${name}`, "utf8").trim();
 
-function readable(path: string): boolean {
+for (const name of read("index.txt").split("\n")) {
   try {
-    readFileSync(path);
-    return true;
+    console.log(`${name}: ${read(name).split(" ").length} words`);
   } catch {
-    return false;
+    console.log(`${name}: refused`);
   }
 }
-
-console.log(readable("data/../outside.txt") ? "escaped the directory" : "outside.txt is out of reach");

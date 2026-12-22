@@ -1,43 +1,41 @@
-class ConnectionError extends Error {}
+class Short extends Error {}
 
-class Connection implements Disposable {
+class Transaction implements Disposable {
   readonly name: string;
-  readonly #sent: string[] = [];
+  balance: number;
+  complete = false;
 
-  constructor(name: string) {
-    if (name === "") throw new ConnectionError("no name");
+  constructor(name: string, balance: number) {
     this.name = name;
-    console.log(`opened ${name}`);
+    this.balance = balance;
+    console.log(`begin ${name}`);
   }
 
-  get count(): number {
-    return this.#sent.length;
-  }
-
-  send(message: string): void {
-    if (message === "") throw new ConnectionError(`empty message on ${this.name}`);
-    this.#sent.push(message);
+  apply(amount: number): void {
+    if (this.balance + amount < 0) throw new Short(`short by ${-(this.balance + amount)}`);
+    this.balance += amount;
   }
 
   [Symbol.dispose](): void {
-    console.log(`closed ${this.name} after ${this.count} messages`);
+    console.log(this.complete ? `commit ${this.name} at ${this.balance}` : `rollback ${this.name}`);
   }
 }
 
-function session(name: string, messages: string[]): number {
-  using connection = new Connection(name);
-  for (const message of messages) connection.send(message);
-  return connection.count;
+function transfer(name: string, balance: number, amounts: number[]): number {
+  using transaction = new Transaction(name, balance);
+  for (const amount of amounts) transaction.apply(amount);
+  transaction.complete = true;
+  return transaction.balance;
 }
 
-function report(name: string, messages: string[]): void {
+let balance = 100;
+for (const [name, amounts] of [["rent", [-30, 20]], ["trip", [-60, -50, 40]]] as const) {
   try {
-    console.log(`${name} sent ${session(name, messages)}`);
+    balance = transfer(name, balance, [...amounts]);
+    console.log(`${name} left ${balance}`);
   } catch (error) {
-    if (!(error instanceof ConnectionError)) throw error;
+    if (!(error instanceof Short)) throw error;
     console.log(`${name} failed: ${error.message}`);
   }
 }
-
-report("good", ["hi", "there"]);
-report("bad", ["hi", "", "never"]);
+console.log(`balance ${balance}`);

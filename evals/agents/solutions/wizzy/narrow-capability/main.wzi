@@ -1,17 +1,13 @@
 import std.fs
 
-fn word_count(dir: fs.Dir, name: String) -> Result<Int, fs.Error> uses fs.read {
-    let text = try dir.read_text(name)
-    Ok(text.trim().split(" ").len())
-}
-
 fn main(caps: Caps) -> Result<(), fs.Error> uses fs.read, io {
-    let data = try fs.read_only(caps, "data")
-    let n = try word_count(data, "notes.txt")
-    print("notes.txt has {n} words")
-    match data.read_text("../outside.txt") {
-        Ok(_) => print("escaped the directory")
-        Err(_) => print("outside.txt is out of reach")
+    let pages = try fs.read_only(caps, "pages")
+    let index = try pages.read_text("index.txt")
+    for name in index.trim().split("\n") {
+        match pages.read_text(name) {
+            Ok(text) => print("{name}: {text.trim().split(" ").len()} words")
+            Err(_) => print("{name}: refused")
+        }
     }
     Ok(())
 }

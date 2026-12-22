@@ -1,47 +1,46 @@
-from collections.abc import Iterator
-from contextlib import contextmanager
+from types import TracebackType
 
 
-class ConnectionFailure(Exception):
+class Short(Exception):
     pass
 
 
-class Connection:
-    def __init__(self, name: str) -> None:
+class Transaction:
+    def __init__(self, name: str, balance: int) -> None:
         self.name = name
-        self.sent: list[str] = []
+        self.balance = balance
 
-    def send(self, message: str) -> None:
-        if not message:
-            raise ConnectionFailure(f"empty message on {self.name}")
-        self.sent.append(message)
+    def __enter__(self) -> "Transaction":
+        print(f"begin {self.name}")
+        return self
 
+    def __exit__(
+        self, kind: type[BaseException] | None, error: BaseException | None, trace: TracebackType | None
+    ) -> None:
+        print(f"commit {self.name} at {self.balance}" if error is None else f"rollback {self.name}")
 
-@contextmanager
-def connect(name: str) -> Iterator[Connection]:
-    if not name:
-        raise ConnectionFailure("no name")
-    print(f"opened {name}")
-    connection = Connection(name)
-    try:
-        yield connection
-    finally:
-        print(f"closed {name} after {len(connection.sent)} messages")
+    def apply(self, amount: int) -> None:
+        if self.balance + amount < 0:
+            raise Short(f"short by {-(self.balance + amount)}")
+        self.balance += amount
 
 
-def session(name: str, messages: list[str]) -> int:
-    with connect(name) as connection:
-        for message in messages:
-            connection.send(message)
-        return len(connection.sent)
+def transfer(name: str, balance: int, amounts: list[int]) -> int:
+    with Transaction(name, balance) as transaction:
+        for amount in amounts:
+            transaction.apply(amount)
+    return transaction.balance
 
 
 def main() -> None:
-    for name, messages in (("good", ["hi", "there"]), ("bad", ["hi", "", "never"])):
+    balance = 100
+    for name, amounts in (("rent", [-30, 20]), ("trip", [-60, -50, 40])):
         try:
-            print(f"{name} sent {session(name, messages)}")
-        except ConnectionFailure as error:
+            balance = transfer(name, balance, amounts)
+            print(f"{name} left {balance}")
+        except Short as error:
             print(f"{name} failed: {error}")
+    print(f"balance {balance}")
 
 
 if __name__ == "__main__":

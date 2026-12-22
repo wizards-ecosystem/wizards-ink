@@ -1,51 +1,58 @@
-struct Connection {
+struct Transaction {
     name: String,
-    sent: Vec<String>,
+    balance: i64,
+    complete: bool,
 }
 
-impl Connection {
-    fn open(name: &str) -> Result<Self, String> {
-        if name.is_empty() {
-            return Err("no name".to_string());
-        }
-        println!("opened {name}");
-        Ok(Connection {
+impl Transaction {
+    fn begin(name: &str, balance: i64) -> Self {
+        println!("begin {name}");
+        Transaction {
             name: name.to_string(),
-            sent: Vec::new(),
-        })
+            balance,
+            complete: false,
+        }
     }
 
-    fn send(&mut self, message: &str) -> Result<(), String> {
-        if message.is_empty() {
-            return Err(format!("empty message on {}", self.name));
+    fn apply(&mut self, amount: i64) -> Result<(), String> {
+        let balance = self.balance + amount;
+        if balance < 0 {
+            return Err(format!("short by {}", -balance));
         }
-        self.sent.push(message.to_string());
+        self.balance = balance;
         Ok(())
     }
 }
 
-impl Drop for Connection {
+impl Drop for Transaction {
     fn drop(&mut self) {
-        println!("closed {} after {} messages", self.name, self.sent.len());
+        if self.complete {
+            println!("commit {} at {}", self.name, self.balance);
+        } else {
+            println!("rollback {}", self.name);
+        }
     }
 }
 
-fn session(name: &str, messages: &[&str]) -> Result<usize, String> {
-    let mut connection = Connection::open(name)?;
-    for message in messages {
-        connection.send(message)?;
+fn transfer(name: &str, balance: i64, amounts: &[i64]) -> Result<i64, String> {
+    let mut transaction = Transaction::begin(name, balance);
+    for &amount in amounts {
+        transaction.apply(amount)?;
     }
-    Ok(connection.sent.len())
+    transaction.complete = true;
+    Ok(transaction.balance)
 }
 
 fn main() {
-    for (name, messages) in [
-        ("good", &["hi", "there"][..]),
-        ("bad", &["hi", "", "never"]),
-    ] {
-        match session(name, messages) {
-            Ok(count) => println!("{name} sent {count}"),
+    let mut balance = 100;
+    for (name, amounts) in [("rent", &[-30, 20][..]), ("trip", &[-60, -50, 40])] {
+        match transfer(name, balance, amounts) {
+            Ok(left) => {
+                balance = left;
+                println!("{name} left {left}");
+            }
             Err(error) => println!("{name} failed: {error}"),
         }
     }
+    println!("balance {balance}");
 }

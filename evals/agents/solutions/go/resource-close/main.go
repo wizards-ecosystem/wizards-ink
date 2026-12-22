@@ -1,59 +1,62 @@
 package main
 
-import (
-	"errors"
-	"fmt"
-)
+import "fmt"
 
-type Connection struct {
-	name string
-	sent []string
+type Transaction struct {
+	name     string
+	balance  int
+	complete bool
 }
 
-func Open(name string) (*Connection, error) {
-	if name == "" {
-		return nil, errors.New("no name")
-	}
-	fmt.Printf("opened %s\n", name)
-	return &Connection{name: name}, nil
+func Begin(name string, balance int) *Transaction {
+	fmt.Printf("begin %s\n", name)
+	return &Transaction{name: name, balance: balance}
 }
 
-func (c *Connection) Send(message string) error {
-	if message == "" {
-		return fmt.Errorf("empty message on %s", c.name)
+func (t *Transaction) Apply(amount int) error {
+	if t.balance+amount < 0 {
+		return fmt.Errorf("short by %d", -(t.balance + amount))
 	}
-	c.sent = append(c.sent, message)
+	t.balance += amount
 	return nil
 }
 
-func (c *Connection) Close() {
-	fmt.Printf("closed %s after %d messages\n", c.name, len(c.sent))
+func (t *Transaction) End() {
+	if t.complete {
+		fmt.Printf("commit %s at %d\n", t.name, t.balance)
+	} else {
+		fmt.Printf("rollback %s\n", t.name)
+	}
 }
 
-func session(name string, messages []string) (int, error) {
-	conn, err := Open(name)
-	if err != nil {
-		return 0, err
-	}
-	defer conn.Close()
-	for _, message := range messages {
-		if err := conn.Send(message); err != nil {
+func transfer(name string, balance int, amounts []int) (int, error) {
+	tx := Begin(name, balance)
+	defer tx.End()
+	for _, amount := range amounts {
+		if err := tx.Apply(amount); err != nil {
 			return 0, err
 		}
 	}
-	return len(conn.sent), nil
-}
-
-func report(name string, messages ...string) {
-	count, err := session(name, messages)
-	if err != nil {
-		fmt.Printf("%s failed: %v\n", name, err)
-		return
-	}
-	fmt.Printf("%s sent %d\n", name, count)
+	tx.complete = true
+	return tx.balance, nil
 }
 
 func main() {
-	report("good", "hi", "there")
-	report("bad", "hi", "", "never")
+	balance := 100
+	for _, t := range []struct {
+		name    string
+		amounts []int
+	}{
+		{"rent", []int{-30, 20}},
+		{"trip", []int{-60, -50, 40}},
+	} {
+		left, err := transfer(t.name, balance, t.amounts)
+		if err != nil {
+			fmt.Printf("%s failed: %v\n", t.name, err)
+			continue
+		}
+		balance = left
+		fmt.Printf("%s left %d\n", t.name, left)
+	}
+	fmt.Printf("balance %d\n", balance)
 }

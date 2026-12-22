@@ -1,41 +1,39 @@
 use std::collections::HashMap;
+use std::error::Error;
 use std::io;
 
-#[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
-struct Position {
-    x: i32,
-    y: i32,
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct Date {
+    month: u8,
+    day: u8,
 }
 
-impl Position {
-    fn step(self, direction: char) -> Position {
-        let Position { x, y } = self;
-        match direction {
-            'U' => Position { x, y: y + 1 },
-            'D' => Position { x, y: y - 1 },
-            'L' => Position { x: x - 1, y },
-            'R' => Position { x: x + 1, y },
-            _ => self,
-        }
-    }
+fn parse(line: &str) -> Result<(&str, Date), Box<dyn Error>> {
+    let (name, birthday) = line.split_once(' ').ok_or("no birthday")?;
+    let (month, day) = birthday.split_once('-').ok_or("no day")?;
+    Ok((
+        name,
+        Date {
+            month: month.parse()?,
+            day: day.parse()?,
+        },
+    ))
 }
 
-fn main() -> io::Result<()> {
-    let mut line = String::new();
-    io::stdin().read_line(&mut line)?;
-    let mut at = Position::default();
-    let mut visits = HashMap::from([(at, 1)]);
-    let mut order = vec![at];
-    for direction in line.trim().chars() {
-        at = at.step(direction);
-        let count = visits.entry(at).or_insert(0);
-        if *count == 0 {
-            order.push(at);
+fn main() -> Result<(), Box<dyn Error>> {
+    let text = io::read_to_string(io::stdin())?;
+    let mut people: HashMap<Date, Vec<&str>> = HashMap::new();
+    let mut order = Vec::new();
+    for line in text.lines() {
+        let (name, date) = parse(line)?;
+        let names = people.entry(date).or_default();
+        if names.is_empty() {
+            order.push(date);
         }
-        *count += 1;
+        names.push(name);
     }
-    for position in order {
-        println!("{},{}: {}", position.x, position.y, visits[&position]);
+    for date in order {
+        println!("{}-{}: {}", date.month, date.day, people[&date].join(", "));
     }
     Ok(())
 }

@@ -1,4 +1,4 @@
 {
-  "prompt": "Write a program with two concurrent tasks. One produces the whole numbers 1, 2, 3 and on without end; the other wants only the first 10 of them and adds them up. When the consumer has its sum the program must explicitly stop the producer, wait for it, and finish cleanly. Print `sum of first 10: 55`. Put the program in `{file}`.{checked}",
-  "stdout": "sum of first 10: 55\n"
+  "prompt": "Write a program with two concurrent tasks. One owns a probe and reads the temperatures 12, 15, 18 and on, each 3 higher than the last, without end; it hands each to the other task through a channel that buffers at most two. When that task ends, however it ends, the task itself releases the probe and prints `probe released`. The other task waits for the first temperature above 40; then the program must explicitly stop the probe's task and wait for it to finish. Only after that does it print `first above 40: 42`. Put the program in `{file}`.{checked}",
+  "stdout": "probe released\nfirst above 40: 42\n"
 }

@@ -1,30 +1,31 @@
+import re
 import sys
 from collections.abc import Iterable
 
 
-class NotANumber(Exception):
+class BadDuration(Exception):
     def __init__(self, line: int, text: str) -> None:
-        super().__init__(f"line {line}: not a number: {text}")
+        super().__init__(f"line {line}: bad duration: {text}")
 
 
 def parse_line(number: int, text: str) -> int:
-    try:
-        return int(text)
-    except ValueError:
-        raise NotANumber(number, text) from None
+    match = re.fullmatch(r"(\d+):([0-5]\d)", text)
+    if match is None:
+        raise BadDuration(number, text)
+    return int(match[1]) * 60 + int(match[2])
 
 
-def sum_lines(lines: Iterable[str]) -> int:
+def total(lines: Iterable[str]) -> int:
     return sum(parse_line(number, text) for number, text in enumerate(lines, start=1))
 
 
 def main() -> int:
     try:
-        total = sum_lines(sys.stdin.read().splitlines())
-    except NotANumber as error:
+        seconds = total(sys.stdin.read().splitlines())
+    except BadDuration as error:
         print(error)
         return 1
-    print(f"sum: {total}")
+    print(f"total: {seconds} seconds")
     return 0
 
 

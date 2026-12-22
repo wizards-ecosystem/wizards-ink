@@ -1,24 +1,29 @@
-import { CountQueuingStrategy, TransformStream, type ReadableStream, type WritableStream } from "node:stream/web";
+import { CountQueuingStrategy, TransformStream, type ReadableStream, type WritableStreamDefaultWriter } from "node:stream/web";
 
-async function produce(out: WritableStream<number>, last: number): Promise<void> {
-  const writer = out.getWriter();
-  for (let n = 1; n <= last; n++) {
-    await writer.ready;
-    void writer.write(n);
+type Group = { gate: string; size: number };
+
+async function admit(gate: string, sizes: number[], out: WritableStreamDefaultWriter<Group>): Promise<void> {
+  for (const size of sizes) {
+    await out.write({ gate, size });
   }
-  await writer.close();
 }
 
-async function consume(input: ReadableStream<number>): Promise<number> {
-  let total = 0;
-  for await (const n of input) total += n;
-  return total;
+async function count(arrivals: ReadableStream<Group>): Promise<Map<string, number[]>> {
+  const groups = new Map<string, number[]>();
+  for await (const { gate, size } of arrivals) {
+    groups.set(gate, [...(groups.get(gate) ?? []), size]);
+  }
+  return groups;
 }
 
-async function sumTo(last: number): Promise<number> {
-  const numbers = new TransformStream<number, number>(undefined, new CountQueuingStrategy({ highWaterMark: 4 }));
-  const [total] = await Promise.all([consume(numbers.readable), produce(numbers.writable, last)]);
-  return total;
-}
-
-console.log(`sum of first 10: ${await sumTo(10)}`);
+const { readable, writable } = new TransformStream<Group, Group>(undefined, new CountQueuingStrategy({ highWaterMark: 2 }));
+const counter = count(readable);
+const out = writable.getWriter();
+await Promise.all([admit("north", [3, 5, 2], out), admit("south", [4, 1, 6, 7], out)]);
+await out.close();
+const groups = await counter;
+const describe = (gate: string): string => {
+  const sizes = groups.get(gate) ?? [];
+  return `${gate} ${sizes.reduce((sum, size) => sum + size, 0)} in ${sizes.length} groups`;
+};
+console.log(`${describe("north")}, ${describe("south")}`);

@@ -1,24 +1,34 @@
-fn naturals(out: Channel<Int>) {
-    var n = 1
+resource Probe {
+    next: Int
+}
+
+fn close(probe: Probe) uses io {
+    let Probe(next: _) = probe
+    print("probe released")
+}
+
+fn read_forever(out: Channel<Int>) uses io {
+    var probe = Probe(next: 12)
     loop {
-        out.send(n)
-        n += 1
+        out.send(probe.next)
+        probe.next += 3
     }
 }
 
-fn sum_first(count: Int) -> Int {
-    let numbers: Channel<Int> = channel(4)
+fn first_above(limit: Int) -> Int uses io {
+    let readings: Channel<Int> = channel(2)
     scope {
-        let producer = spawn naturals(numbers)
-        var total = 0
-        for _ in 0..count {
-            total += numbers.receive() ?? 0
+        let producer = spawn read_forever(readings)
+        var reading = readings.receive() ?? 0
+        while reading <= limit {
+            reading = readings.receive() ?? 0
         }
         producer.cancel()
-        total
+        reading
     }
 }
 
 fn main() uses io {
-    print("sum of first 10: {sum_first(10)}")
+    let found = first_above(40)
+    print("first above 40: {found}")
 }

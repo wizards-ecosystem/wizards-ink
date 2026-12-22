@@ -1,23 +1,27 @@
 import { CountQueuingStrategy, ReadableStream, TransformStream } from "node:stream/web";
 
-function* naturals(): Generator<number> {
-  for (let n = 1; ; n++) yield n;
+function* readForever(): Generator<number> {
+  try {
+    for (let reading = 12; ; reading += 3) yield reading;
+  } finally {
+    console.log("probe released");
+  }
 }
 
-async function sumFirst(count: number): Promise<number> {
-  const numbers = new TransformStream<number, number>(undefined, new CountQueuingStrategy({ highWaterMark: 4 }));
+async function firstAbove(limit: number): Promise<number> {
+  const readings = new TransformStream<number, number>(undefined, new CountQueuingStrategy({ highWaterMark: 2 }));
   const stop = new AbortController();
-  const producer = ReadableStream.from(naturals()).pipeTo(numbers.writable, { signal: stop.signal });
-  const reader = numbers.readable.getReader();
-  let total = 0;
-  for (let i = 0; i < count; i++) {
-    total += (await reader.read()).value ?? 0;
+  const probe = ReadableStream.from(readForever()).pipeTo(readings.writable, { signal: stop.signal });
+  const reader = readings.readable.getReader();
+  let reading = 0;
+  while (reading <= limit) {
+    reading = (await reader.read()).value ?? 0;
   }
   stop.abort();
-  await producer.catch((error: unknown) => {
+  await probe.catch((error: unknown) => {
     if (error !== stop.signal.reason) throw error;
   });
-  return total;
+  return reading;
 }
 
-console.log(`sum of first 10: ${await sumFirst(10)}`);
+console.log(`first above 40: ${await firstAbove(40)}`);

@@ -1,32 +1,46 @@
-fn produce(out: Channel<Int>, last: Int) {
-    for n in 1..=last {
-        out.send(n)
-    }
-    out.close()
+struct Group {
+    gate: String
+    size: Int
 }
 
-fn consume(input: Channel<Int>) -> Int {
-    var total = 0
-    loop {
-        match input.receive() {
-            Some(n) => {
-                total += n
-            }
-            None => break
-        }
-    }
-    total
+struct Count {
+    visitors: Int
+    groups: Int
 }
 
-fn sum_to(last: Int) -> Int {
-    let numbers: Channel<Int> = channel(4)
-    scope {
-        let _ = spawn produce(numbers, last)
-        let consumer = spawn consume(numbers)
-        consumer.join()
+fn admit(gate: String, sizes: List<Int>, out: Channel<Group>) {
+    for size in sizes {
+        out.send(Group(gate: gate, size: size))
     }
+}
+
+fn count(arrivals: Channel<Group>) -> Map<String, Count> {
+    var counts = Map<String, Count>()
+    while let Some(group) = arrivals.receive() {
+        let so_far = counts[group.gate] ?? Count(visitors: 0, groups: 0)
+        counts[group.gate] = Count(
+            visitors: so_far.visitors + group.size,
+            groups: so_far.groups + 1,
+        )
+    }
+    counts
+}
+
+fn describe(gate: String, counts: Map<String, Count>) -> String {
+    let count = counts[gate] ?? Count(visitors: 0, groups: 0)
+    "{gate} {count.visitors} in {count.groups} groups"
 }
 
 fn main() uses io {
-    print("sum of first 10: {sum_to(10)}")
+    let arrivals: Channel<Group> = channel(2)
+    let counts = scope {
+        let counter = spawn count(arrivals)
+        let north = spawn admit("north", [3, 5, 2], arrivals)
+        let south = spawn admit("south", [4, 1, 6, 7], arrivals)
+        north.join()
+        south.join()
+        arrivals.close()
+        counter.join()
+    }
+    print("{describe("north", counts)}, {describe("south", counts)}")
 }
