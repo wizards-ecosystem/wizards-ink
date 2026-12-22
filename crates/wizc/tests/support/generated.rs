@@ -1409,7 +1409,7 @@ fn native_runs(
         );
         Ok(outcome.failure.or(outcome.entry_error))
     })?;
-    let mono = vm::compile_mono(checked, units).map_err(|error| error.to_string())?;
+    let mono = mono_of(checked, units)?;
     let record = wizexec::authority::record::LaunchRecord {
         launch: wizexec::authority::Launch::unflagged_for(&mono),
         profile: wizexec::execution::ExecutionProfile::default(),
@@ -1479,13 +1479,21 @@ pub(super) const PARTIES: &[(&str, Party)] = &[
     ("the reference oracle", |front| Ok(oracle_seen(front))),
 ];
 
+/// The image native code is made from, by the compiler under test.
+#[cfg(not(target_family = "wasm"))]
+fn mono_of(
+    checked: &wizc::check::Checked,
+    units: &[ModuleUnit<'_>],
+) -> Result<wizir::code::Program, String> {
+    image_source::program(image_source::of_source("main.wzi", units[0].source), || {
+        vm::compile_mono(checked, units)
+    })
+}
+
 /// `main` as its executable's code, loaded in process, under the simulated host the VM party runs on.
 #[cfg(not(target_family = "wasm"))]
 fn seen_loaded(front: &Front<'_>, optimized: bool) -> Result<Seen, String> {
-    let mono = image_source::program(
-        image_source::of_source("main.wzi", front.units[0].source),
-        || vm::compile_mono(front.checked, front.units),
-    )?;
+    let mono = mono_of(front.checked, front.units)?;
     let record = wizexec::authority::record::LaunchRecord {
         launch: wizexec::authority::Launch::unflagged_for(&mono),
         profile: wizexec::execution::ExecutionProfile::default(),

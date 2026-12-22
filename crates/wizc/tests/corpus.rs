@@ -919,6 +919,23 @@ fn observe_counted(built: &Built, case: &Case, engine: Engine<'_>) -> (Observed,
 }
 
 /// The launch a program compiled elsewhere derives from its own code under the case's grants.
+/// The image of `case` with `source` that native code is made from, by the compiler under test.
+fn mono_of(case: &Case, source: &str, built: &Built) -> Result<Program, String> {
+    let image = match &case.project {
+        Some(root) => {
+            let disk = materialized(root).expect("a loaded project is on disk");
+            let image = image_source::of_project(&disk);
+            if disk != *root {
+                std::fs::remove_dir_all(&disk).map_err(|error| error.to_string())?;
+            }
+            image
+        }
+        None => image_source::of_source(&case.file, source),
+    };
+    let units: Vec<_> = built.modules.iter().map(ModuleData::unit).collect();
+    image_source::program(image, || vm::compile_mono(&built.checked, &units))
+}
+
 fn derived(built: &Built, program: &Program) -> Launch {
     Launch::derive(program, &built.allowance).unwrap_or_else(|refusal| {
         panic!(
@@ -1152,9 +1169,7 @@ fn execute(
     if oracle_sampled(case) {
         failures.extend(oracle_check(case, built, &vm, &driver));
     }
-    let units: Vec<_> = built.modules.iter().map(|module| module.unit()).collect();
-    let mono = vm::compile_mono(&built.checked, &units);
-    drop(units);
+    let mono = mono_of(case, &case.source, built);
     match &mono {
         Ok(mono) => {
             let (observed, counters) = observe_counted(built, case, Engine::Compiled(mono));
@@ -1921,19 +1936,7 @@ fn executable_against_vm(
         if built.checked.main_entry().is_none() {
             return Err(ExecutableError::NoMain);
         }
-        let units: Vec<_> = built.modules.iter().map(ModuleData::unit).collect();
-        let image = match &case.project {
-            Some(root) => {
-                let disk = materialized(root).expect("a loaded project is on disk");
-                let image = image_source::of_project(&disk);
-                if disk != *root {
-                    std::fs::remove_dir_all(&disk)?;
-                }
-                image
-            }
-            None => image_source::of_source(&case.file, &case.source),
-        };
-        let mono = image_source::program(image, || vm::compile_mono(&built.checked, &units))
+        let mono = mono_of(case, &case.source, &built)
             .map_err(|error| ExecutableError::Failed(format!("no mono image: {error}")))?;
         let launch = if let StandaloneWorld::Network { listeners, .. } = &world {
             let mut grants = vec!["io".into(), "time".into()];
