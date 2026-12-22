@@ -564,11 +564,27 @@ impl Vm<'_> {
         });
         let base = self.frames.last().expect("frame being unwound").base;
         self.retire_vacancies(vacancies, site);
+        self.release_shadowed(base, drop.slot);
         let value = self.take_cleanup_reg(base, drop.slot);
         let mut leaves = owned_plan(value, &self.program.world, &drop.moved, drop.holds_resource);
         leaves.extend(self.retired_leaves());
         self.queue_unwind_leaves(leaves, drop.slot);
         true
+    }
+
+    /// A failure can come before the last use that fills a shadow, so its binding still holds the
+    /// value; it goes in the shadow's place.
+    fn release_shadowed(&mut self, base: usize, shadow: Reg) {
+        let frame = self.frames.last().expect("frame being unwound");
+        let Some(binding) = self.program.body(frame.body).shadowed_by(shadow) else {
+            return;
+        };
+        if frame
+            .persistent_slots
+            .is_none_or(|count| binding as usize >= count)
+        {
+            self.regs[base + binding as usize] = Slot::Uninit;
+        }
     }
 
     fn unwind_retiring_register(&mut self) -> bool {

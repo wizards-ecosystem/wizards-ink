@@ -535,7 +535,7 @@ fn assign(l: inout Lowering, node: NodeId) -> Value? {
     Some(Unwanted)
 }
 
-/// Whether `slot` has a shadow, which only a `Store` empties of the value it kept.
+/// Whether `slot` has a shadow, which only a write of the whole slot empties of the value it kept.
 fn shadowed(l: Lowering, slot: Int) -> Bool {
     lower_cleanup.owner_of(l, slot) != slot
 }
