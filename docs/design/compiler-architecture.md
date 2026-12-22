@@ -1884,7 +1884,8 @@ The Wizzy driver reads `--compiler-limits` on `check`, `fmt`, `fix`, `query`,
 The module and import counts follow the entry's reachable imports. Candidate
 edits share the request's source and program allowances. Each checked version
 has its own diagnostic ceiling. A speculative completion counts only the
-diagnostics in its answer.
+diagnostics in its answer. One meter counts the request's `work` and `storage`
+through every read and pass ([tooling](tooling.md#declared-compiler-profile)).
 
 The query service holds programs and buffers. Each frontend supplies its
 toolchain, limits and file access when it calls the service. An MCP session

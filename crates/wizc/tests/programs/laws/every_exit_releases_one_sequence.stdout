@@ -5,6 +5,16 @@ closed panic: r2
 closed panic: a channel
 closed panic: r1, the oldest
 failed: boom
+closed early: s, the newest
+closed early: a closure
+closed early: r, the oldest
+failed: before the closure is used
+1
+closed early: a closure
+closed early: s, the newest
+closed early: a second closure
+closed early: r, the oldest
+failed: index 2 is out of bounds (length 1)
 1 1
 closed nested: the inner channel, newer
 closed nested: the outer channel, older

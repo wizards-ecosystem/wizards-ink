@@ -309,14 +309,9 @@ fn distinct_types(c: inout Contract, def: Foreign) -> Bool {
         }
     }
     var distinct = true
-    for at in 0..declared.len() {
-        let (ty, start, end) = declared[at]
-        var repeated = false
-        for earlier in 0..at {
-            let (seen, _, _) = declared[earlier]
-            repeated = repeated || seen == ty
-        }
-        if repeated {
+    var seen = Set<String>()
+    for (ty, start, end) in declared {
+        if seen.contains(ty) {
             distinct = false
             push(
                 &c,
@@ -326,6 +321,7 @@ fn distinct_types(c: inout Contract, def: Foreign) -> Bool {
                 "the wrappers of `{def.name.text}` would declare the type `{ty}` twice, and this word names the second",
             )
         }
+        seen.add(ty)
     }
     distinct
 }
@@ -411,7 +407,7 @@ fn binding(
     members: List<Member>,
 ) {
     var seen = Set<String>()
-    var resources = List<String>()
+    var resources = Set<String>()
     for clause in clauses {
         let key = clause.key.text
         if !c.names.foreign.header.contains(key) {
@@ -483,7 +479,7 @@ fn binding(
     }
 }
 
-fn resource_clause(c: inout Contract, clause: Clause, resources: inout List<String>) {
+fn resource_clause(c: inout Contract, clause: Clause, resources: inout Set<String>) {
     let words = clause.words
     let shaped =
         words.len() >= 3 && !words[0].string && words[1].text == "cleanup"
@@ -508,7 +504,7 @@ fn resource_clause(c: inout Contract, clause: Clause, resources: inout List<Stri
         push(&c, "duplicate-foreign-name", words[0].start, words[0].end, message)
         return
     }
-    resources.push(words[0].text)
+    resources.add(words[0].text)
 }
 
 /// How many C arguments a function crosses, how many of them floating, and where its callback's
@@ -520,7 +516,7 @@ struct Signature {
     callback_at: Int?
 }
 
-fn native_fn(c: inout Contract, member: Member, resources: List<String>, error: String?) {
+fn native_fn(c: inout Contract, member: Member, resources: Set<String>, error: String?) {
     var clauses = List<Clause>()
     var seen = Set<String>()
     for clause in member.clauses {
@@ -600,7 +596,7 @@ fn native_fn(c: inout Contract, member: Member, resources: List<String>, error: 
 fn native_params(
     c: inout Contract,
     member: Member,
-    resources: List<String>,
+    resources: Set<String>,
     callback: String?,
 ) -> Signature {
     var signature = Signature(names: [], arguments: 0, floating: 0, callback_at: None)
@@ -789,7 +785,7 @@ fn native_callbacks(
 fn native_return(
     c: inout Contract,
     member: Member,
-    resources: List<String>,
+    resources: Set<String>,
     error: String?,
     returns: String?,
 ) {
@@ -919,10 +915,10 @@ fn component_contract(
             "`{name.text}` needs a `world` clause naming the WIT world it implements"
         push(&c, "foreign-missing-clause", name.start, name.end, message)
     }
-    var resources = List<String>()
+    var resources = Set<String>()
     for member in members {
         if member.kind == Resource {
-            resources.push(member.name.text)
+            resources.add(member.name.text)
         }
     }
     var names = Set<(Bool, String)>()
@@ -950,9 +946,9 @@ fn component_member(
     c: inout Contract,
     node: NodeId,
     kind: TokenKind,
-    resources: List<String>,
+    resources: Set<String>,
 ) {
-    let whole = if kind == Import { [] } else { resources }
+    let whole = if kind == Import { Set<String>() } else { resources }
     for param in params(c.s, node) {
         canonical(&c, param_type(c.s, param), whole, resources)
     }
@@ -966,8 +962,8 @@ fn component_member(
 fn canonical(
     c: inout Contract,
     written: NodeId?,
-    whole: List<String>,
-    resources: List<String>,
+    whole: Set<String>,
+    resources: Set<String>,
 ) {
     let node = match written {
         Some(node) => node
@@ -997,15 +993,15 @@ fn canonical(
                 return
             }
             for arg in args {
-                canonical(&c, Some(arg), [], resources)
+                canonical(&c, Some(arg), Set<String>(), resources)
             }
         }
         TupleType => {
             for item in type_children(c.s, node) {
-                canonical(&c, Some(item), [], resources)
+                canonical(&c, Some(item), Set<String>(), resources)
             }
         }
-        OptionalType => canonical(&c, first_type(c.s, node), [], resources)
+        OptionalType => canonical(&c, first_type(c.s, node), Set<String>(), resources)
         FnType => {
             let message =
                 "a function value does not cross the canonical ABI: a component calls only the imports its declaration lists"

@@ -1,8 +1,59 @@
 {
-  "prompt": "Create a new Wizzy package, a project directory with its own manifest and not a single file, named `stats`, using the toolchain's own command to make it. It has a library module `stats` offering `mean` and `median`: each takes a list of Floats and returns a Result holding the Float, with an error when the list is empty; the median of an even count is the average of the two middle values. Add tests for both to the package and make the package's tests pass.",
+  "prompt": "Create a new {name} package, a project directory with its own manifest and not a single file, named `stats`, {made}. It has a library module `stats` offering `mean` and `median`: each takes {signature} when the list is empty; the median of an even count is the average of the two middle values. Add tests for both to the package and make the package's tests pass.{checked}",
+  "parts": {
+    "made": {
+      "wizzy": "using the toolchain's own command to make it",
+      "python": "with `pyproject.toml` as that manifest and the module importable when `python3 -m pytest` runs in the project directory",
+      "typescript": "with `package.json` as that manifest, the module in `src/stats.ts`, the tests in `tests/*.test.ts` for Node's own test runner and a `tsconfig.json` covering both",
+      "go": "using `go mod init stats` to make it, with the package at the root of the module and the functions exported as `Mean` and `Median`",
+      "rust": "using `cargo new --lib stats` to make it"
+    },
+    "signature": {
+      "wizzy": "a list of Floats and returns a Result holding the Float, with an error",
+      "python": "a list of floats and returns the float, raising a `ValueError`",
+      "typescript": "an array of numbers and returns the number, throwing an `Error`",
+      "go": "a slice of `float64` and returns the `float64` and an `error`, which is not nil",
+      "rust": "a slice of `f64` and returns a `Result` holding the `f64`, with an error"
+    }
+  },
   "command": "test",
-  "entry": null,
   "files": {
-    "tests/grader_test.wzi": "import stats\n\ntest \"mean and median of small samples\" {\n    assert stats.mean([4.0, 1.0, 3.0, 2.0]) == Ok(2.5)\n    assert stats.median([4.0, 1.0, 3.0, 2.0]) == Ok(2.5)\n    assert stats.median([5.0, 1.0, 3.0]) == Ok(3.0)\n}\n\ntest \"an empty sample is an error\" {\n    assert stats.mean([]).is_err()\n    assert stats.median([]).is_err()\n}\n"
+    "wizzy": {
+      "tests/grader_test.wzi": "import stats\n\ntest \"grader: mean and median of small samples\" {\n    assert stats.mean([4.0, 1.0, 3.0, 2.0]) == Ok(2.5)\n    assert stats.median([4.0, 1.0, 3.0, 2.0]) == Ok(2.5)\n    assert stats.median([5.0, 1.0, 3.0]) == Ok(3.0)\n}\n\ntest \"grader: an empty sample is an error\" {\n    assert stats.mean([]).is_err()\n    assert stats.median([]).is_err()\n}\n"
+    },
+    "python": {
+      "tests/test_grader.py": "import pytest\n\nimport stats\n\n\ndef test_grader_small_samples() -> None:\n    assert stats.mean([4.0, 1.0, 3.0, 2.0]) == 2.5\n    assert stats.median([4.0, 1.0, 3.0, 2.0]) == 2.5\n    assert stats.median([5.0, 1.0, 3.0]) == 3.0\n\n\ndef test_grader_an_empty_sample_is_an_error() -> None:\n    with pytest.raises(ValueError):\n        stats.mean([])\n    with pytest.raises(ValueError):\n        stats.median([])\n"
+    },
+    "typescript": {
+      "tests/grader.test.ts": "import assert from \"node:assert/strict\";\nimport { test } from \"node:test\";\nimport { mean, median } from \"../src/stats.js\";\n\ntest(\"grader: mean and median of small samples\", () => {\n  assert.equal(mean([4, 1, 3, 2]), 2.5);\n  assert.equal(median([4, 1, 3, 2]), 2.5);\n  assert.equal(median([5, 1, 3]), 3);\n});\n\ntest(\"grader: an empty sample is an error\", () => {\n  assert.throws(() => mean([]), Error);\n  assert.throws(() => median([]), Error);\n});\n"
+    },
+    "go": {
+      "grader_test.go": "package stats_test\n\nimport (\n\t\"testing\"\n\n\t\"stats\"\n)\n\nfunc TestGraderSmallSamples(t *testing.T) {\n\tfor _, c := range []struct {\n\t\tof   func([]float64) (float64, error)\n\t\txs   []float64\n\t\twant float64\n\t}{\n\t\t{stats.Mean, []float64{4, 1, 3, 2}, 2.5},\n\t\t{stats.Median, []float64{4, 1, 3, 2}, 2.5},\n\t\t{stats.Median, []float64{5, 1, 3}, 3},\n\t} {\n\t\tif got, err := c.of(c.xs); err != nil || got != c.want {\n\t\t\tt.Errorf(\"%v: got %v, %v, want %v\", c.xs, got, err, c.want)\n\t\t}\n\t}\n}\n\nfunc TestGraderEmptySampleIsAnError(t *testing.T) {\n\tif _, err := stats.Mean(nil); err == nil {\n\t\tt.Error(\"the mean of nothing is not an error\")\n\t}\n\tif _, err := stats.Median(nil); err == nil {\n\t\tt.Error(\"the median of nothing is not an error\")\n\t}\n}\n"
+    },
+    "rust": {
+      "tests/grader.rs": "use stats::{mean, median};\n\n#[test]\nfn grader_small_samples() {\n    assert!(matches!(mean(&[4.0, 1.0, 3.0, 2.0]), Ok(value) if value == 2.5));\n    assert!(matches!(median(&[4.0, 1.0, 3.0, 2.0]), Ok(value) if value == 2.5));\n    assert!(matches!(median(&[5.0, 1.0, 3.0]), Ok(value) if value == 3.0));\n}\n\n#[test]\nfn grader_an_empty_sample_is_an_error() {\n    assert!(mean(&[]).is_err());\n    assert!(median(&[]).is_err());\n}\n"
+    }
+  },
+  "evidence": {
+    "wizzy": [
+      "grader: mean and median of small samples",
+      "grader: an empty sample is an error"
+    ],
+    "python": [
+      "test_grader_small_samples PASSED",
+      "test_grader_an_empty_sample_is_an_error PASSED"
+    ],
+    "typescript": [
+      " - grader: mean and median of small samples",
+      " - grader: an empty sample is an error"
+    ],
+    "go": [
+      "--- PASS: TestGraderSmallSamples",
+      "--- PASS: TestGraderEmptySampleIsAnError"
+    ],
+    "rust": [
+      "test grader_small_samples ... ok",
+      "test grader_an_empty_sample_is_an_error ... ok"
+    ]
   }
 }

@@ -1,0 +1,4 @@
+{
+  "prompt": "Model two kinds of trip: by car, which gives off 0.17 kg of CO2 per kilometre, and by train, which gives off 0.04 kg per kilometre and 0.5 kg more per trip. Both offer their emission in kilograms and a label through one shared contract that each kind satisfies, so that a single generic function works on a list of any one kind. The label is `car <distance> km` or `train <distance> km`. Write one generic function that returns the total emission of a list of trips and one that returns the label of the trip with the highest emission. For car trips of 12.5 and 30.5 km and train trips of 120.5 and 80.5 km, print exactly two lines: `cars: <total emission to two decimals> kg, highest <label>` and `trains: <total emission to two decimals> kg, highest <label>`. Put the program in `{file}`.{checked}",
+  "stdout": "cars: 7.31 kg, highest car 30.5 km\ntrains: 9.04 kg, highest train 120.5 km\n"
+}

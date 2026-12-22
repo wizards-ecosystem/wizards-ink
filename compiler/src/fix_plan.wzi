@@ -49,9 +49,6 @@ pub fn make(
 ) -> Result<Plan, Refusal>
     uses env, fs.read
 {
-    if let Some(what) = opened.analysis.pending {
-        return Err(refused("not-yet", "not-yet {what}"))
-    }
     var current = opened
     var settled = false
     for _ in 0..8 {
@@ -118,9 +115,6 @@ pub fn make(
         ) {
             Ok(next) => next
             Err(why) => return Err(refused("fix-broke-the-file", why))
-        }
-        if let Some(what) = current.analysis.pending {
-            return Err(refused("not-yet", "not-yet {what}"))
         }
     }
     if !settled {
@@ -243,9 +237,6 @@ pub fn make(
 }
 
 fn safe(before: Snapshot, after: Snapshot, complete: Bool) -> Result<(), Refusal> {
-    if let Some(what) = after.analysis.pending {
-        return Err(refused("not-yet", "not-yet {what}"))
-    }
     for index in 0..after.count {
         if after.modules[index].key.package != "" {
             continue
