@@ -1173,16 +1173,15 @@ fn lower_param(
     defaults: inout List<NodeId?>,
 ) -> Param {
     var label: String? = None
-    var written: NodeId? = None
+    let written = view.param_type(s, param)
     var start = view.start(s, param)
     var end = start
-    let colon = view.token_of(s, param, Colon)
-    let after = colon.map(fn(token) { view.word_at(s, token).end }) ?? 0
     for part in view.children(s, param) {
         let kind = view.kind(s, part)
-        if written.is_none() && view.is_type(kind) && view.start(s, part) >= after {
-            written = Some(part)
-        } else if written.is_none() && view.is_pattern(kind) && label.is_none() {
+        if Some(part) == written {
+            break
+        }
+        if view.is_pattern(kind) && label.is_none() {
             start = view.start(s, part)
             end = view.end(s, part)
             let words = view.words(s, part)

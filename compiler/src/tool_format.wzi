@@ -155,10 +155,7 @@ pub fn run(caps: Caps, named: String?, words: tool_args.Invocation)
                     tool_json.strings(changes.map(fn(change) { change.path })),
                 ),
                 tool_json.member("checked", tool_json.number(checked)),
-                tool_json.member(
-                    "problems",
-                    tool_json.ordered(json.Value.Array(problems)),
-                ),
+                tool_json.member("problems", json.Value.Array(problems)),
             ],
         )
         out.push("{tool_json.pretty(report)}\n")
@@ -319,8 +316,11 @@ fn replacement(change: Change) -> json.Value {
 fn problem(structured: json.Value) -> json.Value {
     let kept = ["code", "file", "fixits", "labels", "message", "severity", "span"]
     match structured {
-        json.Value.Object(fields) =>
-            tool_json.object(fields.filter(fn(field) { kept.contains(field.key) }))
+        json.Value.Object(fields) => {
+            var shown = fields.filter(fn(field) { kept.contains(field.key) })
+            shown.sort_by_key(fn(field) { field.key })
+            tool_json.object(shown)
+        }
         other => other
     }
 }

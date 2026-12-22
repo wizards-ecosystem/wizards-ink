@@ -1753,8 +1753,7 @@ fn cannot_infer_at(c: inout Checker, start: Int, end: Int, message: String) {
 }
 
 fn record(c: inout Checker, node: NodeId, pattern: Bool, ty: TypeId) {
-    let start = view.start(c.s, node)
-    let end = view.end(c.s, node)
+    let (start, end) = view.place(c.s, node)
     c.typed.push(Typed(start, end, pattern, ty, node: Some(node)))
 }
 

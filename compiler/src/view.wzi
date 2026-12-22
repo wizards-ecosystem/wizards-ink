@@ -221,6 +221,17 @@ pub fn callee(s: Syntax, call: NodeId) -> NodeId? {
     Some(if kind(s, inner) == FieldExpr { written } else { inner })
 }
 
+/// A parameter's type; what stands before the `:` is no type, though a missing name there is an error tree.
+pub fn param_type(s: Syntax, param: NodeId) -> NodeId? {
+    let after = token_of(s, param, Colon).map(fn(token) { word_at(s, token).end }) ?? 0
+    for part in children(s, param) {
+        if is_type(kind(s, part)) && start(s, part) >= after {
+            return Some(part)
+        }
+    }
+    None
+}
+
 /// What a dot call is made on: the expression before its `.`.
 pub fn receiver(s: Syntax, call: NodeId) -> NodeId? {
     let callee = callee(s, call) ?? return None
