@@ -802,7 +802,11 @@ pub unsafe extern "C" fn wizzy_suppress(context: *mut Context) {
 /// # Safety
 /// The context belongs to the running task.
 #[unsafe(export_name = crate::compiled_symbol!(wizzy_checkpoint))]
-pub unsafe extern "C" fn wizzy_checkpoint(context: *mut Context, site: SiteId) -> Status {
+pub unsafe extern "C" fn wizzy_checkpoint(
+    context: *mut Context,
+    site: SiteId,
+    entry: u32,
+) -> Status {
     // SAFETY: No guest code runs while the active task is borrowed.
     unsafe {
         if (*context).dirty {
@@ -815,6 +819,9 @@ pub unsafe extern "C" fn wizzy_checkpoint(context: *mut Context, site: SiteId) -
         }
         if !(*context).yielder.is_null() {
             (*context).interrupt = 0;
+            let before_call =
+                entry != 0 && !yield_turn && active(context, |task| task.state.scope_failed);
+            let site = if before_call { SiteId::CALLER } else { site };
             return super::tasks::checkpoint(context, site, yield_turn);
         }
         active(context, |task| {

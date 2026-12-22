@@ -240,7 +240,7 @@ pub struct Vm<'program> {
     ready: wizexec::scheduler::Ready,
     next_observation_wait: u64,
     fuel: u32,
-    /// The fuel left behind while the next unit spent is a checkpoint for a failure a cleanup kept out of reach.
+    /// The fuel set aside so that the next unit spent is a checkpoint, for a failure a cleanup kept out of reach.
     checkpoint_due: Option<u32>,
     /// Constant evaluation stays atomic even though its frames are data.
     const_frames: usize,
@@ -439,10 +439,9 @@ impl Vm<'_> {
             self.fuel = left;
             if self.const_frames != 0 || !self.dirty.is_empty() {
                 self.make_checkpoint_due();
-            } else {
+            } else if left > 0 {
                 let site = self.current_site(Site { module, span });
                 if let Some(scope) = self.checkpoint(site)? {
-                    self.fuel = FUEL;
                     self.park_as(Some(WaitReason::ScopeFailure(scope)), true, site)?;
                     return Ok(Step::Leave(None));
                 }
@@ -1160,6 +1159,17 @@ impl Vm<'_> {
             }
 
             Op::Call(dst, callee, start, argc, writebacks) => {
+                if self.checkpoint_due.is_some()
+                    && !matches!(
+                        callee,
+                        Callee::Builtin(_) | Callee::Struct(_) | Callee::Variant(..)
+                    )
+                {
+                    self.fuel += self.checkpoint_due.take().unwrap_or(0);
+                    if !self.passes_checkpoint(Site { module, span })? {
+                        return Ok(Step::Leave(None));
+                    }
+                }
                 // A call parked on a host operation has already taken its places into the window.
                 let parked = self.task(self.current).pending_op.is_some();
                 for writeback in &self.program.writebacks[writebacks as usize] {

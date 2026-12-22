@@ -709,8 +709,9 @@ impl Machine<'_> {
         match delivery {
             Delivery::Raise(failure) => self.raise_holding(held, failure, site),
             Delivery::Hold(scope) => {
-                self.due = false;
-                self.fuel = SLICE;
+                if std::mem::take(&mut self.due) {
+                    self.fuel = SLICE;
+                }
                 self.park(Op::Held { held, site }, State::Waiting(scope));
             }
         }

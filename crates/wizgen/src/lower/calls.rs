@@ -211,21 +211,22 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                 .icmp_imm_s(IntCC::NotEqual, admission, abi::Admission::Synthetic as i64);
         let tick = self.b.ins().uextend(types::I32, tick);
         self.bind_environment()?;
-        self.consume_fuel(tick);
+        self.consume_fuel(tick, charge);
         Ok(())
     }
 
     pub(super) fn checkpoint(&mut self) {
         let zero = self.b.ins().iconst(types::I32, 0);
-        self.consume_fuel(zero);
+        self.consume_fuel(zero, zero);
     }
 
     pub(super) fn charge_iteration(&mut self) {
+        let zero = self.b.ins().iconst(types::I32, 0);
         let one = self.b.ins().iconst(types::I32, 1);
-        self.consume_fuel(one);
+        self.consume_fuel(one, zero);
     }
 
-    fn consume_fuel(&mut self, tick: Value) {
+    fn consume_fuel(&mut self, tick: Value, entry: Value) {
         let interrupt = self.context_word(abi::CONTEXT_INTERRUPT);
         let fuel = self.context_word(abi::CONTEXT_FUEL);
         let left = self.b.ins().isub(fuel, tick);
@@ -243,7 +244,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         let call = self
             .b
             .ins()
-            .call(self.runtime.checkpoint, &[self.ctx, site]);
+            .call(self.runtime.checkpoint, &[self.ctx, site, entry]);
         let status = self.b.inst_results(call)[0];
         let plan = self.failure_block();
         self.b.ins().brif(status, plan, &[], done, &[]);
