@@ -95,7 +95,7 @@ def session(argv, cwd, env, framed, steps, directory, *, reference_run=False):
         for step in steps:
             if reference_run and "expect" in step:
                 settle()
-                transcript.append({**step["expect"], "id": step["send"]["id"]})
+                transcript.append({"id": step.get("send", {}).get("id"), **step["expect"]})
                 continue
             if "send" in step or "raw" in step:
                 if "{workspace}" in json.dumps(step):
