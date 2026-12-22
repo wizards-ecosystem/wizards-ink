@@ -272,7 +272,7 @@ fn literal(s: Syntax, node: NodeId) -> Ctor? {
 }
 
 /// Every integer a literal or range pattern writes, each sign applied, or None when one does
-/// not read.
+/// not read or a range lacks an end.
 pub fn integers(s: Syntax, node: NodeId) -> List<(Bool, Uint128)>? {
     var found = List<(Bool, Uint128)>()
     var negative = false
@@ -292,7 +292,7 @@ pub fn integers(s: Syntax, node: NodeId) -> List<(Bool, Uint128)>? {
             _ => {}
         }
     }
-    Some(found)
+    if view.kind(s, node) == RangePat && found.len() < 2 { None } else { Some(found) }
 }
 
 /// Why the integer type `kind` cannot hold `value`.

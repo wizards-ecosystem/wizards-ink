@@ -24,15 +24,13 @@ impl Lowerer<'_, '_, '_> {
             N::PathPat => self.path_pat(node, span, children)?,
             N::TuplePat => PatKind::Tuple(children),
             N::LiteralPat => self.literal_pat(node)?,
-            N::RangePat => match self.pattern_ints(node)? {
-                None => PatKind::Missing(Vec::new()),
-                Some(ints) => {
-                    // A range whose end is still to be written is no empty range.
-                    let inclusive = ints.len() < 2 || self.has(node, T::DotDotEq)?;
-                    let lo = ints.first().copied().unwrap_or(Exact::new(false, 0));
-                    let hi = ints.get(1).copied().unwrap_or(lo);
-                    PatKind::Range { lo, hi, inclusive }
-                }
+            N::RangePat => match self.pattern_ints(node)?.as_deref() {
+                Some(&[lo, hi]) => PatKind::Range {
+                    lo,
+                    hi,
+                    inclusive: self.has(node, T::DotDotEq)?,
+                },
+                _ => PatKind::Missing(Vec::new()),
             },
             N::OrPat => PatKind::Or(children),
             _ => PatKind::Missing(Vec::new()),

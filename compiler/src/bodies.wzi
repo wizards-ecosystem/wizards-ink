@@ -1021,6 +1021,7 @@ fn finish(c: inout Checker) {
                 view
                     .children(c.s, node)
                     .any(fn(part) { view.kind(c.s, part) == ErrorTree })
+            RangePat => exhaust.integers(c.s, node).is_none()
             UnaryExpr => !negates(operator(c, node))
             BinaryExpr => misspelled(c, node)
             _ => false
@@ -7597,8 +7598,9 @@ fn bind_pattern(c: inout Checker, node: NodeId, ty: TypeId) {
         }
         RangePat => {
             refutable(&c, node)
+            let bounds = exhaust.integers(c.s, node) ?? return
             let kind = integer_kind(&c, ty) ?? "Int"
-            for value in exhaust.integers(c.s, node) ?? [] {
+            for value in bounds {
                 in_range(&c, node, value, kind)
             }
             if exhaust.empty_range(c.s, node, kind) {
