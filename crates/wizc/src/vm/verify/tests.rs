@@ -276,7 +276,7 @@ fn a_callee_that_only_counts_takes_no_resource() {
         "resource Token {\n name: String\n}\n\
          fn main() uses io {\n take(Token(name: \"a\"))\n}\n\
          fn take(token: Token) uses io {\n print(token.name)\n}\n\
-         fn close(_token: Token) {\n}\n",
+         fn close(token: Token) {\n let Token(name: _) = token\n}\n",
     );
     assert_eq!(verify_program(&program), Ok(()));
     body_named(&mut program, "take").params[0].ownership = OwnershipClass::Counted;
