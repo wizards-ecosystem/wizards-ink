@@ -197,8 +197,14 @@ impl Lowerer<'_, '_, '_> {
         Ok(if span.is_empty() { around } else { span })
     }
 
-    pub(super) fn walk_node(&mut self, role: Role, node: NodeId) -> Result<Built, CompilerError> {
-        self.walk(Input::new(self.meter, role, Some(node), self.span(node)?)?)
+    pub(super) fn walk_node(
+        &mut self,
+        role: Role,
+        node: NodeId,
+        around: Span,
+    ) -> Result<Built, CompilerError> {
+        let span = self.span_within(node, around)?;
+        self.walk(Input::new(self.meter, role, Some(node), span)?)
     }
 
     pub(super) fn finish_completed(

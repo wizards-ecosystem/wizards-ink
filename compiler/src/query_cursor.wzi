@@ -54,13 +54,19 @@ pub fn under(s: Syntax, offset: Int) -> Under {
         if offset < start || offset > end {
             continue
         }
+        let written = Spot(node, form: Written, start, end)
+        if view.kind(s, node) == ErrorTree && holds_error(s, parent, node) {
+            if start != end {
+                found.expressions.push(written)
+            }
+            continue
+        }
         for child in view.children(s, node) {
             pending.push((child, node))
         }
         if start == end {
             continue
         }
-        let written = Spot(node, form: Written, start, end)
         if is_expression(s, parent, node) {
             found.expressions.push(written)
         }
@@ -107,8 +113,7 @@ fn rank(spot: Spot) -> (Int, Int, Int) {
 fn is_expression(s: Syntax, parent: NodeId, node: NodeId) -> Bool {
     let holder = view.kind(s, parent)
     match view.kind(s, node) {
-        ErrorTree => holds_error(s, parent, node)
-        ParenExpr => false
+        ErrorTree | ParenExpr => false
         TupleExpr => expressions(s, node).len() != 1
         FieldExpr => holder != CallExpr || expressions(s, parent).get(0) != Some(node)
         StringExpr | RejectedStringExpr | LiteralExpr if holder == LiteralPat => false

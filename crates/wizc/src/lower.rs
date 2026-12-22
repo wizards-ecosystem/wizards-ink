@@ -288,17 +288,15 @@ impl<'source, 'meter, 'db> Lowerer<'source, 'meter, 'db> {
         fallback: Span,
     ) -> Result<ExprId, CompilerError> {
         match node {
-            Some(node) => self.lower_expr(node),
+            Some(node) => Ok(self.walk_node(walk::Role::Expr, node, fallback)?.expr()),
             None => self.missing_expr(fallback),
         }
     }
 
-    fn lower_expr(&mut self, node: NodeId) -> Result<ExprId, CompilerError> {
-        Ok(self.walk_node(walk::Role::Expr, node)?.expr())
-    }
-
     fn string_parts(&mut self, node: NodeId) -> Result<Vec<StrPart>, CompilerError> {
-        Ok(self.walk_node(walk::Role::StringParts, node)?.parts())
+        Ok(self
+            .walk_node(walk::Role::StringParts, node, self.span(node)?)?
+            .parts())
     }
 
     fn multiline_string_indent(&self, node: NodeId) -> Result<Option<String>, CompilerError> {
