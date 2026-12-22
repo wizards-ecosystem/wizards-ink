@@ -94,8 +94,7 @@ pub struct Project {
     standard: String
     toolchain: manifest.Toolchain
     tools: Map<String, String>
-    pins: fn(List<String>) -> Result<Map<String, String>, manifest.LoadError>
-        uses (env, process)
+    pins: fn(List<String>) -> Result<Map<String, String>, manifest.LoadError> uses (env, process)
 }
 
 /// A project's modules with the standard modules after its own, and the prelude between them

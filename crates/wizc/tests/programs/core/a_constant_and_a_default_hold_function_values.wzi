@@ -4,7 +4,8 @@ struct Op {
 }
 
 let constant = Op(run: print)
-let listed: List<fn()?> = [None]
+
+let listed: List<Option<fn()>> = [None]
 
 fn call(op: Op = Op(run: print)) uses io {
     (op.run)("default")

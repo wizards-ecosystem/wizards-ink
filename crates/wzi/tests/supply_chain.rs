@@ -559,15 +559,16 @@ fn a_publish_the_registry_stops_part_way_names_no_version_and_a_retry_finishes()
     use std::os::unix::fs::PermissionsExt;
     let (world, seeds) = signed_world("stopped", "");
     let dir = package_dir(&world, "kit", "1.0.0", SAY);
-    let publish = |registry: &Path| {
+    let first = package_dir(&world, "first", "1.0.0", SAY);
+    let publish = |registry: &Path, dir: &Path| {
         publish_to(
             registry,
-            &dir,
+            dir,
             Some(&seeds.publisher),
             Some(&seeds.operator),
         )
     };
-    for (stopped, placed) in [("artifacts", 0), ("index/kit", 1)] {
+    for (stopped, placed) in [("artifacts", 1), ("index/kit", 2)] {
         let registry = world.parent.join(stopped.replace('/', "-"));
         let closed = registry.join(stopped);
         let trees = || {
@@ -575,17 +576,19 @@ fn a_publish_the_registry_stops_part_way_names_no_version_and_a_retry_finishes()
                 .unwrap()
                 .count()
         };
+        let opened = publish(&registry, &first);
+        assert!(opened.status.success(), "{}", text(&opened));
         std::fs::create_dir_all(&closed).unwrap();
         std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o555)).unwrap();
-        let refused = publish(&registry);
+        let refused = publish(&registry, &dir);
         std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert_eq!(refused.status.code(), Some(1), "{}", text(&refused));
         assert_eq!(trees(), placed, "{stopped}: {}", text(&refused));
         let index = registry.join("index/kit/versions.toml");
         assert!(!index.exists(), "{stopped}: the index names a version");
-        let retried = publish(&registry);
+        let retried = publish(&registry, &dir);
         assert!(retried.status.success(), "{}", text(&retried));
-        assert!(index.is_file() && trees() == 1);
+        assert!(index.is_file() && trees() == 2);
     }
 }
 
