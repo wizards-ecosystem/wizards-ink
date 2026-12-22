@@ -94,8 +94,7 @@ it relevant. It is not the project's reason to exist. The useful AI-era observat
 that readable source and compiler-enforced contracts help both generated and human code:
 models can propose edits, humans can review small source, and the compiler can reject
 violations. This is a supporting demonstration after the systems-language and authority
-case has been made. The disclosure practice is one human-written statement
-repeated on every public surface plus a published accountability rule.
+case has been made.
 
 Do not use any of these definitions:
 
