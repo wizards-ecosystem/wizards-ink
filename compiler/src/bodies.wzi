@@ -1867,7 +1867,7 @@ fn definition(
                     }
                     let parts = view.children(c.s, pattern)
                     if view.kind(c.s, pattern) == LiteralPat
-                        && parts.any(fn(part) { holes(c, part).len() > 0 }) {
+                        && parts.any(fn(part) { view.holes(c.s, part).len() > 0 }) {
                         // Stage 0 reads a string pattern with holes as a missing pattern that
                         // keeps them: it takes the parameter's type and only its holes are typed.
                         record(&c, pattern, true, ty)
@@ -2086,12 +2086,8 @@ fn mismatch(c: inout Checker, node: NodeId, found: TypeId, wanted: TypeId, what:
             mismatch_help(&c, found, wanted, required),
         )
     }
-    let diagnostic = report.error(
-        "type-mismatch",
-        view.start(c.s, node),
-        view.end(c.s, node),
-        message,
-    )
+    let (start, end) = view.place(c.s, node)
+    let diagnostic = report.error("type-mismatch", start, end, message)
     c
         .diagnostics
         .push(
@@ -2326,21 +2322,9 @@ fn synthesize(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
     }
 }
 
-/// The holes of a string, rejected ones too.
-fn holes(c: Checker, node: NodeId) -> List<NodeId> {
-    view
-        .children(c.s, node)
-        .filter(
-            fn(part) {
-                let kind = view.kind(c.s, part)
-                kind == StringHole || kind == RejectedStringHole
-            },
-        )
-}
-
 /// Types each hole's expression on its own; a hole with none is a failed expression over the hole.
 fn type_holes(c: inout Checker, node: NodeId) {
-    for hole in holes(c, node) {
+    for hole in view.holes(c.s, node) {
         let inner = view
             .children(c.s, hole)
             .filter(fn(part) { view.is_expression(view.kind(c.s, part)) })
@@ -5165,10 +5149,12 @@ fn call_value(
     match c.world.types.kind(shallow(&c, ty)) {
         Callable(_, _, _) => finish_call(&c, Value(ty), args, None, expected)
         Never => {
+            apply_written(&c, node, Value(ty), [])
             ignored(&c, args)
             never(&c)
         }
         _ => {
+            apply_written(&c, node, Value(ty), [])
             let shown = shown_resolved(&c, ty)
             error_at(
                 &c,
@@ -7661,8 +7647,7 @@ fn closure(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
     c.frames.push(frame(!c.lent.entries.contains_key(node.index)))
     var param_types = List<TypeId>()
     for at in 0..params.len() {
-        let sides = view.children(c.s, params[at])
-        let ty = match sides.get(1) {
+        let ty = match view.param_type(c.s, params[at]) {
             Some(written) => lower(&c, written)
             None => expected_params.get(at) ?? fresh(&c)
         }
@@ -7670,7 +7655,7 @@ fn closure(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
         let _ = new_slot(&c, ty)
     }
     for at in 0..params.len() {
-        let pattern = view.children(c.s, params[at]).get(0) ?? continue
+        let pattern = view.patterns(c.s, params[at]).get(0) ?? continue
         bind_param(
             &c,
             pattern,
@@ -7845,17 +7830,8 @@ fn bind_pattern(c: inout Checker, node: NodeId, ty: TypeId) {
             c.sharing = None
         }
         LiteralPat => {
-            refutable(&c, node)
-            // A string pattern with holes is refused, and stage 0 still types it as a failed expression.
-            var refused = false
-            for string in parts {
-                if holes(c, string).len() > 0 {
-                    type_holes(&c, string)
-                    record(&c, string, false, c.world.types.failed())
-                    refused = true
-                }
-            }
-            if !refused {
+            if !refused_string(&c, parts) {
+                refutable(&c, node)
                 let found = if parts.len() > 0 {
                     scalar(&c, "String")
                 } else {
@@ -7890,6 +7866,19 @@ fn bind_pattern(c: inout Checker, node: NodeId, ty: TypeId) {
         ErrorTree => {}
         _ => panic("a pattern holds only pattern forms and error trees")
     }
+}
+
+/// Whether a literal pattern is a string with holes, which is refused: each hole is still typed.
+fn refused_string(c: inout Checker, parts: List<NodeId>) -> Bool {
+    var refused = false
+    for string in parts {
+        if view.holes(c.s, string).len() > 0 {
+            type_holes(&c, string)
+            record(&c, string, false, c.world.types.failed())
+            refused = true
+        }
+    }
+    refused
 }
 
 /// Binds a binder's pattern, which may not fail to match.
@@ -8124,6 +8113,9 @@ fn mark_names(c: inout Checker, node: NodeId, repeated: Bool = false) {
                 for inner in view.children(c.s, part) {
                     pending.push((inner, true))
                 }
+            }
+            LiteralPat => {
+                let _ = refused_string(&c, view.children(c.s, part))
             }
             _ => {
                 for inner in view.children(c.s, part) {

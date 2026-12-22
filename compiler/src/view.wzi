@@ -352,6 +352,13 @@ pub fn patterns(s: Syntax, node: NodeId) -> List<NodeId> {
     children(s, node).filter(fn(child) { is_pattern(kind(s, child)) })
 }
 
+/// The holes of a string, rejected ones too.
+pub fn holes(s: Syntax, node: NodeId) -> List<NodeId> {
+    children(s, node).filter(
+        fn(part) { kind(s, part) == StringHole || kind(s, part) == RejectedStringHole },
+    )
+}
+
 pub fn value_after(s: Syntax, node: NodeId, marker: TokenKind) -> NodeId? {
     let from = token_of(s, node, marker).map(fn(at) { s.tokens.starts[at + 1] }) ?? 0
     for child in expressions(s, node) {
@@ -365,7 +372,10 @@ pub fn value_after(s: Syntax, node: NodeId, marker: TokenKind) -> NodeId? {
 /// Whether a node leaves out an expression or a pattern its form needs.
 pub fn lacks_part(s: Syntax, node: NodeId) -> Bool {
     let written = fn(part) { start(s, part) < end(s, part) }
-    let count = expressions(s, node).filter(written).len()
+    // A missing block was refused where it was due, and reads as an empty one.
+    let count = expressions(s, node)
+        .filter(fn(part) { written(part) || kind(s, part) == Block })
+        .len()
     lacks_expression(s, node) || lacks_pattern(s, node)
         || match kind(s, node) {
             UnaryExpr |
@@ -383,6 +393,8 @@ pub fn lacks_part(s: Syntax, node: NodeId) -> Bool {
             BinaryExpr | IndexExpr | RangeExpr => count < 2
             IfExpr => count < if child(s, node, LetCondition).is_some() { 1 } else { 2 }
             ClosureExpr => child(s, node, Block).is_none()
+            // A string pattern with a hole was refused, and matches nothing.
+            LiteralPat => children(s, node).any(fn(string) { holes(s, string).len() > 0 })
             _ => false
         }
 }

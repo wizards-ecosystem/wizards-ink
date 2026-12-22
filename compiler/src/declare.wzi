@@ -1034,7 +1034,7 @@ fn lower_def(d: inout Declarer, s: Syntax, node: NodeId, id: Int) {
     var fields = List<Field>()
     var named = Set<String>()
     for field in view.children_of(s, node, FieldDef) {
-        let name = view.words(s, field).get(0) ?? Word(text: "", start: 0, end: 0)
+        let name = view.words(s, field).get(0) ?? continue
         if named.contains(name.text) {
             complain(
                 &d,
