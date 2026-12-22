@@ -512,13 +512,8 @@ fn assign(l: inout Lowering, node: NodeId) -> Value? {
         InSlot(slot) if steps.len() == 0 => Some(slot)
         _ => None
     }
-    // A linear binding replaced whole first releases what its moves left of it.
-    let residue = if copyable(&l, ty) { None } else { whole }
     if let Some(slot) = whole {
-        if !reaches(l, value, slot) && !shadowed(l, slot) {
-            if let Some(slot) = residue {
-                lower_cleanup.release(&l, [slot], at)
-            }
+        if copyable(&l, ty) && !reaches(l, value, slot) && !shadowed(l, slot) {
             let _ = lower.expr(&l, value, Into(Register(index: slot))) ?? return None
             l.b.free_to(mark)
             return Some(Unwanted)
@@ -527,12 +522,39 @@ fn assign(l: inout Lowering, node: NodeId) -> Value? {
     let location = destination(&l, target) ?? return None
     let found = lower.expr(&l, value, Anywhere) ?? return None
     let into = lower_domains.checked(&l, location, at)
-    if let Some(slot) = residue {
-        lower_cleanup.release(&l, [slot], at)
-    }
+    release_residue(&l, target, into, ty, at)
     write(&l, into, found, at)
     l.b.free_to(mark)
     Some(Unwanted)
+}
+
+/// Releases what the moves of its linear parts left of the value `into` holds, which a replacement
+/// that is ready abandons.
+fn release_residue(
+    l: inout Lowering,
+    target: NodeId,
+    into: wirm.Place,
+    ty: TypeId,
+    at: wirm.Span,
+) {
+    var place = target
+    while view.kind(l.s, place) == ParenExpr {
+        place = lower.first_child(l, place) ?? return
+    }
+    if copyable(&l, ty) || !l.residues[l.typed.module - l.world.hosts].contains(place) {
+        return
+    }
+    if let Local(slot) = into.root {
+        if into.path.index == 0 {
+            return lower_cleanup.release(&l, [slot.index], at)
+        }
+    }
+    let mark = l.b.mark()
+    let part = l.b.temp()
+    let load = l.b.load(part, wirm.Operand(place: into, mode: Moved), at)
+    lower.writes(&l, load, ty)
+    lower_cleanup.release(&l, [part.index], at)
+    l.b.free_to(mark)
 }
 
 /// Whether `slot` has a shadow, which only a write of the whole slot empties of the value it kept.
@@ -638,11 +660,7 @@ fn tuple_assign(
         let class = lower.class(&l, ty)
         let source = wirm.path(&l.program, parts.map(fn(part) { ToField(part) }))
         let at = lower.span(l, leaf)
-        if let Local(slot) = into.place.root {
-            if into.place.path.index == 0 && !copyable(&l, ty) {
-                lower_cleanup.release(&l, [slot.index], at)
-            }
-        }
+        release_residue(&l, leaf, into.place, ty, at)
         let _ = l
             .b
             .tuple_write(into.place.root, into.place.path, whole, source, class, at)

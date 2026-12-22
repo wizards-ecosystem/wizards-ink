@@ -1,0 +1,42 @@
+resource Ledger {
+    name: String
+}
+
+fn close(l: Ledger) uses io {
+    match l {
+        Ledger(name) => print("closed {name}")
+    }
+}
+
+struct Box {
+    l: Ledger
+    ch: Channel<Ledger>
+}
+
+struct Shelf {
+    box: Box
+    n: Int
+}
+
+fn fresh(name: String) -> Box uses io {
+    print("building {name}")
+    let ch: Channel<Ledger> = channel(1)
+    ch.send(Ledger(name: "queue of {name}"))
+    Box(l: Ledger(name), ch)
+}
+
+fn main() uses io {
+    var b = fresh("a")
+    close(b.l)
+    b = fresh("b")
+    var s = Shelf(box: fresh("c"), n: 0)
+    close(s.box.l)
+    s.box = fresh("d")
+    close(b.l)
+    close(s.box.l)
+    var n = 0
+    (b, (s.box, n)) = (fresh("e"), (fresh("f"), 1))
+    print("replaced both {n}")
+    close(b.l)
+    close(s.box.l)
+}
