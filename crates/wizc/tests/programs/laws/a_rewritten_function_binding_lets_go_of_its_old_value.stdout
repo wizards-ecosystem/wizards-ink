@@ -8,6 +8,12 @@ after reassigned
 the first closure holds 1 after 0
 closed tupled: first
 after the tuple assignment
+the second closure holds 1 after 1
 closed tupled: second
+a plain function holds 1 after 2
 the tupled block is left
 after tupled
+closed called
+the called closure holds 1
+after the call
+a ledger's name has 3 letters

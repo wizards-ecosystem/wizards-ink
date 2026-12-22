@@ -31,7 +31,8 @@ pub fn last_uses(program: inout wirm.Program, b: inout Body, movable: Set<Int>) 
     let next = ownership_flow.control_edges(b)
     let splits = (0..next.len()).to_list().filter(fn(pc) { next[pc].len() == 2 })
     let projections = projected_bases(b)
-    let shadowed = shadowed_slots(program, b)
+    let shadowed =
+        (0..b.shadows.len()).to_list().filter(fn(reg) { b.shadows[reg] >= 0 }).to_set()
     var flows = ownership_flow.flows_with_plans(program, b)
     ownership_flow.read_borrowed_roots(b, next, &flows)
     var drops = candidates(program, b, flows, owners)
@@ -194,22 +195,6 @@ fn counted_after(
     after.map(fn(code) { code == wirm.class_code(Counted) })
 }
 
-/// The shadowed bindings, which no plan names: their shadows are the owners plans name.
-fn shadowed_slots(program: wirm.Program, b: Body) -> Set<Int> {
-    var named = ownership_flow.plan_registers(program, b)
-    for pc in 0..b.ops.len() {
-        let cleanup = disposition.derived(b, pc, "cleanup") ?? continue
-        let plan = b.words[disposition.word_of(b, pc, cleanup[0])]
-        for entry in program.plans.items[plan].entries {
-            named.add(entry.slot.index)
-        }
-    }
-    (0..b.shadows.len())
-        .to_list()
-        .filter(fn(reg) { b.shadows[reg] >= 0 && !named.contains(reg) })
-        .to_set()
-}
-
 /// Whether instruction `pc` reads or writes `reg` and leaves a value in it.
 fn holds_after(program: wirm.Program, b: Body, flow: Flow, pc: Int, reg: Int) -> Bool {
     let touched =
@@ -252,6 +237,8 @@ fn projected_bases(b: Body) -> Map<Int, List<Int>> {
     found
 }
 
+/// The registers some instruction leaves counted and nothing pins. A temporary holds one value
+/// after another, so a linear one it holds elsewhere does not pin it.
 fn candidates(
     program: wirm.Program,
     b: Body,
@@ -282,7 +269,9 @@ fn candidates(
             }
             Linear | Resource => {
                 for reg in ownership_flow.changes(flows[pc]) {
-                    pinned.add(reg)
+                    if reg < b.shadow_end {
+                        pinned.add(reg)
+                    }
                 }
             }
         }

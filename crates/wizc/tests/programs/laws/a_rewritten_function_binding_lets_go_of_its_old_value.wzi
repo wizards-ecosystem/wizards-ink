@@ -40,8 +40,27 @@ fn tupled() uses io {
         print("the first closure holds {f()} after {n}")
         (f, n) = (keeper(filled("tupled: second")), 1)
         print("after the tuple assignment")
+        print("the second closure holds {f()} after {n}")
+        (f, n) = (one, 2)
+        print("a plain function holds {f()} after {n}")
     }
     print("the tupled block is left")
+}
+
+fn one() -> Int {
+    1
+}
+
+fn size(l: Ledger) -> Int {
+    match l {
+        Ledger(name: name) => name.len()
+    }
+}
+
+fn called() uses io {
+    print("the called closure holds {keeper(filled("called"))()}")
+    print("after the call")
+    print("a ledger's name has {size(Ledger(name: "abc"))} letters")
 }
 
 fn main() uses io {
@@ -49,4 +68,5 @@ fn main() uses io {
     print("after reassigned")
     tupled()
     print("after tupled")
+    called()
 }

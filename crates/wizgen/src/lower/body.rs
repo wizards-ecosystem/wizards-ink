@@ -319,10 +319,15 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                 self.replace(target, operand)
             }
             Op::WritePath(target, operand) => self.replace(target, operand),
-            Op::TupleWrite(root, path, tuple, selected, _) => self.replace(
-                Place { root, path },
-                Operand::at(Root::Local(tuple), selected, Mode::Move),
-            ),
+            Op::TupleWrite(root, path, tuple, selected, _) => {
+                if let (Root::Local(reg), 0) = (root, path) {
+                    self.forget_shadow(reg);
+                }
+                self.replace(
+                    Place { root, path },
+                    Operand::at(Root::Local(tuple), selected, Mode::Move),
+                )
+            }
             Op::Set(dst) | Op::Deque(dst) => self.empty_store(dst),
             Op::CheckPlace(root, path) => self.check_place(root, path),
             Op::Decompose(dst, source, _) => self.decompose(dst, source),
