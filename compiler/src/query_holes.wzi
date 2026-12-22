@@ -34,7 +34,10 @@ pub struct Answer {
     fits: List<Fit>
 }
 
-pub fn all(snapshot: Snapshot, request: inout Request) -> Result<List<json.Value>, String> {
+pub fn all(
+    snapshot: Snapshot,
+    request: inout Request,
+) -> Result<List<json.Value>, String> {
     let found = snapshot.analysis.program.world
     var holes = List<json.Value>()
     for index in 0..snapshot.count {

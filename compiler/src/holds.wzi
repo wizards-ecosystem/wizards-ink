@@ -37,11 +37,7 @@ pub struct Holds {
 /// Both least fixed points, found by a worklist that revisits a definition only when one it reads
 /// changed; a release only rises, at most twice, so each definition is settled a bounded number of
 /// times.
-pub fn solve(
-    found: World,
-    readers: List<List<Int>>,
-    meter: inout Meter,
-) -> Holds {
+pub fn solve(found: World, readers: List<List<Int>>, meter: inout Meter) -> Holds {
     var held = Holds(
         readers,
         resources: [],
@@ -87,12 +83,7 @@ pub fn require_cleanup(
     }
 }
 
-fn propagate(
-    found: World,
-    held: inout Holds,
-    inputs: List<Int>,
-    meter: inout Meter,
-) {
+fn propagate(found: World, held: inout Holds, inputs: List<Int>, meter: inout Meter) {
     var pending = inputs
     var queued = found.defs.map(fn(_) { false })
     for index in inputs {

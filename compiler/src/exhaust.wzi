@@ -750,11 +750,7 @@ fn is_undecidable(world: World, ty: TypeId) -> Bool {
 }
 
 /// A row as rows whose heads are no or-patterns: one per alternative, in order.
-fn expanded(
-    search: inout Search,
-    world: inout World,
-    row: List<Int>,
-) -> List<List<Int>> {
+fn expanded(search: inout Search, world: inout World, row: List<Int>) -> List<List<Int>> {
     let first = row.get(0) ?? return [row]
     var found = List<List<Int>>()
     var pending = [first]

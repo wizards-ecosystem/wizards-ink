@@ -3856,8 +3856,8 @@ fn enum_with_variant(c: Checker, written: String) -> String? {
 /// The name in reach nearest to `written`, a nearer scope winning at equal distance: locals, the
 /// module's functions and constants, its variants, the prelude's values, then its functions.
 fn suggestion(c: inout Checker, written: String) -> String? {
-    let names = c.locals.names.len() + c.catalog.fns.len() + c.catalog.consts.len()
-    if !c.world.types.meter.charge(names, 0) {
+    let count = c.locals.names.len() + c.catalog.fns.len() + c.catalog.consts.len()
+    if !c.world.types.meter.charge(count, 0) {
         return None
     }
     var ranks = Map<String, Int>()

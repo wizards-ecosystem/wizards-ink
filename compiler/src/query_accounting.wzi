@@ -136,10 +136,7 @@ pub fn admit_source(
     if request.meter.stopped.is_none() && bytes > request.limits.source_bytes {
         return Err(stop(&request, "source_bytes"))
     }
-    let _ = request.meter.charge(
-        1 + work_per_byte * bytes,
-        1 + storage_per_byte * bytes,
-    )
+    let _ = request.meter.charge(1 + work_per_byte * bytes, 1 + storage_per_byte * bytes)
     if let Some(field) = request.meter.stopped {
         return Err(failure(request.limits, field))
     }

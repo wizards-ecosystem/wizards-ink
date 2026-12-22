@@ -41,11 +41,7 @@ pub struct Shapes {
     functions: List<Reach>
 }
 
-pub fn solve(
-    found: World,
-    readers: List<List<Int>>,
-    meter: inout Meter,
-) -> Shapes {
+pub fn solve(found: World, readers: List<List<Int>>, meter: inout Meter) -> Shapes {
     var delegated = Set<Int>()
     var authority = Set<Int>()
     for builtin in found.builtins {
