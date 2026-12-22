@@ -41,7 +41,6 @@ pub struct Context<'program> {
     /// The program's types and every type derived from them.
     pub types: RefCell<Types>,
     builtins: RefCell<HashMap<u32, Signature>>,
-    facts: Cell<usize>,
 }
 
 /// Each body's type parameter count and capture declarations.
@@ -89,21 +88,11 @@ impl Program {
             closures: closures(&self.bodies),
             types: RefCell::new(self.types.clone()),
             builtins: RefCell::new(HashMap::new()),
-            facts: Cell::default(),
         }
     }
 }
 
 impl<'program> Context<'program> {
-    /// Counts `facts` more the verifier keeps.
-    pub(crate) fn keep(&self, facts: usize) -> Result<(), &'static str> {
-        self.facts.set(self.facts.get().saturating_add(facts));
-        if self.facts.get() > MAX_VERIFIER_FACTS {
-            return Err(TOO_MANY_FACTS);
-        }
-        Ok(())
-    }
-
     /// A context over parts of a program whose bodies change while it is in use.
     #[expect(
         clippy::too_many_arguments,
@@ -137,7 +126,6 @@ impl<'program> Context<'program> {
             closures: closures(bodies),
             types: RefCell::new(types.clone()),
             builtins: RefCell::new(HashMap::new()),
-            facts: Cell::default(),
         }
     }
 
@@ -218,6 +206,7 @@ pub fn infer(context: &Context<'_>, body: &Body) -> Inferred {
         context,
         body,
         uses: None,
+        bound: Cell::default(),
         pc: Cell::default(),
     };
     if length > 0 {
@@ -280,6 +269,8 @@ pub struct Walked {
     pub annotated: Vec<bool>,
     /// Each generic code a strict walk saw named, with its type parameters bound, and where first.
     pub(crate) uses: BTreeMap<(Generic, Binding), usize>,
+    /// How many types `uses` binds.
+    pub(crate) bound: usize,
 }
 
 /// Code whose type parameters an instruction binds.
@@ -317,6 +308,7 @@ pub fn walk(
         context,
         body,
         uses: strict.then(RefCell::default),
+        bound: Cell::default(),
         pc: Cell::default(),
     };
     let mut state = vec![Type::Void; registers];
@@ -398,6 +390,7 @@ pub fn walk(
         typing: record.typing,
         annotated: record.annotated,
         uses: walker.uses.map(RefCell::into_inner).unwrap_or_default(),
+        bound: walker.bound.get(),
     })
 }
 
@@ -527,6 +520,7 @@ struct Walker<'walk, 'program> {
     context: &'walk Context<'program>,
     body: &'walk Body,
     uses: Option<RefCell<BTreeMap<(Generic, Binding), usize>>>,
+    bound: Cell<usize>,
     pc: Cell<usize>,
 }
 
@@ -683,7 +677,10 @@ impl Walker<'_, '_> {
             && let Entry::Vacant(first) = uses.borrow_mut().entry((generic, binding.clone()))
         {
             first.insert(self.pc.get());
-            self.context.keep(types)?;
+            self.bound.set(self.bound.get().saturating_add(types));
+            if self.bound.get() > MAX_VERIFIER_FACTS {
+                return Err(TOO_MANY_FACTS);
+            }
         }
         Ok(())
     }

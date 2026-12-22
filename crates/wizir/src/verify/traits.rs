@@ -254,6 +254,8 @@ impl Solver<'_> {
 pub(super) struct Found {
     pub(super) asked: Vec<(BodyId, usize, TypeId, Trait)>,
     pub(super) uses: Vec<(BodyId, usize, Generic, Binding)>,
+    /// How many types `uses` binds.
+    pub(super) bound: usize,
     /// Each conformance's bodies, their type parameters bound over the conformance's.
     pub(super) arms: Vec<(usize, BodyId, Binding)>,
 }

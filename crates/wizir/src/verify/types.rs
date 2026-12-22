@@ -5,6 +5,7 @@ use crate::code::{
     Types, Typing,
 };
 use crate::ids::{Close, MainAbi, StructId};
+use crate::image::{MAX_VERIFIER_FACTS, TOO_MANY_FACTS};
 use crate::types::{Context, Event, falls_through, frame_points, walk};
 
 use super::traits::{Found, Trait};
@@ -418,6 +419,8 @@ fn body_types(
     found
         .asked
         .extend(asked.map(|((ty, wanted), pc)| (id, pc, ty, wanted)));
+    found.bound = found.bound.saturating_add(walked.bound);
+    site.require(found.bound <= MAX_VERIFIER_FACTS, TOO_MANY_FACTS)?;
     let uses = walked.uses.into_iter();
     found
         .uses
