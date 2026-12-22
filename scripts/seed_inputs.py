@@ -1,7 +1,6 @@
 """Collect a candidate's source, locked dependencies and pinned Linux bootstrap tools."""
 
 import argparse
-import gzip
 import json
 from pathlib import Path
 import shutil
@@ -29,19 +28,18 @@ def installer(directory, name, expected):
 
 
 def pack_vendor(root, archive):
-    """Do not include checkout time, owner, umask or creation order in the archive."""
-    with archive.open("xb") as output, gzip.GzipFile(filename="", mode="wb", fileobj=output, mtime=0) as stream:
-        with tarfile.open(fileobj=stream, mode="w|") as bundle:
-            for path in sorted(root.rglob("*")):
-                if path.is_symlink() or not (path.is_dir() or path.is_file()):
-                    raise ValueError(f"unexpected dependency entry: {path}")
-                if path.is_file():
-                    info = tarfile.TarInfo(path.relative_to(root).as_posix())
-                    metadata = path.stat()
-                    info.mode = 0o755 if metadata.st_mode & 0o111 else 0o644
-                    info.size = metadata.st_size
-                    with path.open("rb") as source:
-                        bundle.addfile(info, source)
+    """Leave out checkout time, owner, umask, creation order and the host's zlib, so two hosts write the same bytes."""
+    with tarfile.open(archive, mode="x:") as bundle:
+        for path in sorted(root.rglob("*")):
+            if path.is_symlink() or not (path.is_dir() or path.is_file()):
+                raise ValueError(f"unexpected dependency entry: {path}")
+            if path.is_file():
+                info = tarfile.TarInfo(path.relative_to(root).as_posix())
+                metadata = path.stat()
+                info.mode = 0o755 if metadata.st_mode & 0o111 else 0o644
+                info.size = metadata.st_size
+                with path.open("rb") as source:
+                    bundle.addfile(info, source)
 
 
 def collect(out, revision):
@@ -64,12 +62,12 @@ def collect(out, revision):
         vendor = work / "vendor"
         subprocess.run(["cargo", "vendor", "--locked", "--versioned-dirs", vendor],
                        cwd=checkout, check=True, stdout=subprocess.DEVNULL)
-        dependencies = inputs / "vendor.tar.gz"
+        dependencies = inputs / "vendor.tar"
         pack_vendor(vendor, dependencies)
         for name, expected in RUST.items():
             installer(inputs, name, expected)
         record = {
-            "kind": "wizzy-seed-inputs-v2",
+            "kind": "wizzy-seed-inputs-v3",
             "revision": identity["revision"],
             "tree": identity["tree"],
             "source": {"path": source.name, "sha256": identity["sha256"]},

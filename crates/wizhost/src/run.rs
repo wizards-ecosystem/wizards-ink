@@ -130,7 +130,7 @@ impl Admitted<'_> {
             Err(failure) => return failure.exit_code(),
         };
         if let Some(closed) = stdout.closed().or(stderr.closed()) {
-            return closed;
+            return ExitCode::from(closed);
         }
         let code = match report_outcome(&launch, &outcome, seed, observation_error.as_ref()) {
             Ok(code) => code,

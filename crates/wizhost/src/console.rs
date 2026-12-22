@@ -5,7 +5,6 @@ use std::process::ExitCode;
 use wizexec::io::io_reason;
 
 pub use wizrt::closed::Guest;
-use wizrt::closed::exit_for as ended;
 
 #[macro_export]
 macro_rules! out {
@@ -65,6 +64,10 @@ impl WriteFailure {
             Self::Stderr(error) => ended(error).unwrap_or(ExitCode::FAILURE),
         }
     }
+}
+
+fn ended(error: &io::Error) -> Option<ExitCode> {
+    wizrt::closed::exit_for(error).map(ExitCode::from)
 }
 
 pub fn stdout(text: fmt::Arguments<'_>) -> Result<(), WriteFailure> {

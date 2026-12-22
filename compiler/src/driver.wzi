@@ -86,12 +86,18 @@ pub fn shown_diagnostics(
     all
 }
 
-/// A project mode's arguments: the project's root, the standard sources, and what the toolchain
-/// file says of the toolchain that launched this compiler.
+/// A project mode's arguments: the project's root, the standard sources, what the toolchain file
+/// says of the toolchain that launched this compiler, and the digests of the build tools the
+/// lock's trust rows name, which `pins` reads once a load asks for them.
 pub struct Project {
     root: String
     standard: String
     toolchain: manifest.Toolchain
+    tools: Map<String, String>
+    pins: fn(List<String>) -> Result<Map<String, String>, manifest.LoadError> uses (
+        env,
+        process
+    )
 }
 
 /// A project's modules with the standard modules after its own, and the prelude between them
@@ -122,7 +128,7 @@ pub fn open_project(
     wanted: Project,
     prelude: Bool,
 ) -> Result<Result<Opened, String>, fs.Error>
-    uses fs.read
+    uses env, fs.read, process
 {
     Ok(
         match try read_project(caps, wanted, prelude) {
@@ -137,7 +143,7 @@ pub fn read_project(
     wanted: Project,
     prelude: Bool,
 ) -> Result<Result<Opened, ProjectFailure>, fs.Error>
-    uses fs.read
+    uses env, fs.read, process
 {
     let sources = try fs.read_only(caps, wanted.standard)
     let found = match try language_of(sources) {
@@ -159,25 +165,19 @@ pub fn read_project(
             return Ok(Err(refused(loader.no_sources(wanted.root))))
         Err(error) => return Err(error)
     }
-    let root = loader.reach(
+    let reached = loader.reach(
         folder,
         wanted.root,
         wanted.toolchain,
         fn(path) { fs.read_only(caps, path) },
     )
+    let root = loader.Root(..reached, tools: wanted.tools)
     let loaded = match loader.load_project(root, sources, wanted.toolchain, found.names) {
         Ok(loaded) => loaded
         Err(loader.Unloaded.Refused(error)) => return Ok(Err(refused(error)))
-        Err(loader.Unloaded.Tools(_)) => {
-            return Ok(
-                Err(
-                    ProjectFailure(
-                        code: "missing-trust",
-                        message: "this load cannot verify build tool digests",
-                        path: Some("wzi.lock"),
-                    ),
-                ),
-            )
+        Err(loader.Unloaded.Tools(names)) => match wanted.pins(names) {
+            Ok(tools) => return read_project(caps, Project(..wanted, tools), prelude)
+            Err(error) => return Ok(Err(refused(error)))
         }
     }
     var program = loaded.program

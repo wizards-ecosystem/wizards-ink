@@ -22,15 +22,20 @@ The same seeded, shrinking generators hold three more surfaces to stated propert
 (`support/capability.rs`), and native binding declarations with their one-token mutants (`support/binding.rs`).
 The commit tier runs a few cases a seed; each has an ignored larger corpus the nightly soak runs.
 
+`examples/image_mutants.rs` changes one field of a valid image at random. Each mutant the verifier accepts runs on
+the VM and, if its `main` ended within the step bound, as native code, which must show the same output, failure and
+exit code. `verify.py gates` and the night's `mutants` job run it on images the Wizzy compiler wrote.
+
 ## Tracked seed corpora
 
 The checked corpus contains 46 seeds and 13,684 bytes. The selection considered the
 `.wzi` files under `examples/` and `crates/wizc/tests/`,
 then kept one compact seed for each materially different accepted, recovery, backend,
-or package shape. The `wirm_image` seeds are not kept: they are the WIR-M images this toolchain
-makes of `examples/v0.1/hello.wzi`, `structs.wzi`, `enums.wzi` and `collections.wzi`
+or package shape. The `wirm_image` seeds are not kept: they are the monomorphic WIR-M images
+made of `examples/v0.1/hello.wzi`, `structs.wzi`, `enums.wzi` and `collections.wzi`
 (`image_seeds()` in `src/lib.rs`), which the seed test replays in memory and `scripts/fuzz_matrix.py`
-writes with `examples/image_seeds.rs` before a campaign stages its inputs. The two portable-artifact seeds are what
+writes with `examples/image_seeds.rs` before a campaign stages its inputs. Stage 0 makes them unless `WIZZY_FRONTEND`
+names a toolchain staged with `scripts/toolchain.py <root> --frontend wizzy`, whose compiler then does; the night's campaign sets it. The two portable-artifact seeds are what
 `wzi build --emit image` makes of `examples/v0.1/hello.wzi` and of the scalar-contract artifact fixture, the only corpus programs
 inside the portable subset. The eight checker seeds are six refusal programs, two for linearity and one each for effects,
 task scope, capabilities and exclusivity, and the accepted `examples/v0.2/traits.wzi` and `effects.wzi`.

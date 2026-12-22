@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       checks:
-        description: "Checks, separated by spaces: changed, land, night, or the names `verify.py plan --help` lists"
+        description: "Checks, separated by spaces: changed, land, night, fixed-point, or the names `verify.py plan --help` lists"
         required: true
         default: changed
       ref:
@@ -62,7 +62,6 @@ jobs:
   check:
     name: ${{ matrix.check }}
     needs: plan
-    if: needs.plan.outputs.checks != '[]'
     strategy:
       fail-fast: false
       matrix:
@@ -96,10 +95,10 @@ jobs:
           corepack prepare "pnpm@${PNPM_VERSION}" --activate
           test "$(pnpm --version)" = "$PNPM_VERSION"
       - name: Install the C compiler for the component archive
-        if: contains(fromJSON('["staged-wizzy", "soak"]'), matrix.check) || startsWith(matrix.check, 'bootstrap')
+        if: contains(fromJSON('["staged-wizzy", "soak", "gates", "mutants", "fuzz", "seed"]'), matrix.check) || startsWith(matrix.check, 'bootstrap')
         run: sudo apt-get update && sudo apt-get install -y musl-tools
       - name: Remove SDKs these builds need the disk space of
-        if: contains(fromJSON('["sanitizers", "asan", "soak"]'), matrix.check) || startsWith(matrix.check, 'bootstrap')
+        if: contains(fromJSON('["sanitizers", "asan", "staged-wizzy", "soak", "gates", "mutants", "fuzz", "seed"]'), matrix.check) || startsWith(matrix.check, 'bootstrap')
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet
           df -h /
@@ -120,7 +119,8 @@ jobs:
           restore-keys: fuzz-corpus-
 
       # Ends before the runner's six hours do, so what a night kept is still uploaded.
-      - run: python scripts/verify.py ${{ matrix.command }}
+      # `exec`, because the runner interrupts only the shell's own process, and Python then writes the manifest.
+      - run: exec python scripts/verify.py ${{ matrix.command }}
         timeout-minutes: 335
 
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -137,7 +137,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always() && startsWith(matrix.command, 'night ')
         with:
-          name: night-${{ matrix.check }}-${{ needs.plan.outputs.revision }}
+          name: night-${{ matrix.check }}-${{ needs.plan.outputs.revision }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/night.tar.gz
           if-no-files-found: error
           retention-days: 90

@@ -1,0 +1,18 @@
+// run
+struct Op {
+    run: fn(String) uses io
+}
+
+let constant = Op(run: print)
+
+let listed: List<Option<fn()>> = [None]
+
+fn call(op: Op = Op(run: print)) uses io {
+    (op.run)("default")
+}
+
+fn main() uses io {
+    (constant.run)("constant")
+    print("{listed.len()}")
+    call()
+}

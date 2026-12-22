@@ -28,6 +28,7 @@ import resolve.ModuleKey
 import resolve.Program
 import tree
 import tool_levels
+import tool_plugin
 import tool_sarif
 import toolchain
 import wirm
@@ -45,7 +46,9 @@ fn read_all() -> Bytes uses io {
 }
 
 /// The stage dumps and stdin forms the comparison harness drives: a test interface, not a user one.
-pub fn run(caps: Caps, named: String?, args: List<String>) uses env, fs.read, io, proc {
+pub fn run(caps: Caps, named: String?, args: List<String>)
+    uses env, fs.read, io, proc, process
+{
     let mode = args.get(0) ?? ""
     let rest = if args.len() > 0 { args[1..args.len()] } else { List<String>() }
     match (mode, rest.len()) {
@@ -300,7 +303,7 @@ fn write_diagnostics(bytes: Bytes, found: List<report.Diagnostic>) uses io {
 }
 
 fn check_project(caps: Caps, wanted: Project, options: CheckOptions)
-    uses fs.read, io, proc
+    uses env, fs.read, io, proc, process
 {
     let release = manifest.shown(wanted.toolchain.release)
     let opened = match driver.read_project(caps, wanted, true) {
@@ -459,13 +462,24 @@ fn project(caps: Caps, named: String?, root: String) -> Project
     uses env, fs.read, io, proc
 {
     let tree = located(caps, named)
-    Project(root, standard: tree.standard, toolchain: tree.running)
+    Project(
+        root,
+        standard: tree.standard,
+        toolchain: tree.running,
+        tools: Map<String, String>(),
+        pins: fn(names) {
+            match tool_plugin.pins(caps, tree, names) {
+                Ok(found) => Ok(found.tools)
+                Err(error) => Err(error)
+            }
+        },
+    )
 }
 
 /// The outline of every program module of a project, read from the simulated host's root with
 /// the standard sources, or the reason it did not load.
 fn outline_project(caps: Caps, wanted: Project) -> Result<List<String>, fs.Error>
-    uses fs.read
+    uses env, fs.read, process
 {
     let opened = match try driver.open_project(caps, wanted, false) {
         Ok(opened) => opened
@@ -536,7 +550,7 @@ fn signatures_source(
 
 /// The resolved signatures of every program module of a project.
 fn signatures_project(caps: Caps, wanted: Project) -> Result<List<String>, fs.Error>
-    uses fs.read
+    uses env, fs.read, process
 {
     match try driver.open_project(caps, wanted, true) {
         Ok(o) => {
@@ -621,7 +635,7 @@ fn bodies_source(
 
 /// The typed bodies of every program module of a project.
 fn bodies_project(caps: Caps, wanted: Project) -> Result<List<String>, fs.Error>
-    uses fs.read
+    uses env, fs.read, process
 {
     match try driver.open_project(caps, wanted, true) {
         Ok(o) =>
@@ -717,7 +731,7 @@ fn image_source(
 
 /// The image of a project, its module paths shown from its root.
 fn image_project(caps: Caps, wanted: Project) -> Result<Result<Bytes, String>, fs.Error>
-    uses fs.read
+    uses env, fs.read, process
 {
     let table = match try program_image.table_of(
         try fs.read_only(caps, wanted.standard),

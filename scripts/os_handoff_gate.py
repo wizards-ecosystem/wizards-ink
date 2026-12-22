@@ -44,7 +44,7 @@ RUNTIME_BUDGET = {
     "wizvm": ({"wizir", "wizexec", "wizcomp"}, {"serde"}),
     "wizgen": ({"wizir", "wizexec", "cranelift"}, set()),
     "wizcomp": ({"wizir", "wizexec", "wasmtime", "wasmparser"}, set()),
-    "wizbin": ({"wizir", "wizexec"}, set()),
+    "wizbin": ({"wizir", "wizexec", "wizrt"}, set()),
     "wizbin-component": ({"wizir", "wizexec", "wizbin", "wizcomp"}, set()),
 }
 SEAM_DEPENDENCIES = {

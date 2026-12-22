@@ -1,21 +1,20 @@
 extern crate std;
 
 use std::io::{self, Write};
-use std::process::ExitCode;
 
 // What a shell reports for a process a closed pipe ended: 128 plus SIGPIPE.
 const STATUS: u8 = 141;
 
-/// The quiet exit of a host process whose output's reader has gone, or `None` for any other write failure.
-pub fn exit_for(error: &io::Error) -> Option<ExitCode> {
-    (error.kind() == io::ErrorKind::BrokenPipe).then(|| ExitCode::from(STATUS))
+/// The quiet exit status of a host process whose output's reader has gone, or `None` for any other write failure.
+pub fn exit_for(error: &io::Error) -> Option<u8> {
+    (error.kind() == io::ErrorKind::BrokenPipe).then_some(STATUS)
 }
 
 /// A program's own output stream: a failed write is the program's error, and once the run is over a reader that went away ends the process quietly.
 #[derive(Debug)]
 pub struct Guest<W> {
     stream: W,
-    closed: Option<ExitCode>,
+    closed: Option<u8>,
 }
 
 impl<W: Write> Guest<W> {
@@ -26,7 +25,7 @@ impl<W: Write> Guest<W> {
         }
     }
 
-    pub fn closed(&self) -> Option<ExitCode> {
+    pub fn closed(&self) -> Option<u8> {
         self.closed
     }
 

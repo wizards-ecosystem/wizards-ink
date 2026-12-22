@@ -5,7 +5,6 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-use wizc::authority::CheckedLaunch;
 
 use wit_component::{ComponentEncoder, StringEncoding, embed_component_metadata};
 use wit_parser::Resolve;
@@ -20,7 +19,10 @@ use wizexec::execution::ExecutionProfile;
 use wizexec::foreign::sources::Sources;
 use wizexec::interp::RunOutcome;
 use wizexec::runtime::{ProductionDriver, SimulationDriver};
+use wizir::code::Program;
 
+#[path = "support/image_source.rs"]
+mod image_source;
 mod support;
 
 use support::copy_tree;
@@ -104,11 +106,22 @@ fn world(label: &str) -> World {
     World { scratch, app }
 }
 
-fn open(world: &World) -> Session {
+struct Opened {
+    session: Session,
+    program: Program,
+}
+
+fn open(world: &World) -> Opened {
     package::prepare(&request(), &Project::ambient(&world.app).unwrap()).unwrap();
     let session = Session::open_project(&world.app).unwrap();
     assert!(!session.checked.has_errors(), "{:?}", diagnostics(&session));
-    session
+    let units: Vec<_> = session.modules.iter().map(|module| module.unit()).collect();
+    let program = image_source::program(image_source::of_project(&world.app), || {
+        vm::compile(&session.checked, &units)
+    })
+    .unwrap();
+    drop(units);
+    Opened { session, program }
 }
 
 fn diagnostics(session: &Session) -> Vec<(String, String)> {
@@ -218,11 +231,10 @@ impl Ran {
     }
 }
 
-fn serve(session: &Session, sources: Sources, host: Host<'_>, requests: &[String]) -> Ran {
+fn serve(opened: &Opened, sources: Sources, host: Host<'_>, requests: &[String]) -> Ran {
+    let Opened { session, program } = opened;
     let units: Vec<_> = session.modules.iter().map(|module| module.unit()).collect();
-    let launch = Launch::unflagged(&session.checked, &units)
-        .unwrap()
-        .with_components(sources);
+    let launch = Launch::unflagged_for(program).with_components(sources);
     let (database, out) = match host {
         Host::Real(dir) => (
             dir.join("notes.db").display().to_string(),
@@ -240,13 +252,7 @@ fn serve(session: &Session, sources: Sources, host: Host<'_>, requests: &[String
             driver.directories.insert("/out".to_string());
             driver.roots.insert("/".to_string());
             let outcome = audited(&mut driver, Some(&mut log), |driver| {
-                vm::run_main_with_profile(
-                    &session.checked,
-                    &units,
-                    &launch,
-                    driver,
-                    ExecutionProfile::default(),
-                )
+                vm::run_compiled_main(program, &launch, driver, ExecutionProfile::default())
             });
             (driver.stdout_text(), outcome)
         }
@@ -257,13 +263,7 @@ fn serve(session: &Session, sources: Sources, host: Host<'_>, requests: &[String
                 let mut driver = ProductionDriver::new(args, 7, &mut stdout, &mut stderr)
                     .below(dir.to_path_buf());
                 audited(&mut driver, Some(&mut log), |driver| {
-                    vm::run_main_with_profile(
-                        &session.checked,
-                        &units,
-                        &launch,
-                        driver,
-                        ExecutionProfile::default(),
-                    )
+                    vm::run_compiled_main(program, &launch, driver, ExecutionProfile::default())
                 })
             };
             (String::from_utf8(stdout).unwrap(), outcome)
@@ -419,7 +419,7 @@ fn check_stop(stop: &Stop, ran: &Ran, answers: &[String]) {
     }
 }
 
-fn run_stops(world: &World, session: &Session, host: impl Fn() -> Host<'static>) {
+fn run_stops(world: &World, opened: &Opened, host: impl Fn() -> Host<'static>) {
     let good = key("alpha");
     for stop in stops() {
         let request = if stop.request.starts_with("export:") {
@@ -429,7 +429,7 @@ fn run_stops(world: &World, session: &Session, host: impl Fn() -> Host<'static>)
         };
         let requests = vec!["put:alpha".to_string(), request, "put:after".to_string()];
         let ran = serve(
-            session,
+            opened,
             locked(world, artifact(world, stop.artifact).as_deref()),
             host(),
             &requests,
@@ -461,8 +461,8 @@ impl PartialEq for Artifact {
 fn each_misbehaving_request_is_stopped_by_the_class_that_owns_it_under_the_twins() {
     on_thread(|| {
         let world = world("stops");
-        let session = open(&world);
-        run_stops(&world, &session, || Host::Simulated);
+        let opened = open(&world);
+        run_stops(&world, &opened, || Host::Simulated);
     });
 }
 
@@ -479,6 +479,15 @@ fn an_effect_the_declaration_omits_is_stopped_by_the_language_check() {
         assert_ne!(source, narrowed);
         std::fs::write(&main, narrowed).unwrap();
         package::prepare(&request(), &Project::ambient(&world.app).unwrap()).unwrap();
+        if let Some(checked) = image_source::check(&world.app) {
+            let shown = String::from_utf8(checked.stdout).unwrap();
+            assert_eq!(checked.status.code(), Some(1), "{shown}");
+            assert!(
+                shown.contains("[missing-effect]") && shown.contains("fs"),
+                "{shown}"
+            );
+            return;
+        }
         let session = Session::open_project(&world.app).unwrap();
         assert!(
             diagnostics(&session)
@@ -494,18 +503,18 @@ fn an_effect_the_declaration_omits_is_stopped_by_the_language_check() {
 fn the_note_store_runs_against_real_zstd_and_sqlite_and_agrees_with_the_twins() {
     on_thread(|| {
         let world = world("production");
-        let session = open(&world);
+        let opened = open(&world);
         let (requests, answers) = flow();
         let databases = world.app.clone();
         let real = serve(
-            &session,
+            &opened,
             locked(&world, None),
             Host::Real(&databases),
             &requests,
         );
         assert_eq!(real.outcome.failure, None, "{}", real.stdout);
         assert_eq!(real.answers(requests.len()), answers);
-        let twin = serve(&session, locked(&world, None), Host::Simulated, &requests);
+        let twin = serve(&opened, locked(&world, None), Host::Simulated, &requests);
         assert_eq!(twin.answers(requests.len()), real.answers(requests.len()));
         assert!(
             databases.join("notes.db").is_file(),
@@ -513,6 +522,6 @@ fn the_note_store_runs_against_real_zstd_and_sqlite_and_agrees_with_the_twins() 
         );
         let scratch = databases.clone();
         let leaked: &'static Path = Box::leak(scratch.into_boxed_path());
-        run_stops(&world, &session, || Host::Real(leaked));
+        run_stops(&world, &opened, || Host::Real(leaked));
     });
 }

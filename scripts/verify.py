@@ -3,10 +3,14 @@
 `changed` maps the paths a change touched to the deep checks that cover them and runs only those.
 `bootstrap` builds the compiler through three generations in a fresh directory.
 `generations` compares retained compilers with each other and with the VM.
+`seed` rebuilds a retained bootstrap from archives of its source, crates and Rust installers.
+`gates` runs the `wzi` suites, the native, component and package gates and a short image mutation run against
+a staged Wizzy compiler.
 `land` is the landing check a batch passes before `main` moves: every Cargo step uses the `fuzz`
 profile, so it builds the workspace once. `night` runs unattended on Linux at a clean HEAD: it writes
 `<out>/<revision>/manifest.json`, with the digest of every retained file, and `findings.md`, compared
-with the previous night. `ci --job NAME` runs the CI jobs by name and `deep --job NAME` the deep checks;
+with the previous night. `fixed-point` reads the parts of a night at one revision and says which of the eleven
+checks of ADR-0225 item 1 hold. `ci --job NAME` runs the CI jobs by name and `deep --job NAME` the deep checks;
 the workflows install toolchains and check nothing of their own. `plan` prints the checks verify.yml runs,
 one hosted runner each. `--dry` prints a plan and runs nothing.
 """
@@ -29,12 +33,13 @@ import tarfile
 import tempfile
 import time
 from collections.abc import Callable
-from contextlib import ExitStack
 from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import bootstrap_artifacts
+import seed
+import seed_inputs
 
 ROOT = Path(__file__).resolve().parent.parent
 # Defaults for the site build; a caller that sets one, such as a promoted build, wins.
@@ -258,16 +263,13 @@ def tool_frontends(root: Path) -> str | None:
 
 
 def staged_wizzy(root: Path) -> str | None:
-    """The toolchain a release ships, whose `wzi` the Wizzy compiler built, checks its own source and drives the package interop."""
+    """The toolchain a release ships, whose `wzi` the Wizzy compiler built, checks its own source and passes the gates."""
     with TemporaryDirectory(prefix="wizzy-staged-") as directory:
         toolchain = Path(directory) / "toolchain"
         for step in (
             (PY, "scripts/toolchain.py", str(toolchain), "--frontend", "wizzy"),
             (str(toolchain / "bin" / "wzi"), "check", "--deny-warnings", "compiler"),
-            (
-                "env", f"WIZZY_TOOLCHAIN={toolchain}", *TEST, "-p", "wzi", "--test", "package_interop",
-                "--", "run_and_test", "a_failure_at_any",
-            ),
+            *frontend_gates(toolchain),
         ):
             print(f"$ {shown(step)}", flush=True)
             if run_step(step):
@@ -459,6 +461,15 @@ LAND: tuple[Step, ...] = (
 SOAK = (*TEST, "--workspace", "--", "--ignored")
 LINKED_EXECUTABLES = "every_executable_behaves_as_the_vm"
 LINKED_COMPONENT = "standalone_component_uses_its_locked_artifact"
+# The soaks whose native code comes from the compiler under test; `generations` holds its images to the engine
+# settings, the schedules and the oracle.
+IMAGE_SOAKS = (
+    ("corpus", "emi::every_program_runs_alike_without_code_its_run_never_reaches"),
+    ("corpus", "every_slow_benchmark_behaves_as_recorded"),
+    ("differential", "a_long_soak_finds_nothing_either"),
+    ("differential", "native_regions_agree_on_a_larger_generated_corpus"),
+    ("metamorphic", "every_relation_holds_over_the_full_population"),
+)
 BOOTSTRAP = "frontend::bootstrap::the_compiler_reproduces_its_image_and_executable"
 GENERATIONS = "frontend::bootstrap::retained_generations_compare_corpus"
 
@@ -473,53 +484,114 @@ STAGED_TESTS = tuple(
 )
 
 
-def soak_commands(directory: Path) -> tuple[Command, ...]:
-    toolchain = directory / "toolchain"
+# A job that writes files takes the retained evidence directory and the run's temporary one, whose toolchain and
+# bootstrap the jobs of one run share.
+def staged(temporary: Path) -> tuple[Path, tuple[Command, ...]]:
+    toolchain = temporary / "toolchain"
+    stage = (PY, "scripts/toolchain.py", str(toolchain), "--frontend", "wizzy")
+    return toolchain, () if toolchain.exists() else (stage,)
+
+
+def bootstrapped(evidence: Path, temporary: Path) -> tuple[Path, tuple[Command, ...]]:
+    if (evidence / "bootstrap" / "manifest.json").is_file():
+        return evidence / "bootstrap", ()
+    out = temporary / "bootstrap"
+    built = (out / "manifest.json").is_file()
+    return out, () if built else ((PY, "scripts/verify.py", "bootstrap", "--out", str(out)),)
+
+
+def soak_job(_: Path, temporary: Path) -> tuple[Command, ...]:
+    toolchain, stage = staged(temporary)
+    executables = ("env", f"WIZZY_TOOLCHAIN={toolchain}", *SOAK, "--exact", LINKED_EXECUTABLES)
+    images = tuple(
+        (*TEST, "-p", "wizc", "--test", target, "--", "--ignored", "--exact", name) for target, name in IMAGE_SOAKS
+    )
     return (
         (*SOAK, "--skip", SWEPT, *STAGED_TESTS, "--nocapture"),
-        (PY, "scripts/toolchain.py", str(toolchain)),
-        linked_component(toolchain),
-        ("env", f"WIZZY_TOOLCHAIN={toolchain}", *SOAK, "--exact", LINKED_EXECUTABLES),
+        *stage,
+        executables,
         (*TEST, "-p", "wizc", "--test", "differential", "--features", "rehearsal-level", "--", "--ignored", "migration::"),
+        *(on_frontend(toolchain, command) for command in (executables, *images)),
     )
 
 
-def bootstrap_commands(directory: Path) -> tuple[Command, ...]:
-    out = str(directory / "bootstrap")
+def gates_job(_: Path, temporary: Path) -> tuple[Command, ...]:
+    toolchain, stage = staged(temporary)
+    return (*stage, *frontend_gates(toolchain))
+
+
+def mutants_job(_: Path, temporary: Path) -> tuple[Command, ...]:
+    toolchain, stage = staged(temporary)
+    return (*stage, image_mutants(toolchain, 3000))
+
+
+def fuzz_job(_: Path, temporary: Path) -> tuple[Command, ...]:
+    toolchain, stage = staged(temporary)
+    jobs = str(min(8, os.cpu_count() or 1))
+    return (*stage, on_frontend(toolchain, (PY, "scripts/fuzz_matrix.py", "--jobs", jobs, "--seconds-per-target", "3000")))
+
+
+def bootstrap_job(evidence: Path, _: Path) -> tuple[Command, ...]:
+    out = str(evidence / "bootstrap")
     return (
         (PY, "scripts/verify.py", "bootstrap", "--out", out),
         (PY, "scripts/verify.py", "generations", out),
     )
 
 
-# Under the sanitizer the comparison runs in parts, each on its own bootstrap, to stay inside a hosted runner's six hours.
+# Under the sanitizer the comparison runs in parts, to stay inside a hosted runner's six hours.
 ASAN_PARTS = 3
 
 
-def sanitized_part(part: int, directory: Path) -> tuple[Command, ...]:
-    out = str(directory / "bootstrap")
-    return (
-        (PY, "scripts/verify.py", "bootstrap", "--out", out),
-        (PY, "scripts/verify.py", "generations", out, "--asan", "--part", f"{part}/{ASAN_PARTS}"),
-    )
+def sanitized_part(part: int, evidence: Path, temporary: Path) -> tuple[Command, ...]:
+    out, build = bootstrapped(evidence, temporary)
+    return (*build, (PY, "scripts/verify.py", "generations", str(out), "--asan", "--part", f"{part}/{ASAN_PARTS}"))
 
 
-NIGHT: dict[str, tuple[Command, ...] | Callable[[Path], tuple[Command, ...]]] = {
-    "fuzz": (
-        (PY, "scripts/fuzz_matrix.py", "--jobs", str(min(8, os.cpu_count() or 1)), "--seconds-per-target", "3000"),
-    ),
+def seed_job(evidence: Path, temporary: Path) -> tuple[Command, ...]:
+    out, build = bootstrapped(evidence, temporary)
+    return (*build, (
+        PY, "scripts/verify.py", "seed", "--against", str(out / "manifest.json"),
+        "--work", str(temporary), "--out", str(evidence / "seed"),
+    ))
+
+
+SANITIZED = {f"bootstrap-asan-{part}": functools.partial(sanitized_part, part) for part in range(1, ASAN_PARTS + 1)}
+
+NIGHT: dict[str, tuple[Command, ...] | Callable[[Path, Path], tuple[Command, ...]]] = {
+    "fuzz": fuzz_job,
     "sweeps": ((*SOAK, SWEPT, *STAGED_TESTS, "--nocapture"),),
-    "soak": soak_commands,
-    "bootstrap": bootstrap_commands,
-    **{
-        f"bootstrap-asan-{part}": functools.partial(sanitized_part, part)
-        for part in range(1, ASAN_PARTS + 1)
-    },
+    "soak": soak_job,
+    "gates": gates_job,
+    "mutants": mutants_job,
+    "bootstrap": bootstrap_job,
+    **SANITIZED,
+    "seed": seed_job,
     "asan": (ASAN,),
     "miri": MIRI,
     "compiler-memory": ((PY, "scripts/compiler_memory_gate.py"),),
     "bench": tuple((PY, "benchmarks/run.py", suite, "--time", "--out", str(BENCH_OUT)) for suite in SUITES),
 }
+
+# ADR-0225 item 1, in its order, with the jobs of the night that decide each check. A sanitized part checks no
+# coverage floor, so every check but the sanitizer's own rests on the whole comparison in `bootstrap`.
+FIXED_POINT_CHECKS = (
+    ("images B and C are byte-identical", ("bootstrap",)),
+    ("executables B and C are byte-identical from two directories, their images also under two schedule seeds",
+     ("bootstrap",)),
+    ("two stage 0 builds of A are byte-identical", ("bootstrap",)),
+    ("A, B and C agree with each other and with stage 0 over the corpus", ("bootstrap", "gates")),
+    ("the compiler's image on the VM and the native compiler agree over the corpus", ("bootstrap",)),
+    ("every image A and B write passes the verifier", ("bootstrap",)),
+    ("mutants of B's images that the verifier accepts end alike on both engines", ("mutants",)),
+    ("the setting and schedule sweeps, the executable, unreached-code, generated-program and slow benchmark soaks "
+     "and the image fuzz target pass on B's images, and the other soaks and fuzz targets on stage 0's",
+     ("bootstrap", "sweeps", "soak", "fuzz")),
+    ("the LeetCode, Are We Fast Yet and Core oracle programs pass when B compiles them", ("bootstrap",)),
+    ("AddressSanitizer passes over the corpus native B compiled", tuple(SANITIZED)),
+    ("the offline replay of another workflow run names the inputs, A, B, C and runtime archive of the night's own",
+     ("seed",)),
+)
 
 RETAIN: dict[str, tuple[str, tuple[str, ...]]] = {
     "compiler-memory": ("target/compiler-memory-gate", ("*.json",)),
@@ -536,7 +608,9 @@ RETAIN: dict[str, tuple[str, tuple[str, ...]]] = {
 
 # A benchmark needs a quiet named machine (ADR-0171).
 HOSTED_NIGHT = tuple(name for name in NIGHT if name != "bench")
-HOSTED = ("changed", "land", "night", *DEEP, *HOSTED_NIGHT)
+FIXED_POINT = tuple(name for name in NIGHT if any(name in names for _, names in FIXED_POINT_CHECKS))
+GROUPS = {"night": HOSTED_NIGHT, "fixed-point": FIXED_POINT}
+HOSTED = ("changed", "land", *GROUPS, *DEEP, *HOSTED_NIGHT)
 
 PASSED = re.compile(r"^test result: (?:ok|FAILED)\. (\d+) passed;", re.MULTILINE)
 CUSTOM_PASSED = re.compile(r"^test \S+ \.\.\. ok$", re.MULTILINE)
@@ -619,7 +693,7 @@ def run_step(step: Step) -> int:
 
 
 def require_unfiltered() -> None:
-    for name in ("WIZZY_CASES", "WIZZY_PART", "WIZZY_COMPILER", "WIZZY_BLESS"):
+    for name in ("WIZZY_CASES", "WIZZY_PART", "WIZZY_COMPILER", "WIZZY_BLESS", "WIZZY_FRONTEND"):
         if name in os.environ:
             raise VerifyError(f"{name} is set; unset it for an unfiltered verification")
 
@@ -670,9 +744,11 @@ def plan(args: argparse.Namespace) -> int:
             named = tuple(deep_checks(paths))
             print(f"{len(paths)} changed path(s); deep checks: {', '.join(named) or 'none'}", file=sys.stderr)
         else:
-            named = HOSTED_NIGHT if name == "night" else (name,)
+            named = GROUPS.get(name, (name,))
         for check in named:
             chosen[check] = "land" if check == "land" else f"{'deep' if check in DEEP else 'night'} --job {check}"
+    if not chosen:
+        raise VerifyError("no check to run: the changed paths need no deep check")
     print(json.dumps([{"check": check, "command": command} for check, command in chosen.items()]))
     return 0
 
@@ -682,6 +758,48 @@ def linked_component(toolchain: Path) -> Command:
         "env", f"WIZZY_TOOLCHAIN={toolchain}", *TEST, "-p", "wizc", "--test", "component",
         "--", "--ignored", "--exact", LINKED_COMPONENT, "--nocapture",
     )
+
+
+def on_frontend(toolchain: Path, command: Command) -> Command:
+    """The command with the compiler installed in a staged toolchain, not stage 0, making its images."""
+    return ("env", f"WIZZY_FRONTEND={toolchain}", *command)
+
+
+# Programs whose images hold what the `wirm_image` seeds lack: tasks, channels, linear values, dictionaries and closures.
+MUTANT_SOURCES = (
+    "examples/v0.1/errors.wzi", "examples/v0.1/inout.wzi", "examples/v0.1/strings.wzi",
+    "examples/v0.2/concurrency.wzi", "examples/v0.2/resources.wzi", "examples/v0.2/traits.wzi",
+    "crates/wizc/tests/programs/core/a_failing_close_never_closes_its_own_argument_again.wzi",
+)
+
+
+def image_mutants(toolchain: Path, seconds: int) -> Command:
+    # A mutant can ask for more memory than the machine has, which must end this step alone.
+    return on_frontend(toolchain, (
+        "prlimit", f"--data={3 << 30}",
+        "cargo", "run", "--manifest-path", "fuzz/Cargo.toml", "--locked", "--profile", "fuzz", "--features", "type-oracle",
+        "--example", "image_mutants", "--", str(seconds), git("rev-parse", "HEAD")[:16], *MUTANT_SOURCES,
+    ))
+
+
+def frontend_gates(toolchain: Path) -> tuple[Command, ...]:
+    tests = (
+        (*TEST, "-p", "wzi", "--test", "*"),
+        (*TEST, "-p", "wizc", "--test", "native_binding", "--test", "component", "--test", "package_interop"),
+        linked_component(toolchain),
+    )
+    return tuple(on_frontend(toolchain, command) for command in tests)
+
+
+def gates(args: argparse.Namespace) -> int:
+    toolchain = args.toolchain.resolve()
+    plan = (*frontend_gates(toolchain), image_mutants(toolchain, 120))
+    if args.dry:
+        for step in plan:
+            print(shown(step))
+        return 0
+    require_unfiltered()
+    return execute("gates", plan)
 
 
 def bootstrap(args: argparse.Namespace) -> int:
@@ -765,6 +883,36 @@ def generations(args: argparse.Namespace) -> int:
         return execute("generations", plan, after_step=recheck)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         raise VerifyError(str(error)) from error
+
+
+def replay_seed(args: argparse.Namespace) -> int:
+    work = args.work or args.out.resolve().parent
+    if args.dry:
+        print(f"collect the source, crates and Rust installers of {args.against or 'HEAD'}")
+        print(f"rebuild its bootstrap offline and keep the two records in {args.out}")
+        return 0
+    require_unfiltered()
+    if args.out.exists():
+        raise VerifyError(f"{args.out} already exists; choose a new directory")
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        seed.refuse_cargo_config(work / args.out.name)
+        revision, reference = "HEAD", None
+        if args.against:
+            revision = bootstrap_artifacts.read_manifest(args.against)["source"]["revision"]
+            reference = seed.PinnedManifest(args.against, seed.digest(args.against))
+        with TemporaryDirectory(prefix="wizzy-seed-", dir=work) as temporary:
+            inputs, rebuilt = Path(temporary) / "inputs", Path(temporary) / "replay"
+            seed_inputs.collect(inputs, revision)
+            manifest = inputs / "seed.json"
+            seed.replay(manifest, rebuilt, reference, manifest_sha256=seed.digest(manifest), hops=[], record=None)
+            args.out.mkdir()
+            shutil.copyfile(manifest, args.out / "seed.json")
+            shutil.copyfile(rebuilt / "replay.json", args.out / "replay.json")
+    except (OSError, ValueError, KeyError, tarfile.TarError, subprocess.CalledProcessError) as error:
+        raise VerifyError(f"seed: {error}") from error
+    print("seed: pass")
+    return 0
 
 
 def land(args: argparse.Namespace) -> int:
@@ -885,7 +1033,7 @@ def bench_table(out: Path, previous: Path | None) -> list[str]:
         rows += [line for line in lines if "flag" in line or " new " in line or " gone " in line]
     if not rows:
         return []
-    return ["", "## Benchmarks against the previous night", "", "| row | measure | before | after | change |", "| --- | --- | ---: | ---: | --- |"] + [
+    return ["", "## Benchmarks against the previous run", "", "| row | measure | before | after | change |", "| --- | --- | ---: | ---: | --- |"] + [
         row if row.startswith("|") else f"| {row} | | | | |" for row in rows
     ]
 
@@ -939,12 +1087,24 @@ def write_findings(out: Path, manifest: dict, previous_dir: Path | None) -> None
     (out / "findings.md").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
 
 
+def compilers(out: Path, temporary: Path) -> list[str]:
+    """The digest of each compiler B this run built, which the parts of one night must share."""
+    found = [
+        bootstrap_artifacts.expected(path)["B"]["sha256"]
+        for path in (out / "bootstrap" / "manifest.json", temporary / "bootstrap" / "manifest.json") if path.is_file()
+    ]
+    staged_b = temporary / "toolchain" / "bin" / "wzi"
+    if staged_b.is_file():
+        found.append(bootstrap_artifacts.fingerprint(staged_b)["sha256"])
+    return sorted(set(found))
+
+
 def night(args: argparse.Namespace) -> int:
     jobs = {name: NIGHT[name] for name in args.job} if args.job else NIGHT
     if args.dry:
         for name, commands in jobs.items():
             if callable(commands):
-                commands = commands(Path("<evidence>" if name == "bootstrap" else "<temporary>"))
+                commands = commands(Path("<evidence>"), Path("<temporary>"))
             for command in commands:
                 print(f"{name}: {' '.join(command)}")
         return 0
@@ -977,54 +1137,155 @@ def night(args: argparse.Namespace) -> int:
         },
         "started": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "jobs": [],
+        "compilers": [],
         "status": "running",
     }
     status = "pass"
-    resources = ExitStack()
-    try:
-        for job, commands in jobs.items():
-            if callable(commands):
-                if job == "bootstrap":
-                    commands = commands(out.resolve())
+    with TemporaryDirectory(prefix="wizzy-night-") as directory:
+        temporary = Path(directory)
+        try:
+            for job, commands in jobs.items():
+                if callable(commands):
+                    commands = commands(out.resolve(), temporary)
+                record = {"name": job, "status": "running", "commands": []}
+                manifest["jobs"].append(record)
+                for path in retained(job):
+                    path.unlink()
+                for index, argv in enumerate(commands):
+                    log = out / "logs" / f"{job}-{index}.log"
+                    started = time.monotonic()
+                    result = run_command(argv, log, args.timeout_hours * 3600)
+                    if result == 0 and runs_tests(argv) and tests_ran(log.read_text(encoding="utf-8", errors="replace")) == 0:
+                        result = "ran no test"
+                    record["commands"].append(
+                        {
+                            "argv": list(argv),
+                            "exit": result,
+                            "seconds": round(time.monotonic() - started, 1),
+                            "log": log.relative_to(out).as_posix(),
+                        }
+                    )
+                    if result != 0:
+                        record["status"] = "fail"
+                        status = "fail"
+                        break
                 else:
-                    directory = resources.enter_context(TemporaryDirectory(prefix=f"wizzy-{job}-"))
-                    commands = commands(Path(directory))
-            record = {"name": job, "status": "pass", "commands": []}
-            manifest["jobs"].append(record)
-            for path in retained(job):
-                path.unlink()
-            for index, argv in enumerate(commands):
-                log = out / "logs" / f"{job}-{index}.log"
-                started = time.monotonic()
-                result = run_command(argv, log, args.timeout_hours * 3600)
-                if result == 0 and runs_tests(argv) and tests_ran(log.read_text(encoding="utf-8", errors="replace")) == 0:
-                    result = "ran no test"
-                record["commands"].append(
-                    {
-                        "argv": list(argv),
-                        "exit": result,
-                        "seconds": round(time.monotonic() - started, 1),
-                        "log": log.relative_to(out).as_posix(),
-                    }
-                )
-                if result != 0:
-                    record["status"] = "fail"
-                    status = "fail"
-                    break
-            retain(job, out, revision)
-            print(f"night: {job} {record['status']}", flush=True)
-        if git("rev-parse", "HEAD") != revision or git("status", "--porcelain"):
-            status = "unstable"
-    except KeyboardInterrupt:
-        status = "interrupted"
-    finally:
-        resources.close()
-    manifest["status"] = status
-    manifest["finished"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    write_findings(out, manifest, previous_night(args.out, label))
-    write_manifest(out, manifest)
+                    record["status"] = "pass"
+                retain(job, out, revision)
+                print(f"night: {job} {record['status']}", flush=True)
+            manifest["compilers"] = compilers(out, temporary)
+            if git("rev-parse", "HEAD") != revision or git("status", "--porcelain"):
+                status = "unstable"
+        except KeyboardInterrupt:
+            status = "interrupted"
+        # Before the cleanup: a runner kills the process seconds after it interrupts it.
+        manifest["status"] = status
+        manifest["finished"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        write_findings(out, manifest, previous_night(args.out, label))
+        write_manifest(out, manifest)
     print(f"night: {status}; findings at {out / 'findings.md'}")
     return {"pass": 0, "interrupted": 130}.get(status, 1)
+
+
+def fixed_point(args: argparse.Namespace) -> int:
+    """Decide each check from the parts of one revision's night; every result a part gives a job counts."""
+    if args.dry:
+        for number, (holds, names) in enumerate(FIXED_POINT_CHECKS, 1):
+            print(f"{number:2} {', '.join(names)}: {holds}")
+        return 0
+    receipt = read_receipt(args.replay) if args.replay else None
+    revision = git("rev-parse", f"{args.revision}^{{commit}}")
+    needed = {name for _, names in FIXED_POINT_CHECKS for name in names}
+    jobs: list[dict] = []
+    compilers, replays = set(), []
+    for path in sorted(args.evidence.rglob("manifest.json")):
+        part = json.loads(path.read_text(encoding="utf-8"))
+        if part.get("kind") != "night" or part["revision"] != revision:
+            continue
+        ran = [job for job in part["jobs"] if job["name"] in needed]
+        if not ran:
+            continue
+        for name, digest in part["files"].items():
+            kept = path.parent / name
+            if not kept.is_file() or bootstrap_artifacts.fingerprint(kept)["sha256"] != digest:
+                raise VerifyError(f"{kept} is not the file the run kept")
+        compilers.update(part["compilers"])
+        replays += [path.parent / name for name in part["files"] if name == "seed/replay.json"]
+        # A moved checkout or an interrupted run proves nothing its jobs passed.
+        proven = part["status"] in ("pass", "fail")
+        jobs += [{**job, "status": job["status"] if proven else part["status"]} for job in ran]
+    checks = []
+    for number, (holds, names) in enumerate(FIXED_POINT_CHECKS, 1):
+        ran = [job for job in jobs if job["name"] in names]
+        states = {job["status"] for job in ran}
+        missing = [name for name in names if name not in {job["name"] for job in ran}]
+        checks.append({
+            "check": number,
+            "holds": holds,
+            "jobs": list(names),
+            "commands": [command["argv"] for job in ran for command in job["commands"]],
+            "result": "fail" if "fail" in states else "not run" if missing or states != {"pass"} else "pass",
+            "why": f"no run of {', '.join(missing)}" if missing else "",
+        })
+    last = checks[-1]
+    if last["result"] == "pass":
+        last["result"], last["why"] = (
+            clean_replay(receipt, replays) if receipt else ("not run", "needs --replay with the replay.json of a clean machine")
+        )
+    if len(compilers) > 1:
+        for check in checks:
+            check["result"], check["why"] = "fail", f"the parts tested {len(compilers)} different compilers"
+    found = {check["result"] for check in checks}
+    status = "pass" if found == {"pass"} else "fail" if "fail" in found else "incomplete"
+    record = {"kind": "fixed-point", "revision": revision, "compilers": sorted(compilers), "status": status, "checks": checks}
+    if receipt:
+        record["receipt"] = receipt
+    out = args.evidence / f"fixed-point-{revision}.json"
+    out.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
+    for check in checks:
+        print(f"{check['check']:2} {check['result']}: {'; '.join(filter(None, (check['holds'], check['why'])))}")
+    print(f"fixed-point: {status}; {out}")
+    return 0 if status == "pass" else 1
+
+
+def read_receipt(path: Path) -> dict:
+    try:
+        receipt = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise VerifyError(f"cannot read the replay {path}: {error}") from error
+    if not isinstance(receipt, dict):
+        raise VerifyError(f"{path} is not a replay receipt")
+    return receipt
+
+
+def clean_replay(there: dict, replays: list[Path]) -> tuple[str, str]:
+    """Whether the receipt names another workflow run, so a fresh machine, and the inputs and artifacts of the night's own replay.
+
+    The host's musl compiler builds part of the component archive, which A, B and C do not link, so a
+    difference there is only reported.
+    """
+    if len(replays) != 1:
+        return "fail", f"the night has {len(replays)} replays of its own, not one"
+    component = bootstrap_artifacts.RUNTIME_ARCHIVES["wizbin-component"]
+    try:
+        here = json.loads(replays[0].read_text(encoding="utf-8"))
+        if not there["run"]:
+            return "fail", "the receipt names no workflow run"
+        if there["run"] == here["run"]:
+            return "fail", "the receipt is from the night's own workflow run"
+        differing = [name for name in ("kind", "source", "rust", "vendor_sha256", "hops") if there[name] != here[name]]
+        built, own_built = there["artifacts"], here["artifacts"]
+        differing += [name for name in sorted(built.keys() | own_built.keys()) if built.get(name) != own_built.get(name)]
+        compilers = f"musl compilers {json.dumps(there['musl'], sort_keys=True)} there, {json.dumps(here['musl'], sort_keys=True)} here"
+        origin = f"receipt from {there['run']}, not authenticated"
+        system = there["system"]
+        reported = component in differing and component in built and component in own_built
+    except (KeyError, TypeError, AttributeError, ValueError) as error:
+        return "fail", f"not a replay receipt: {error!r}"
+    if differing and not (reported and differing == [component]):
+        return "fail", f"the replays differ in {', '.join(differing)}; {compilers}; {origin}"
+    note = f"; {component} differs, {compilers}" if reported else ""
+    return "pass", f"another workflow run, on {system}, with the same inputs and artifacts{note}; {origin}"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1045,6 +1306,14 @@ def main(argv: list[str] | None = None) -> int:
     one.add_argument("--asan", action="store_true", help="run the corpus comparison under AddressSanitizer on Linux")
     one.add_argument("--part", help="compare only part K of N of the corpus, as K/N, and no frontend session")
     one.set_defaults(run=generations)
+    one = moments.add_parser("seed", parents=[dry], help="rebuild the bootstrap offline from verified archives")
+    one.add_argument("--against", type=Path, help="manifest.json of a clean bootstrap to match; without it, HEAD is rebuilt and recorded")
+    one.add_argument("--out", type=Path, required=True, help="new directory for the seed manifest and the replay receipt")
+    one.add_argument("--work", type=Path, help="existing directory for the gigabytes the replay builds (default beside --out)")
+    one.set_defaults(run=replay_seed)
+    one = moments.add_parser("gates", parents=[dry], help="run stage 0's CLI, LSP, package, native and component gates on the Wizzy compiler")
+    one.add_argument("toolchain", type=Path, help="toolchain staged by scripts/toolchain.py --frontend wizzy")
+    one.set_defaults(run=gates)
     moments.add_parser("land", parents=[dry], help="format, Clippy and the workspace tests").set_defaults(run=land)
     one = moments.add_parser("night", parents=[dry], help="the unattended night on Linux")
     one.add_argument("--out", type=Path, default=DEFAULT_OUT, help="evidence directory root")
@@ -1052,6 +1321,11 @@ def main(argv: list[str] | None = None) -> int:
     one.add_argument("--timeout-hours", type=float, default=4.0, help="deadline for each command")
     one.add_argument("--force", action="store_true", help="run even if this revision passed")
     one.set_defaults(run=night)
+    one = moments.add_parser("fixed-point", parents=[dry], help="which of the eleven checks of ADR-0225 the parts of a night hold")
+    one.add_argument("evidence", nargs="?", type=Path, default=DEFAULT_OUT, help="directory with the unpacked parts")
+    one.add_argument("--revision", default="HEAD", help="the revision the parts checked (default HEAD)")
+    one.add_argument("--replay", type=Path, help="replay.json of a clean machine, for check 11")
+    one.set_defaults(run=fixed_point)
     for moment, table, about in (("ci", JOBS, "run CI jobs by name"), ("deep", DEEP, "run deep checks by name")):
         one = moments.add_parser(moment, parents=[dry], help=about)
         one.add_argument("--job", choices=tuple(table), action="append", required=True, help="repeatable")

@@ -96,8 +96,8 @@ Run `python scripts/verify.py ci --job <name>` to reproduce one CI job.
 | A lane's change | `cargo check`, Clippy, and the named tests and corpus programs the change touches | Minutes | The lane's hand-back |
 | A batch landing on `main` | `verify.py land`: formatting, instruction generation check, workspace and `wasm32-unknown-unknown` Clippy with warnings fatal, agent reference check and workspace tests under the `fuzz` profile, including seed and regression replay | About 20 minutes | Moving `main` |
 | What the change touched | `verify.py changed`: unsafe or native code takes AddressSanitizer and Miri; the image, verifier and lowering take the malformed-image tests and the image sweeps; the scheduler, channels and tasks take the PCT schedule sweeps; `wizcore` takes the oracle sweeps; the lexer, parser, formatter, checker or `compiler/` take the every-input differential of that stage against stage 0, and the checker the rule-violation sweep; packages take the package tests; Rust and Cargo files take the type check for Windows; the Wizzy compiler and the toolchain hosts take the staged toolchain and its package interop; Markdown and `site/` take the site build | 10 to 60 minutes, overnight if larger | Nothing: findings come back as fixes |
-| Overnight on a clean Linux checkout or on hosted runners | `verify.py night`: the fuzz campaign, ignored sweeps, compiler bootstrap and comparison across generations, AddressSanitizer, Miri, the compiler-memory gate and [benchmark](benchmarks/README.md) counters compared with the previous night (wall time only on a quiet host) | Overnight | Nothing: one findings file per run |
-| A milestone | The last night's results are the evidence, with the fixed point's comparison once it exists; the runs a gate's own boxes name and the night does not make are run once at the candidate ([ADR-0218](docs/decisions/0218-the-integrator-holds-a-milestone-on-retained-evidence-and-fresh-agents-stand-in-for-outside-readers.md), [ADR-0239](docs/decisions/0239-seven-corrections-close-the-gate-1-audit.md)) | None | Nothing |
+| Overnight on a clean Linux checkout or on hosted runners | `verify.py night`: the fuzz campaign from images the Wizzy compiler wrote, ignored sweeps, the executable, generated-program and tool checks again with that compiler, random mutants of its images on both engines, compiler bootstrap and comparison across generations, a rebuild of that bootstrap from its source and dependency archives, AddressSanitizer, Miri, the compiler-memory gate and [benchmark](benchmarks/README.md) counters compared with the previous night (wall time only on a quiet host) | Overnight | Nothing: one findings file per run |
+| A milestone | The last night's results are the evidence, with `verify.py fixed-point`, which reads the parts of a night at one revision and says which of the eleven checks of [ADR-0225](docs/decisions/0225-the-fixed-point-is-held-with-the-checks-it-cannot-replace-and-the-frozen-seed-keeps-running.md) hold, and needs the replay of a clean machine; the runs a gate's own boxes name and the night does not make are run once at the candidate ([ADR-0218](docs/decisions/0218-the-integrator-holds-a-milestone-on-retained-evidence-and-fresh-agents-stand-in-for-outside-readers.md), [ADR-0239](docs/decisions/0239-seven-corrections-close-the-gate-1-audit.md)) | None | Nothing |
 
 The suite is minimal and mostly data. Corpus programs hold the expected output of
 each program, rewritten with `WIZZY_BLESS=1`; the runner runs every `test` block a program declares on the VM, and
@@ -143,10 +143,12 @@ for each check. It checks one commit: the head of the branch it starts on, or th
 ```sh
 gh workflow run verify.yml --ref <branch> -f checks="land changed"
 gh workflow run verify.yml --ref main -f checks=night -f ref=<full commit SHA>
+gh workflow run verify.yml --ref main -f checks=fixed-point -f ref=<full commit SHA>
 ```
 
 `checks` also takes single names, which `python scripts/verify.py plan --help` lists. Each part of a night uploads
-its own manifest and findings, and a night counts when every part passed. The benchmarks need a quiet named machine
+its own manifest and findings, and a night counts when every part passed. `fixed-point` is the parts of a night that
+decide the eleven checks; `verify.py fixed-point` [reads them](docs/design/compiler-architecture.md#reproducing-the-compiler). The benchmarks need a quiet named machine
 ([ADR-0171](docs/decisions/0171-quiet-host-measurements-run-on-the-laptop-runner.md)), so they are not among them.
 [STATUS.md](STATUS.md#implemented-and-tested) records which platforms have actually run.
 

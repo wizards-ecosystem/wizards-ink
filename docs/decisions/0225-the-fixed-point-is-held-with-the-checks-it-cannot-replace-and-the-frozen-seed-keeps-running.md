@@ -190,3 +190,28 @@ the [rustc-dev-guide on bootstrapping](https://rustc-dev-guide.rust-lang.org/bui
 - Typed register verification cannot be met without rejecting images the engines run correctly.
 - A Rust implementation independent of rustc can build stage 0 at the pin, which brings diversity
   against rustc within reach before the preview.
+
+**Amended 2026-12-21.** The two schedule seeds of item 1.2 vary the images, not the linked files. An
+executable is a function of its image, the runtime archive and the target, so a seeded build whose image
+has the same bytes would link the same executable. [Reproducing the compiler](../design/compiler-architecture.md#reproducing-the-compiler)
+gives the reading of the code behind this.
+
+**Amended 2026-12-21 for [ADR-0235](0235-the-repository-goes-public-when-a-checklist-holds-and-work-lands-on-main-continuously.md).**
+Builds do not run at every merge, so the two jobs of item 3 run each night and not at every merge to
+`main`: `seed` in `verify.py night` is the replay while the chain has no hop, and `bootstrap` there is
+the two-frontend differential. The first hop has to join the `seed` job, with its retained inputs and
+reference. A night that fails either job blocks holding a milestone, not a merge.
+
+**Amended 2026-12-22.** Item 1.11 compares A, B, C, their images, `libwizbin.a` and every input of the
+build. `libwizbin_component.a` is not among them: Wasmtime's helper in it is built by the host's musl C
+compiler, which no archive of the seed holds, and the compiler does not link it. A difference in it is
+reported with both compilers and does not fail the check. The receipt of the other machine is not
+authenticated, so it is taken from the workflow run that made it.
+
+**Amended 2026-12-22 (item 1.8).** B is a program that writes images, not a library, so it produces the
+programs only where a check runs an image it is given. Those are the executable comparison, the programs with
+unreached statements deleted, the slow benchmarks, the generated programs of every party, the native regions
+and the rewritten programs, whose native code comes from B's images while the VM they are compared with
+runs stage 0's, and the seeds of the `wirm_image` fuzz target. The generation comparison runs B's images
+over the whole corpus under the engine settings and the PCT schedules. The other sweeps, soaks and fuzz
+targets call the compiler as a library and stay on stage 0.

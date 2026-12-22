@@ -46,7 +46,7 @@ are `crates/wizvm`, which depends on `wizir`, `wizexec` and, off `wasm32`, the c
 `crates/wizcomp` (`wizir`, `wizexec`, wasmtime); a decoded image runs on it with no compiler linked. The
 Cranelift lowering is `crates/wizgen`, which depends on `wizir`, `wizexec` and Cranelift; the compiled
 program it returns owns its code. A native executable starts in `crates/wizbin`, which depends on
-`wizexec`. Programs with component declarations add `crates/wizbin-component` and `wizcomp`.
+`wizexec` and on `wizrt` for how a run whose output closed ends. Programs with component declarations add `crates/wizbin-component` and `wizcomp`.
 `crates/wizhost` holds what either compiler hands a checked program or a set of files to: launch
 admission, the test and fault-matrix runner, linking and portable output, build plugins, file
 transactions, the package cache and the registry writer. Its programs `wizhost` and `wizfiles` ship
@@ -1290,6 +1290,13 @@ with seed 1. Each image must match its standalone counterpart byte for byte.
 The log gives the seed, decision count and image digest. Different seeds can
 make the same choices when only one task is runnable.
 
+Only the standalone image is linked, because the seeded one has the same bytes and
+an executable depends on nothing else that a schedule can change. `wizgen::object`
+takes the verified program, a launch record derived from it and the target, and
+iterates no hash map. `wizgen::link` runs `rust-lld` with an empty environment on
+that object and the toolchain's files, with no build id. B and C are two such runs
+over equal images, in separate scratch directories, and their executables match.
+
 Rust checks the sources separately, derives the launch from each verified
 image and lowers and links that program. Neither generation reads a retained
 image from disk as its input.
@@ -1328,6 +1335,30 @@ To exercise the retained compilers, use the same checkout and directory.
 ```sh
 python3 scripts/verify.py generations ../wizzy-bootstrap
 ```
+
+To run all eleven checks of
+[ADR-0225](../decisions/0225-the-fixed-point-is-held-with-the-checks-it-cannot-replace-and-the-frozen-seed-keeps-running.md)
+at one commit, run the jobs of the night that decide them, one hosted runner each, and
+read what they kept.
+
+```sh
+gh workflow run verify.yml --ref main -f checks=fixed-point -f ref=<full commit SHA>
+gh run download <run id> --dir ../parts/<run id>
+find ../parts -name night.tar.gz -execdir tar -xzf {} \;
+python3 scripts/verify.py fixed-point ../parts --revision <full commit SHA>
+```
+
+Give each run its own directory. A part unpacked over an earlier run of the same job replaces that run's result.
+
+The jobs that decide the checks are jobs of the night, so a whole night at the commit
+holds them too, and `verify.py night --job NAME` runs one. `fixed-point` runs nothing. It reads the
+parts, compares every retained file with its digest and prints `pass`, `fail` or `not run`
+for each check, which it writes with the commands behind it to
+`fixed-point-<commit>.json` beside the parts. Every part records the digest of each compiler B
+it built, and different digests fail all the checks. If a job ran twice, both results count.
+A part that was interrupted or whose checkout moved proves none. The night replays the seed on
+its own machine, so check 11 needs the receipt of
+[a clean machine](#replaying-on-a-clean-machine).
 
 The generation comparison requires a bootstrap from a clean Git checkout.
 Before starting A and after each step it checks the original manifest, the
@@ -1380,14 +1411,32 @@ On Linux, `generations --asan` builds the comparison harness and runtime with
 AddressSanitizer, and `--part K/N` compares every Nth case from the Kth without the
 frontend sessions. The night's `bootstrap` job compares the whole corpus without the
 sanitizer and keeps the compilers, images, toolchain and bootstrap manifest under
-`bootstrap/` beside the run logs. Its `bootstrap-asan` jobs each bootstrap again and
-compare one part with the sanitizer; the floors on oracle and schedule coverage are
+`bootstrap/` beside the run logs. Its `bootstrap-asan` jobs each compare one part with the
+sanitizer, on that bootstrap or, when run alone, on their own; the floors on oracle and schedule coverage are
 checked only where the whole corpus is compared.
 The outer manifest includes the digest of the bootstrap manifest. The separate
 stage 0 sanitizer job still covers the corpus and generated programs.
 
-`verify.py` refuses `WIZZY_CASES`, `WIZZY_PART`, `WIZZY_COMPILER` and `WIZZY_BLESS` during checks.
-Use `WIZZY_CASES` with Cargo directly to debug a subset.
+`verify.py` refuses `WIZZY_CASES`, `WIZZY_PART`, `WIZZY_COMPILER`, `WIZZY_BLESS` and
+`WIZZY_FRONTEND` during checks. Use `WIZZY_CASES` with Cargo directly to debug a subset.
+
+`WIZZY_FRONTEND` names a toolchain staged with `--frontend wizzy`. The checks that
+read it take every image from that toolchain's `bin/wzi` and run its `wzi` where they
+start the CLI. Without it they use stage 0.
+
+```sh
+python3 scripts/toolchain.py ../wizzy-toolchain --frontend wizzy
+python3 scripts/verify.py gates ../wizzy-toolchain
+```
+
+`gates` runs the CLI, language server, package, native library and component tests
+this way, then two minutes of random image mutants. A mutant the verifier accepts
+must end the same way on the VM and as native code. The mutants run last, with 3 GiB of
+memory. They follow a seed taken from the revision, and the run prints it. The night runs the
+tests as its `gates` job and 50 minutes of mutants as `mutants`. Its `soak` job adds the executable
+comparison, programs with their unreached statements deleted, the slow benchmarks, the
+generated and rewritten programs, and its `fuzz` job the seeds of the image fuzz target. The generation
+comparison sweeps these images under the engine settings and the schedules.
 
 The executable comparison builds each selected run program twice from source and
 compares the linked bytes before it starts a process. Each link has its own fresh
@@ -1426,11 +1475,14 @@ Retain the revision, tree ID and hash of `seed.json` separately from the files.
 python3 scripts/seed_inputs.py --revision HEAD --out ../inputs
 ```
 
-The `wizzy-seed-inputs-v2` manifest names the commit and Git tree, the source and
+The `wizzy-seed-inputs-v3` manifest names the commit and Git tree, the source and
 vendor archives with their SHA-256 digests, and each pinned Rust installer by
 filename and digest. All files sit beside the manifest. The source archive has
 the checkout contents at its root. The vendor archive contains the output of
 `cargo vendor --locked --versioned-dirs` with each crate's checksum file.
+The musl C compiler comes from the host, not from an archive. The replay records its
+version and the digests of its driver, `cc1`, assembler and C headers, because its output
+goes into the component runtime archive.
 
 Keep the seed manifest hash that collection prints. On the separate reference
 host, record `sha256sum ../reference/manifest.json` after the reference checks pass.
@@ -1451,11 +1503,48 @@ It checks the installed `rustc` release
 against the source pin, sets an isolated Cargo home with vendored sources and offline mode,
 and invokes `verify.py bootstrap --against` using the installed Rust tools. The staged
 runtime maps registry and versioned vendor source directories to the same virtual path;
-a reference made before that normalization needs to be rebuilt before comparison. A successful
-comparison writes `replay.json` with the source identity and the digests of the
-seed, reference and rebuilt manifests. Cargo offline mode
+a reference made before that normalization needs to be rebuilt before comparison. So does one
+whose archives name the standard library's files by the directory of an installed `rust-src`. A successful
+comparison writes `replay.json` with the source identity, the digests of the
+seed, reference and rebuilt manifests, every artifact's digest, the musl compiler, the
+host's system and the address of the workflow run, if there is one.
+
+The builds see only the host's `PATH`. Every other variable is dropped, `HOME` is an empty directory,
+and the replay refuses an output directory below a `.cargo/config.toml`, which Cargo
+would read. Put the musl compiler on `PATH`; `CC_x86_64_unknown_linux_musl` has no
+effect here. Cargo offline mode
 alone leaves build scripts able to use the network. Run replay in a new network
 namespace when checking network independence.
+
+The night's `seed` job collects the archives and replays them on one connected
+machine, against that night's bootstrap. It shows that the archives still rebuild the
+same bytes. It does not replace a run on a clean, disconnected machine. To
+repeat it for a retained bootstrap, run
+
+```sh
+python3 scripts/verify.py seed --against ../wizzy-bootstrap/manifest.json --out ../seed-check
+```
+
+The command replays the commit the manifest names and keeps `seed.json` and `replay.json`.
+Without `--against` it rebuilds `HEAD` and records the digests for another host to compare.
+
+#### Replaying on a clean machine
+
+Run the [seed replay workflow](../../.github/workflows/seed-replay.yml) on the tag. It
+starts a fresh GitHub-hosted runner, collects the archives from the tag's checkout,
+replays them and uploads `replay.json` with the address of the run. It runs only while
+the repository is public. Download the file from that run and give it with the parts of the
+night at the same commit. The file is not authenticated, so the command cannot tell an edited one.
+
+```sh
+python3 scripts/verify.py fixed-point ../parts --revision <full commit SHA> --replay ../replay.json
+```
+
+Check 11 passes when the file names a workflow run other than the night's and has the same
+source, crates, Rust installers and artifact digests as the night's own replay. Every hosted job starts
+on a fresh machine, so another run is another machine. The result names the run. One artifact may differ:
+`libwizbin_component.a` holds an object that the host's musl compiler builds, and A, B and C
+do not link it. The result then names the archive and both compilers.
 
 #### Rebuilding later compilers
 

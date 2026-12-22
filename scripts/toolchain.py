@@ -24,6 +24,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from collections.abc import Mapping
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -54,6 +55,15 @@ def cargo_build(*args: str, env: dict[str, str] | None = None) -> None:
     subprocess.run(["cargo", "build", "--release", "--locked", *args], cwd=ROOT, check=True, env=env)
 
 
+def musl_compiler(target: str, env: Mapping[str, str]) -> str | None:
+    """The C compiler `env` gives Wasmtime's helper."""
+    for name in (f"CC_{target}", f"CC_{target.replace('-', '_')}"):
+        if env.get(name):
+            return env[name]
+    path = env.get("PATH")
+    return shutil.which("x86_64-linux-musl-gcc", path=path) or shutil.which("musl-gcc", path=path)
+
+
 def musl_compiler_env(target: str, host: str) -> dict[str, str]:
     dashed = f"CC_{target}"
     underscored = f"CC_{target.replace('-', '_')}"
@@ -62,7 +72,7 @@ def musl_compiler_env(target: str, host: str) -> dict[str, str]:
     env = {flags_key: " ".join((os.environ.get(flags_key, ""), *baseline)).strip()}
     if os.environ.get(dashed) or os.environ.get(underscored):
         return env
-    compiler = shutil.which("x86_64-linux-musl-gcc") or shutil.which("musl-gcc")
+    compiler = musl_compiler(target, os.environ)
     if compiler is None and host == target:
         compiler = shutil.which("cc")
     if compiler is None:
@@ -160,7 +170,8 @@ def stage(
     if binary_target is not None and binary_target not in HOST_TARGETS[target]:
         sys.exit(f"{binary_target} cannot run the toolchain for {target}")
     sysroot = Path(rustc("--print", "sysroot").strip())
-    host = next(line.split()[1] for line in rustc("-vV").splitlines() if line.startswith("host:"))
+    release = dict(line.split(": ", 1) for line in rustc("-vV").splitlines() if ": " in line)
+    host = release["host"]
     component_env = musl_compiler_env(target, host) if target.endswith("linux-musl") else {}
     target_lib = Path(rustc("--print", "target-libdir", "--target", target).strip())
     target_files = {path.name: path for path in (target_lib / "self-contained").iterdir()}
@@ -209,6 +220,8 @@ def stage(
     cargo_home = Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo")).resolve()
     prefixes = [(str(ROOT), "."), (str(cargo_home), "cargo"), (str(cargo_target), "target")]
     prefixes.extend((str(path), "cargo-registry") for path in sorted(registry_roots))
+    # With the rust-src component installed, rustc names the standard library's files by where they lie.
+    prefixes.append((str(sysroot / "lib" / "rustlib" / "src" / "rust"), f"/rustc/{release['commit-hash']}"))
     runtime_env = dict(os.environ)
     if windows:
         flags = (f"--remap-path-prefix={path}={name}" for path, name in prefixes)
@@ -216,9 +229,13 @@ def stage(
     else:
         # Keep checkout and vendor paths out of Cargo's unit hashes as well as
         # rustc's source locations. The wrapper also remaps each generated OUT_DIR.
+        # Cargo reads neither, so a flag names the mapping and an archive built under another is rebuilt.
+        wrapper = ROOT / "scripts" / "runtime_rustc.py"
+        names = json.dumps(sorted({name for _, name in prefixes})).encode()
+        mapping = hashlib.sha256(wrapper.read_bytes() + names).hexdigest()
         runtime_env.update({
-            "CARGO_ENCODED_RUSTFLAGS": "-Ctarget-cpu=x86-64",
-            "RUSTC_WRAPPER": str(ROOT / "scripts" / "runtime_rustc.py"),
+            "CARGO_ENCODED_RUSTFLAGS": f'-Ctarget-cpu=x86-64\x1f--cfg=wizzy_paths="{mapping}"',
+            "RUSTC_WRAPPER": str(wrapper),
             "WIZZY_RUNTIME_PREFIXES": json.dumps(prefixes),
         })
     for package in RUNTIME_ARCHIVES:

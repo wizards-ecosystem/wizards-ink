@@ -390,7 +390,11 @@ fn formatting_does_not_change_what_a_program_does() {
 #[test]
 #[ignore = "long soak, run by the nightly soak"]
 fn a_long_soak_finds_nothing_either() {
-    let seeds: Vec<u64> = (0..400).collect();
+    // The compiler `WIZZY_FRONTEND` names starts anew for every image, so it gets a quarter of the programs.
+    let seeds: Vec<u64> = match std::env::var_os("WIZZY_FRONTEND") {
+        Some(_) => (0..100).collect(),
+        None => (0..400).collect(),
+    };
     assert_parties_agree(&seeds, 25);
     assert_formatting_keeps_meaning(&seeds, 25);
 }

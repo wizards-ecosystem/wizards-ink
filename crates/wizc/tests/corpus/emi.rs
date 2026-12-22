@@ -78,8 +78,8 @@ fn equivalent_modulo_inputs(case: &Case) -> Vec<String> {
         if observe(&probed, case, Engine::Vm) != recorded {
             continue;
         }
-        let Ok(variant) = built_from(case, format!("{}{}", &source[..start], &source[end..]))
-        else {
+        let shortened = format!("{}{}", &source[..start], &source[end..]);
+        let Ok(variant) = built_from(case, shortened.clone()) else {
             continue;
         };
         EMI_VARIANTS.fetch_add(1, Ordering::Relaxed);
@@ -90,11 +90,8 @@ fn equivalent_modulo_inputs(case: &Case) -> Vec<String> {
                 "deleting the unreached `{deleted}` at byte {start} changed the VM's run\n  recorded: {recorded:?}\n  variant:  {vm:?}"
             ));
         }
-        let units: Vec<_> = variant.modules.iter().map(ModuleData::unit).collect();
-        let native = vm::compile_mono(&variant.checked, &units)
-            .map_err(|error| error.to_string())
+        let native = mono_of(case, &shortened, &variant)
             .and_then(|mono| observe_loaded(&variant, case, &mono, true));
-        drop(units);
         match native {
             Ok(native) => {
                 if let Some(divergence) = loaded_divergence("the native run", &recorded, &native) {
