@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::io::{self, Read as _, Write as _};
 use std::path::Path;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use cap_std::fs::{Dir, DirBuilder, OpenOptions};
@@ -103,12 +104,16 @@ fn read_files<E: From<Refusal>>(
     let mut files = Vec::new();
     let mut entered = 0usize;
     let mut bytes = 0usize;
-    let mut pending = vec![(
-        String::new(),
-        dir.try_clone().map_err(|error| io_at(label, &error))?,
-    )];
-    while let Some((prefix, directory)) = pending.pop() {
+    // A waiting directory is a name under its open parent: opening each one first would run out of descriptors.
+    let top = Rc::new(dir.try_clone().map_err(|error| io_at(label, &error))?);
+    let mut pending = vec![(String::new(), top, ".".to_string())];
+    while let Some((prefix, parent, name)) = pending.pop() {
         work(0)?;
+        let directory = Rc::new(
+            parent
+                .open_dir(&name)
+                .map_err(|error| io_at(label, &error))?,
+        );
         let entries = directory.entries().map_err(|error| io_at(label, &error))?;
         for entry in entries {
             work(1)?;
@@ -163,8 +168,7 @@ fn read_files<E: From<Refusal>>(
                 .into());
             }
             if kind.is_dir() {
-                let child = entry.open_dir().map_err(|error| io_at(label, &error))?;
-                pending.push((format!("{path}/"), child));
+                pending.push((format!("{path}/"), Rc::clone(&directory), name));
             } else if kind.is_file() {
                 let content = read_bounded(&directory, &name, files.len(), bytes, label)?;
                 bytes += content.len();

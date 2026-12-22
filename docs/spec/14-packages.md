@@ -447,8 +447,8 @@ and what the program identity hashes of the root package.
 
 An artifact's identity is its **tree digest**: the SHA-256 of the listing, sorted by path, of
 `path\0sha256(content)\n` for every file of the tree, with `/` separators and the digests in lowercase
-hexadecimal. A symlink anywhere in the tree is `symlink-in-package`. A tree of more than 4,096 files or
-64 MiB is `program-limit`, and a file is checked against that limit before it is read.
+hexadecimal. A symlink anywhere in the tree is `symlink-in-package`. A tree of more than 4,096 files,
+16,384 files and directories together, or 64 MiB is `program-limit`, and a file is checked against that limit before it is read.
 
 A path of a tree is portable on every supported host or the tree is `invalid-package-path`, at
 publish and whenever an artifact is read. The rule is closed. A name has no control character and none of

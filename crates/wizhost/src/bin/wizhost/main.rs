@@ -108,7 +108,7 @@ struct Facts {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Library {
-    library: String,
+    name: String,
     triple: String,
     sha256: String,
     path: PathBuf,
@@ -162,7 +162,7 @@ impl Facts {
             .map(|held| {
                 Ok(LockedLibrary {
                     sha256: digest(&held.sha256)?,
-                    library: held.library,
+                    library: held.name,
                     triple: held.triple,
                     path: held.path,
                 })

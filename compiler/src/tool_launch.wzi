@@ -186,7 +186,7 @@ fn launch_facts(
 fn library_fact(held: lock.Library) -> json.Value {
     tool_json.object(
         [
-            tool_json.member("library", json.Value.Text(held.library)),
+            tool_json.member("name", json.Value.Text(held.library)),
             tool_json.member("triple", json.Value.Text(held.triple)),
             tool_json.member("sha256", json.Value.Text(held.sha256)),
             tool_json.member("path", json.Value.Text(held.path)),

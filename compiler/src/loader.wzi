@@ -1821,6 +1821,8 @@ pub fn read_step_file(
 
 let max_tree_files = 4096
 
+let max_tree_entries = 16384
+
 let max_tree_bytes = 67108864
 
 /// The package tree at `directory`: `wzi.toml` and every file under `src/`, sorted by path. Each
@@ -1834,14 +1836,15 @@ pub fn package_tree(
 ) -> Result<List<TreeFile>, LoadError>
     uses fs.read
 {
-    let top = match fs.read_only(workspace, directory) {
-        Ok(top) => top
-        Err(error) => return Err(cannot_read(label, manifest.reason(error)))
-    }
     var files = List<TreeFile>()
+    var entered = 0
     var held = 0
-    var pending = [("", top)]
-    while let Some((prefix, listed)) = pending.pop() {
+    var pending = [("", workspace, directory)]
+    while let Some((prefix, parent, inner)) = pending.pop() {
+        let listed = match fs.read_only(parent, inner) {
+            Ok(listed) => listed
+            Err(error) => return Err(cannot_read(label, manifest.reason(error)))
+        }
         let names = match fs.list_dir(listed, ".") {
             Ok(names) => names
             Err(error) => return Err(cannot_read(label, manifest.reason(error)))
@@ -1850,6 +1853,12 @@ pub fn package_tree(
             let at_top = prefix == ""
             if at_top && name != "wzi.toml" && name != "src" {
                 continue
+            }
+            entered += 1
+            if entered > max_tree_entries {
+                let why =
+                    "a package holds at most {max_tree_entries} files and directories"
+                return Err(manifest.refusal("program-limit", label, None, why))
             }
             let path = "{prefix}{name}"
             let found = match fs.lstat(listed, name) {
@@ -1868,10 +1877,7 @@ pub fn package_tree(
                 return Err(manifest.refusal("invalid-package-path", label, None, why))
             }
             if is_dir {
-                match fs.read_only(listed, name) {
-                    Ok(child) => pending.push(("{path}/", child))
-                    Err(error) => return Err(cannot_read(label, manifest.reason(error)))
-                }
+                pending.push(("{path}/", listed, name))
             } else if found.kind == fs.Kind.File {
                 let room = max_tree_bytes - held
                 if files.len() >= max_tree_files || found.size > room {

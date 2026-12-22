@@ -30,9 +30,9 @@ REQUIRED = (
     "third-party-notices.txt",
 )
 
-# Panic locations keep the source paths of the frontend an executable was built from.
+# The Rust frontend's panic locations name its source, and only the compiler written in Wizzy has this command.
 RUST_FRONTEND = b"crates/wizc/src/"
-WIZZY_FRONTEND = b"compiler/src/main.wzi"
+WIZZY_FRONTEND = b"project-image"
 EXECUTABLES = ("bin/wzi", "bin/wizrun", "bin/wizfiles", "lib/wizzy/bin/wizhost", "lib/wizzy/bin/rust-lld")
 TOOLCHAIN = (
     "lib/wizzy/toolchain.toml",
