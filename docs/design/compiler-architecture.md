@@ -107,8 +107,8 @@ Each WIR-M body declares its parameters' passing modes and ownership classes and
 captures' storage and ownership classes. Structural validation checks capture arity
 and storage, exact callee `inout` writebacks, and initialized `inout` parameters at
 return. Builtin modes must agree with the checker's canonical signatures. Before a
-REPL candidate is published, its retained locals' types, and its retained closure sites'
-declarations and calls, must agree with the last successful program
+REPL candidate is published, its retained locals' types, its retained closure sites'
+declarations and what its function values call must agree with the last successful program
 (`crates/wizir/src/session.rs`, which both compilers' sessions run). These declaration checks are `implemented` and `tested`
 in [the WIR-M record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/wirm-plans-2026-09-22.md#2026-10-07-ownership-declarations-migration-step-2).
 

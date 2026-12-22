@@ -365,7 +365,7 @@
 {
   "name": "the session refuses a declaration that changes a retained value",
   "args": ["repl"],
-  "stdin": "let n = sum([1, 2])\nfn sum(xs: List<Int>) -> String {\n    \"mine\"\n}\nprint(\"after\")\nprint(\"{n}\")\nlet f = fn() { any([1], fn(v) { v > 0 }) }\nfn any(xs: List<Int>, holds: fn(Int) -> Bool) -> Int { 7 }\nf()\nlet g = fn() { max(1, 2) }\nfn max(a: Int, b: Int) -> Int { 9 }\ng()\nfn twice() -> Int { min(4, 5) * 2 }\nlet h = fn() { twice() }\nfn min(a: Int, b: Int) -> Int { 0 }\nh()\n:q\n"
+  "stdin": "let n = sum([1, 2])\nfn sum(xs: List<Int>) -> String {\n    \"mine\"\n}\nprint(\"after\")\nprint(\"{n}\")\nlet f = fn() { any([1], fn(v) { v > 0 }) }\nfn any(xs: List<Int>, holds: fn(Int) -> Bool) -> Int { 7 }\nf()\nlet g = fn() { max(1, 2) }\nfn max(a: Int, b: Int) -> Int { 9 }\ng()\nfn twice() -> Int { min(4, 5) * 2 }\nlet h = fn() { twice() }\nfn min(a: Int, b: Int) -> Int { 0 }\nh()\nfn size(n: Int) -> Int { abs(n) }\nlet k = size\nlet kept = [Some((size, 1))]\nfn abs(n: Int) -> Int { 5 }\nk(-3)\nif let Some((run, _)) = kept[0] { print(\"{run(-4)}\") }\n:q\n"
 },
 {
   "name": "the session accepts a declaration no retained closure calls",

@@ -6,7 +6,7 @@
   fifth bullet of section 8, migration step 1 and acceptance: a call holds one plan before
   it dispatches and another after, and a writeback names its return plan)
 - Amended on 2026-12-22 by the note at its end: a REPL entry also keeps each retained local's type
-  and what each retained closure calls (section 6)
+  and what each function value calls (section 6)
 - Date: 2026-09-13
 - Extends: [ADR-0086](0086-native-execution-holds-the-performance-gate.md), the sentence
   "The native tier consumes the same ownership-explicit WIR-M as the VM": this record
@@ -497,7 +497,7 @@ Costs are recorded here rather than argued away.
 **Amended 2026-12-22 by this note.** Section 6 compared closure sites only. A session renames what
 its own declarations held, so a later entry can still change what the session kept in one way: by
 taking a name the prelude held. After `let n = sum([1, 2])` and a `fn sum` that returns a `String`,
-stage 0 read the kept `Int` as a `String` and crashed, and a kept closure that called `sum` answered
+stage 0 read the kept `Int` as a `String` and crashed, and a kept function value that called `sum` answered
 from the new function. One change.
 
 - The first sentence of section 6 reads: before a REPL entry's program executes, the machine checks
@@ -508,13 +508,15 @@ from the new function. One change.
   2. Every closure site registered there is registered in the new program with an identical
      declaration: parameter modes and classes, parameter and result types, and capture arity,
      storage, classes and types.
-  3. Every session closure, and every session function, constant and default it reaches, names the
-     same functions, builtins and constructors in the same order. A failure of 2 or 3 is "a retained
-     closure's declaration changed".
+  3. Every function value the session's code builds, a closure or a named function wherever it is
+     kept, names the same functions, builtins and constructors in the same order, and so does every
+     session function, method, `close`, constant and default it reaches. A failure of 2 or 3 is "a
+     retained closure's declaration changed".
 
   A function is the same when its module, item and instance are, since a program numbers only the
-  functions it reaches. The new program's launch is decided before this check. A declaration no
-  retained closure reaches may still come to call the new function, as it would in a file.
+  functions it reaches. The new program's launch is decided before this check. A value
+  the session no longer keeps counts too, since no value is walked. A declaration no function value
+  reaches may still come to call the new function, as it would in a file.
 - Both compilers' sessions run the one check, `verify_successor` in `crates/wizir/src/session.rs`.
   The Wizzy compiler wrote the session's `main` as a numbered item, so each declaration after a
   closure changed that closure's site and was refused; it writes the `main` marker now.

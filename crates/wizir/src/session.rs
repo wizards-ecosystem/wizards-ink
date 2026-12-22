@@ -3,13 +3,13 @@
 use std::collections::HashSet;
 
 use crate::code::{Body, BodyId, Callee, Op, Program, Shape, Type, TypeId};
-use crate::ids::{BuiltinId, Close, FnId};
+use crate::ids::{BuiltinId, Close, FnId, ModuleId};
 
 const LOCAL_CHANGED: &str = "a retained local's type changed";
 const CLOSURE_CHANGED: &str = "a retained closure's declaration changed";
 
 /// Whether the verified program `next` may resume the state the verified program `previous` left: each local keeps its
-/// type, and each closure its declaration and what it calls.
+/// type, each closure its declaration, and each function value what it calls.
 pub fn verify_successor(previous: &Program, next: &Program) -> Result<(), &'static str> {
     let old = main_body(previous).ok_or("the previous session main is missing")?;
     let new = main_body(next).ok_or("the new session main is missing")?;
@@ -24,8 +24,7 @@ pub fn verify_successor(previous: &Program, next: &Program) -> Result<(), &'stat
     {
         return Err(LOCAL_CHANGED);
     }
-    let mut closures = Vec::new();
-    for (index, body) in previous.bodies.iter().enumerate() {
+    for body in &previous.bodies {
         let Some((module, site, instance)) = body.site else {
             continue;
         };
@@ -35,9 +34,8 @@ pub fn verify_successor(previous: &Program, next: &Program) -> Result<(), &'stat
         if !successor.same_declaration(body, next.body(id)) {
             return Err(CLOSURE_CHANGED);
         }
-        closures.push((BodyId(index as u32), id));
     }
-    if !successor.same_calls(old, closures) {
+    if !successor.same_calls(old.module) {
         return Err(CLOSURE_CHANGED);
     }
     Ok(())
@@ -87,13 +85,33 @@ impl Successor<'_> {
             })
     }
 
-    /// Whether the bodies of each pair, and the session's own bodies they reach, call the same functions. A session
-    /// renames its own declarations, so only a name of the prelude can come to mean something else.
-    fn same_calls(&self, main: &Body, mut pending: Vec<(BodyId, BodyId)>) -> bool {
+    /// Whether every function value the session's code builds, and each of the session's own bodies it reaches, calls the
+    /// same functions. A session renames its own declarations, so only a name of the prelude can come to mean something
+    /// else.
+    fn same_calls(&self, session: ModuleId) -> bool {
+        let mut pending = Vec::new();
+        for body in self
+            .previous
+            .bodies
+            .iter()
+            .filter(|body| body.module == session)
+        {
+            for &op in &body.code {
+                let value = match op {
+                    Op::FnRef(_, id) => (self.previous.fns[id.0 as usize], self.function(id)),
+                    Op::Closure(_, id, _) => (id, self.closure(id)),
+                    _ => continue,
+                };
+                let (left, Some(right)) = value else {
+                    return false;
+                };
+                pending.push((left, right));
+            }
+        }
         let mut seen = HashSet::new();
         while let Some((left, right)) = pending.pop() {
             let (old, new) = (self.previous.body(left), self.next.body(right));
-            if old.module != main.module || !seen.insert(left) {
+            if old.module != session || !seen.insert(left) {
                 continue;
             }
             let mut calls = old.code.iter().filter_map(|&op| named(self.previous, op));
@@ -107,11 +125,11 @@ impl Successor<'_> {
                     (Some(Named::Callee(left)), Some(Named::Callee(right)))
                         if self.same_callee(left, right) =>
                     {
-                        if let (Callee::Fn(left), Callee::Fn(right)) = (left, right) {
-                            pending.push((
-                                self.previous.fns[left.0 as usize],
-                                self.next.fns[right.0 as usize],
-                            ));
+                        for id in self.functions(left) {
+                            let Some(right) = self.function(id) else {
+                                return false;
+                            };
+                            pending.push((self.previous.fns[id.0 as usize], right));
                         }
                     }
                     _ => return false,
@@ -119,6 +137,39 @@ impl Successor<'_> {
             }
         }
         true
+    }
+
+    /// The functions a call to `callee` in the previous program can enter, the `close` of a struct it makes included.
+    fn functions(&self, callee: Callee) -> Vec<FnId> {
+        match callee {
+            Callee::Fn(id) => vec![id],
+            Callee::Struct(id) => match self.previous.world.struct_info(id).close {
+                Some(Close::Fn(close)) => vec![close],
+                _ => Vec::new(),
+            },
+            Callee::Bound(_, index) => self.previous.bound_calls[index as usize]
+                .arms
+                .iter()
+                .map(|&arm| self.previous.dictionary_calls[arm as usize].function)
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// The next program's body of the function `id` names in the previous one.
+    fn function(&self, id: FnId) -> Option<BodyId> {
+        let info = self.previous.world.fn_info(id);
+        let site = (info.module, info.site, info.instance);
+        self.next.fn_body(*self.next.world.fn_sites.get(&site)?)
+    }
+
+    /// The next program's body of the closure whose body in the previous one is `id`.
+    fn closure(&self, id: BodyId) -> Option<BodyId> {
+        let (module, site, instance) = self.previous.body(id).site?;
+        self.next
+            .closure_bodies
+            .get(&(module.0, site, instance))
+            .copied()
     }
 
     fn same_callee(&self, left: Callee, right: Callee) -> bool {
