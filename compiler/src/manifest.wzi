@@ -85,6 +85,8 @@ pub struct PackageFile {
     registries: Map<String, Registry>
     policy: Policy
     plugin: Plugin?
+    /// The bindings `[audit]` acknowledges as opaque-native, each where it is written.
+    audit: List<(String, Pos)>
     steps: List<Step>
 }
 
@@ -269,8 +271,9 @@ pub fn read(
         Some(section) => try read_policy(path, section)
         None => default_policy
     }
-    if let Some(section) = tables["audit"] {
-        try read_audit(path, section)
+    let audit = match tables["audit"] {
+        Some(section) => try read_audit(path, section)
+        None => []
     }
     let plugin = match tables["plugin"] {
         Some(section) => Some(try read_plugin(path, section))
@@ -292,6 +295,7 @@ pub fn read(
             registries,
             policy,
             plugin,
+            audit,
             steps: built,
         ),
     )
@@ -784,7 +788,11 @@ fn read_registries(
 /// Decode a pinned key or signature. The final symbol's unused bits and the
 /// exact padding are part of its identity in a manifest.
 pub fn ed25519_bytes(text: String, count: Int) -> Bytes? {
-    let prefix = "ed25519:"
+    keyed_bytes("ed25519:", text, count)
+}
+
+/// The `count` bytes `text` writes as `prefix` and their base64.
+pub fn keyed_bytes(prefix: String, text: String, count: Int) -> Bytes? {
     let from = prefix.byte_count()
     let length = ((count + 2) / 3) * 4
     if text.byte_count() != from + length || !text.starts_with(prefix) {
@@ -820,6 +828,31 @@ pub fn verifies(key: String, message: Bytes, signature: String) -> Bool {
         (Some(public), Some(signed)) => crypto.ed25519_verify(public, message, signed)
         _ => false
     }
+}
+
+pub fn base64(bytes: Bytes) -> String {
+    let digits = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    var out = List<String>()
+    var held = 0
+    var bits = 0
+    for byte in bytes {
+        held = (held << 8) | Int(byte)
+        bits += 8
+        while bits >= 6 {
+            bits -= 6
+            let digit = held >> bits
+            out.push(digits.byte_slice(digit..digit + 1))
+            held = held & ((1 << bits) - 1)
+        }
+    }
+    if bits > 0 {
+        let digit = held << (6 - bits)
+        out.push(digits.byte_slice(digit..digit + 1))
+    }
+    while out.len() % 4 != 0 {
+        out.push("=")
+    }
+    out.join("")
 }
 
 fn sextet(byte: Uint8) -> Int? {
@@ -891,7 +924,7 @@ fn read_policy(path: String, section: Section) -> Result<Policy, LoadError> {
     Ok(Policy(dispositions, max_evidence: bound, signed, from_source))
 }
 
-fn read_audit(path: String, section: Section) -> Result<(), LoadError> {
+fn read_audit(path: String, section: Section) -> Result<List<(String, Pos)>, LoadError> {
     let fields = try closed(
         path,
         package_codes,
@@ -900,14 +933,15 @@ fn read_audit(path: String, section: Section) -> Result<(), LoadError> {
         section.entries,
         ["opaque-native"],
     )
+    let listed = (try strings(fields, "opaque-native")) ?? []
     var acknowledged = Set<String>()
-    for (name, at) in (try strings(fields, "opaque-native")) ?? [] {
+    for (name, at) in listed {
         if acknowledged.contains(name) {
             return Err(invalid(fields, at, "`{name}` is listed twice"))
         }
         acknowledged.add(name)
     }
-    Ok(())
+    Ok(listed)
 }
 
 fn read_plugin(path: String, section: Section) -> Result<Plugin, LoadError> {

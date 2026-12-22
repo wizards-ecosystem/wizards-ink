@@ -1,8 +1,8 @@
 use std::path::Path;
 use std::process::ExitCode;
 
-use super::console::{self, out, outln};
 use super::{Format, edit, fail, open_clean_session};
+use wizhost::console::{self, out, outln};
 
 pub(super) fn doc(
     file: Option<&Path>,

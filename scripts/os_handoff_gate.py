@@ -13,14 +13,29 @@ HOST_BUDGET = {
         "wizexec",
         "wizvm",
         "wizrt",
+        "wizhost",
         "serde",
         "serde_json",
         "unicode-width",
         "ct-codecs",
         "ed25519-compact",
     },
-    "wzi": HOST_TOOLING
-    | {"wizc", "wizexec", "wizgen", "wizir", "wizvm", "wizrt", "wizwasm", "clap", "serde", "serde_json", "getrandom", "same-file"},
+    "wizhost": HOST_TOOLING
+    | {
+        "wizir",
+        "wizexec",
+        "wizvm",
+        "wizgen",
+        "wizwasm",
+        "wizrt",
+        "clap",
+        "getrandom",
+        "same-file",
+        "serde",
+        "serde_json",
+        "unicode-width",
+    },
+    "wzi": {"wizc", "wizexec", "wizhost", "wizir", "clap", "serde", "serde_json", "getrandom", "same-file"},
     "wizwasm": {"wizrt", "wasm-encoder", "wasmparser"},
 }
 # ADR-0230 item 6: each runtime crate's dependencies, and those only an optional feature may add.
@@ -45,24 +60,20 @@ LIBRARY_ROOTS = {
 }
 
 
-def core_component_dependencies(metadata, core):
+def reached_packages(metadata, start):
     nodes = {node["id"]: node["deps"] for node in metadata["resolve"]["nodes"]}
     names = {package["id"]: package["name"] for package in metadata["packages"]}
-    pending = [core]
+    pending = [start]
     seen = set()
-    forbidden = set()
     while pending:
         package = pending.pop()
         if package in seen:
             continue
         seen.add(package)
-        name = names[package]
-        if name in {"wizbin-component", "wizcomp"} or name.startswith("wasmtime"):
-            forbidden.add(name)
         pending.extend(
             edge["pkg"] for edge in nodes[package] if any(kind["kind"] != "dev" for kind in edge["dep_kinds"])
         )
-    return sorted(forbidden)
+    return sorted({names[package] for package in seen})
 
 
 def check_dependencies(root):
@@ -97,8 +108,13 @@ def check_dependencies(root):
         if any("custom-build" in t["kind"] for t in package["targets"]):
             failures.append(f"{crate} must not have a build script")
     if "wizbin" in packages:
-        for name in core_component_dependencies(metadata, packages["wizbin"]["id"]):
-            failures.append(f"wizbin transitively depends on component runtime crate {name}")
+        for name in reached_packages(metadata, packages["wizbin"]["id"]):
+            if name in {"wizbin-component", "wizcomp"} or name.startswith("wasmtime"):
+                failures.append(f"wizbin transitively depends on component runtime crate {name}")
+    # ADR-0225 item 8: the hosts an installed toolchain ships do not link the frozen bootstrap crate.
+    for crate in ("wizhost", "wizrun"):
+        if "wizc" in reached_packages(metadata, packages[crate]["id"]):
+            failures.append(f"{crate} transitively depends on wizc")
     for crate, expected in SEAM_DEPENDENCIES.items():
         package = packages[crate]
         actual = {(d["name"], d["kind"]) for d in package["dependencies"]}

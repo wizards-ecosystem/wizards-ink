@@ -217,7 +217,7 @@ pub fn is_digest(text: String) -> Bool {
 }
 
 /// The text before the first `:` and the text after it, when there is one.
-fn split_pin(text: String) -> (String, String)? {
+pub fn split_pin(text: String) -> (String, String)? {
     let parts = text.split(":")
     if parts.len() < 2 {
         return None

@@ -288,7 +288,7 @@ the exit status. `{dir}` stands for the session's own directory. These are examp
 evidence. From a checkout, with Python 3.13:
 
 ```sh
-cargo build --release --locked -p wzi --features wzi/image-host
+cargo build --release --locked -p wzi -p wizhost
 python3 compiler/test_tool_frontends.py target/release/wzi --transcripts docs/transcripts
 ```
 
