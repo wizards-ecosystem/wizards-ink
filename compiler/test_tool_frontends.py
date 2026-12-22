@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 
@@ -207,8 +208,10 @@ def main():
         installed = executable.parent.parent / "lib" / "wizzy" / "bin" / host
         (library / "bin").mkdir()
         shutil.copy(installed if installed.is_file() else executable.with_name(host), library / "bin")
-        for case in cases:
-            directory = scratch / "case"
+
+        def difference(numbered):
+            number, case = numbered
+            directory = scratch / str(number) / "case"
             names = {"dir": str(directory), "uri": directory.as_uri(), "toolchain": str(toolchain), "python": sys.executable}
             args = case.get("args")
             mine = ["--toolchain", "{toolchain}", *(case.get("candidate") or args)]
@@ -216,12 +219,16 @@ def main():
             oracle = [reference, *fill(case.get("reference") or args, names)]
             expected = replay(case, directory, oracle, names, dict(os.environ), framed, reference, reference_run=True)
             actual = replay(case, directory, [*launcher, *fill(mine, names)], names, dict(os.environ), framed, reference)
-            if actual != expected:
-                failures.append(case["name"])
-                print(f"--- {case['name']}: the compiler response differs")
-                print("".join(difflib.unified_diff(
-                    expected.splitlines(True), actual.splitlines(True), "expected", "compiler", n=2,
-                )))
+            return "".join(difflib.unified_diff(
+                expected.splitlines(True), actual.splitlines(True), "expected", "compiler", n=2,
+            ))
+
+        with ThreadPoolExecutor(os.process_cpu_count()) as pool:
+            for case, differs in zip(cases, pool.map(difference, enumerate(cases))):
+                if differs:
+                    failures.append(case["name"])
+                    print(f"--- {case['name']}: the compiler response differs")
+                    print(differs, flush=True)
     if failures:
         raise SystemExit(f"{len(failures)} of {len(cases)} sessions differ: {', '.join(failures)}")
     print(f"Wizzy tool frontends passed ({len(cases)} run)")
