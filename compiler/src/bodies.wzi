@@ -2849,11 +2849,7 @@ fn let_statement(
     assignable: Bool,
 ) -> Bool {
     let target = parts.get(0) ?? return false
-    let annotation = if parts.len() == 3 {
-        Some(lower(&c, parts[1]))
-    } else {
-        None
-    }
+    let annotation = if parts.len() == 3 { Some(lower(&c, parts[1])) } else { None }
     // As stage 0 reads written source: the first expression from the `=` on, or none, failed over
     // the statement. Generated source shares one span, and its value is its last part.
     let after = match view.token_of(c.s, statement, Eq) {
@@ -7358,8 +7354,14 @@ fn lower(c: inout Checker, node: NodeId) -> TypeId {
     let generics = world.Generics(names: c.generics, bounds: c.bounds, witnesses: [])
     let reading = declare.Reading(module: c.module, generics, now: Some(c.known.traits))
     var postponed = List<declare.Check>()
-    let ty =
-        declare.lower_written(&c.world, c.s, node, reading, &c.diagnostics, &postponed)
+    let ty = declare.lower_written(
+        &c.world,
+        c.s,
+        node,
+        reading,
+        &c.diagnostics,
+        &postponed,
+    )
     infer.numbered(&c.infer, &c.world.types, ty)
 }
 

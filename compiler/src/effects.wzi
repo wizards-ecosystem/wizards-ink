@@ -994,7 +994,8 @@ fn gathered(r: Reading, w: Walk, meter: inout Meter) -> List<EffectSource> {
         seen.add(holder)
         let next = match holder {
             InValue(row) => value_leads(r, row)
-            InSlot(frame, slot) => w.leads[holder] ?? row_leads(r, slot_type(r.site, (frame, slot)))
+            InSlot(frame, slot) =>
+                w.leads[holder] ?? row_leads(r, slot_type(r.site, (frame, slot)))
             _ => w.leads[holder] ?? []
         }
         let entered = match holder {
@@ -1236,8 +1237,7 @@ fn called(r: Reading, w: inout Walk, node: NodeId, frame: Int, call: typed.Call)
             absorb(&w, frame, Summary(..row, ambient: row.ground))
             note(&w, frame, row.ground, ("call", name, "", ""), at)
             for param in forwarded_params(r.p.found, signature) {
-                let given =
-                    argument(call.sources.get(param), args, receiver) ?? continue
+                let given = argument(call.sources.get(param), args, receiver) ?? continue
                 let found = used(r, &w, frame, given)
                 absorb(&w, frame, found)
                 note(&w, frame, found.unplaced, ("argument", name, "", ""), at)
