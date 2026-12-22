@@ -573,10 +573,11 @@ fn bound_values(s: Syntax, body: Body, block: NodeId) -> Set<Int> {
                 }
             }
             if binding {
-                for branch in value_branches(s, value) {
-                    retained.add(branch.index)
+                var pending = [value]
+                while let Some(at) = pending.pop() {
+                    retained.add(at.index)
+                    pending.extend(value_parts(s, at) ?? [])
                 }
-                retained.add(value.index)
             }
         }
     }
@@ -2102,31 +2103,26 @@ fn value_branches(s: Syntax, source: NodeId) -> List<NodeId> {
     var values = List<NodeId>()
     var pending = [source]
     while let Some(node) = pending.pop() {
-        let parts = view.children(s, node)
-        match view.kind(s, node) {
-            Block | ExprStmt | MatchArm | ParenExpr | ScopeExpr => {
-                if let Some(last) = parts.last() {
-                    pending.push(last)
-                }
-            }
-            IfExpr => {
-                var at = parts.len()
-                while at > 1 {
-                    at -= 1
-                    pending.push(parts[at])
-                }
-            }
-            MatchExpr => {
-                for part in parts.reversed() {
-                    if view.kind(s, part) == MatchArm {
-                        pending.push(part)
-                    }
-                }
-            }
-            _ => values.push(node)
+        match value_parts(s, node) {
+            Some(parts) => pending.extend(parts.reversed())
+            None => values.push(node)
         }
     }
     values
+}
+
+/// The parts a node's value is one of, or None for a node that makes its own.
+fn value_parts(s: Syntax, node: NodeId) -> List<NodeId>? {
+    let parts = view.children(s, node)
+    match view.kind(s, node) {
+        Block | ExprStmt | MatchArm | ParenExpr | ScopeExpr => Some(match parts.last() {
+            Some(last) => [last]
+            None => []
+        })
+        IfExpr => Some(if parts.len() > 1 { parts[1..parts.len()] } else { [] })
+        MatchExpr => Some(parts.filter(fn(part) { view.kind(s, part) == MatchArm }))
+        _ => None
+    }
 }
 
 /// A function whose summary forwards a parameter's authority is no value: naming one anywhere
