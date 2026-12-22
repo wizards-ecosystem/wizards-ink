@@ -555,7 +555,7 @@ fn finish(
     let ty = lower.type_of(l, node) ?? return lower.stop(&l, "an untyped call")
     let at = lower.span(l, node)
     if let Updates(_) = found.callee {
-        update(&l, found, dst, window, ty, at)
+        update(&l, node, found, dst, window, ty)
     } else if let Err(what) = invoke(
         &l,
         found,
@@ -798,18 +798,22 @@ fn fill_defaults(
 /// moved into it, so storage the base alone holds is reused.
 fn update(
     l: inout Lowering,
+    node: NodeId,
     found: typed.Call,
     dst: Register,
     window: Register,
     ty: TypeId,
-    at: wirm.Span,
 ) {
+    let fields = match view.child(l.s, node, ArgList) {
+        Some(list) => view.children_of(l.s, list, Arg)
+        None => []
+    }
     let empty = wirm.PathId(index: 0)
     let base = wirm.Operand(
         place: wirm.Place(root: Local(window), path: empty),
         mode: Moved,
     )
-    let pc = l.b.assign(dst, base, at)
+    let pc = l.b.assign(dst, base, lower.span(l, node))
     lower.writes(&l, pc, ty)
     for field in 0..found.sources.len() {
         match found.sources[field] {
@@ -820,6 +824,7 @@ fn update(
                     mode: Moved,
                 )
                 let path = wirm.path(&l.program, [Proj.ToField(field)])
+                let at = lower.span(l, fields[written])
                 let _ = l.b.write_path(wirm.Place(root: Local(dst), path), source, at)
             }
             _ => {}
