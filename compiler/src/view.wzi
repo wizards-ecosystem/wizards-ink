@@ -225,9 +225,11 @@ pub fn callee(s: Syntax, call: NodeId) -> NodeId? {
 /// A parameter's type; what stands before the `:` is no type, though a missing name there is an error tree.
 pub fn param_type(s: Syntax, param: NodeId) -> NodeId? {
     let after = token_of(s, param, Colon).map(fn(token) { word_at(s, token).end }) ?? 0
-    for part in children(s, param) {
-        if is_type(kind(s, part)) && start(s, part) >= after {
-            return Some(part)
+    let parts = children(s, param)
+    for at in 1..parts.len() {
+        let from = start(s, parts[at])
+        if is_type(kind(s, parts[at])) && (from >= after || from == end(s, parts[at])) {
+            return Some(parts[at])
         }
     }
     None

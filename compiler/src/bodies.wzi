@@ -3064,6 +3064,7 @@ fn require_writable(c: inout Checker, node: NodeId) {
     var root = node
     loop {
         match view.kind(c.s, root) {
+            FieldExpr if member_word(c, root).is_none() => return
             ParenExpr | FieldExpr | IndexExpr => {
                 root = view.children(c.s, root).get(0) ?? return
             }
@@ -3140,6 +3141,7 @@ fn place_path(c: inout Checker, node: NodeId) -> List<(NodeId, TypeId)> {
     loop {
         let at = chain[chain.len() - 1]
         match view.kind(c.s, at) {
+            FieldExpr if member_word(c, at).is_none() => break
             ParenExpr | FieldExpr | IndexExpr =>
                 chain.push(view.children(c.s, at).get(0) ?? break)
             _ => break
@@ -5546,7 +5548,12 @@ fn choose(
     var labeled = List<Int>()
     for at in 0..args.len() {
         let label = args[at].label.map(fn(word) { word.text })
-        if !positional && label.is_some() && firsts.contains(label) {
+        let repeated =
+            !qualified
+                && labeled.any(
+                    fn(other) { args[other].label.map(fn(word) { word.text }) == label },
+                )
+        if !positional && label.is_some() && firsts.contains(label) && !repeated {
             labeled.push(at)
         }
     }

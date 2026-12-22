@@ -2032,25 +2032,17 @@ pub fn lower_written(
             found.types.nominal(world.option(found), [inner])
         }
         FnType => {
-            var arrow = -1
-            for at in view.tokens_of(s, node) {
-                if s.tokens.kinds[at] == Arrow {
-                    arrow = s.tokens.starts[at]
-                }
-            }
             var params = List<TypeId>()
-            var result = found.types.unit()
             for part in view.children(s, node) {
-                if !view.is_type(view.kind(s, part)) {
-                    continue
-                }
-                let ty = lower_written(&found, s, part, reading, &diagnostics, &checks)
-                if arrow >= 0 && view.start(s, part) > arrow {
-                    result = ty
-                } else {
-                    params.push(ty)
+                if view.is_type(view.kind(s, part)) {
+                    params.push(
+                        lower_written(&found, s, part, reading, &diagnostics, &checks),
+                    )
                 }
             }
+            let result =
+                if view.has_token(s, node, Arrow) { params.pop() } else { None }
+                    ?? found.types.unit()
             let row = match view.child(s, node, UsesClause) {
                 Some(clause) =>
                     Row.Uses(read_row(&found, s, clause, reading.module, &diagnostics))
