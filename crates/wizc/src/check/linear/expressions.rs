@@ -74,6 +74,9 @@ impl<'budget> Walk<'budget> {
                 scrutinee, arms, ..
             } => {
                 let usage = self.destructuring_use(*scrutinee, arms.iter().map(|arm| arm.pat))?;
+                if matches!(usage, Use::Retire) {
+                    self.retiring = self.linear_temp(*scrutinee)?;
+                }
                 work.push(|| Frame::Match(*scrutinee, arms))?;
                 work.push(|| Frame::Expr(*scrutinee, usage))?;
             }
@@ -97,7 +100,6 @@ impl<'budget> Walk<'budget> {
             ExprKind::Supervise { policy, thunk } => {
                 let drops = self.live_drops(&[])?;
                 self.pre_call_drops.set(self.budget, expr, drops)?;
-                work.push(|| Frame::Drops(Site::Expr(expr)))?;
                 work.push(|| Frame::SuperviseBody(*thunk, policy.is_some()))?;
                 if let Some(policy) = policy {
                     work.consumed(*policy)?;

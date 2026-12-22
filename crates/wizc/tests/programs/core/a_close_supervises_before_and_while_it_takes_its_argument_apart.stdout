@@ -1,0 +1,10 @@
+before
+scope before
+in guard 2
+scope in guard
+one
+before
+scope before
+in guard 1
+scope in guard
+two
