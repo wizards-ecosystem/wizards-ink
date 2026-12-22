@@ -224,6 +224,7 @@ impl Rebinding<'_> {
             self.owned(|| {
                 Ok(linear::Drop {
                     slot: value.slot,
+                    name: self.span(value.name)?,
                     moved: self.vector(&value.moved, |path| {
                         self.vector(path, |field| self.scalar(*field))
                     })?,

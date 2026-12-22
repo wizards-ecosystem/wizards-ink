@@ -283,7 +283,7 @@ fn a_malformed_image_is_refused_or_traps() {
         let program = decoded.unwrap_or_else(|error| panic!("{name} is refused: {error:?}"));
         let launch = wizexec::authority::Launch::unflagged_for(&program);
         let mut driver = wizexec::runtime::SimulationDriver::with_profile(
-            crate::interp::eval::TEST_SEED,
+            crate::interp::TEST_SEED,
             wizexec::execution::ExecutionProfile::default(),
         );
         let outcome = crate::vm::run_compiled_main(
@@ -1979,7 +1979,7 @@ fn ran(
 ) -> (String, Option<String>) {
     let profile = wizexec::execution::ExecutionProfile::default();
     let mut driver =
-        wizexec::runtime::SimulationDriver::with_profile(crate::interp::eval::TEST_SEED, profile);
+        wizexec::runtime::SimulationDriver::with_profile(crate::interp::TEST_SEED, profile);
     wizexec::interp::heap::reset_counters();
     let outcome = run(&mut driver, profile);
     let counted = wizexec::interp::heap::counters();

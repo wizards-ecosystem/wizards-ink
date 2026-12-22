@@ -221,6 +221,33 @@ Suspension retains the charges. Releasing storage returns its bytes to the same
 account. An implicit `close` can enter at the limit. Allocations in its body
 and calls to ordinary helpers still need room.
 
+The limit leaves out:
+
+- the frames of implicit closes;
+- values with no fields;
+- the runtime's own records of tasks and scopes;
+- native libraries, components and the compiler.
+
+Implicit closes can nest: a `close` that creates a resource and drops it runs that resource's
+`close` inside its own cleanup. When every such `close` does the same, the program does not
+terminate by itself, and neither the call depth nor the memory limit counts what it does. Each
+engine still bounds a nest that stays in one task. The VM counts the frames of implicit closes apart and
+refuses one that would take them past the limit plus 64 KiB, with the `guest-memory` failure.
+Native code keeps them on the task's reserved stack. A `close` that finds no room there raises a
+failure, as a host allocation does (FD-07), and runs once enough of the stack has unwound. A nest
+of closes may do so once for each 32 KiB of the limit plus 64 KiB. The next `close` is refused with
+the `guest-memory` failure, which the report lists below the first. The reserved stack is used again
+each time, so this bounds how long the nest runs. On both engines a refused `close` has not started,
+so its argument is cleaned field by field ([chapter 12](12-resources.md)). The release of a file,
+pipe, child process, listener or socket runs no Wizzy code and is never refused.
+
+A nest whose `close` spawns a task for the next one, like any program that spawns tasks without end, is
+charged for each task's handle, stack and register frames, and the engine refuses it at the limit with
+the `guest-memory` failure. The limit does not count the runtime's records of those tasks, so at a
+high limit the host's memory can run out before the limit is reached. On the VM that record
+includes a copy of every call line active at the `spawn`, so the uncounted memory grows with the
+square of the depth when tasks spawn tasks.
+
 If a reservation would exceed the limit, the engine refuses it and leaves
 the live count unchanged. The `guest-memory` failure reports the attempted
 live total in bytes. The VM and native engine use different representations,
@@ -292,8 +319,8 @@ crosses the way a `spawn`ed expression does ([chapter 11](11-concurrency.md#supe
 a `Copy` capture is copied, a `Transfer` capture is moved, and the body has a fresh
 guest-call count. A deep recursion in the body spends the body's budget, not the caller's.
 
-When the body returns, the value is `Ok(value)`. When it panics or reaches the call-depth
-limit, the body's stack is unwound and never resumed, every owner it held is closed in
+When the body returns, the value is `Ok(value)`. When it panics or reaches a
+resource limit, the body's stack is unwound and never resumed, every owner it held is closed in
 reverse order in the one shielded unwind, and the value is `Err(fault)` once the domain is
 quiet. Cleanup failures during that unwind are suppressed on the fault. The code that
 holds the `Fault` is the supervisor, outside the failed stack; it cannot catch or resume
@@ -368,8 +395,7 @@ function: `return 10` makes the body's value `10`, and a failing `try` makes it 
 so `supervise { try parse(n) }` is an `Ok` of that `Result`. The trace's `supervised` events
 carry the failed incarnation number and the restart count.
 
-`supervise` runs on the bytecode VM and as native code. The tree-walking interpreter refuses
-it with the same structured-concurrency error as `scope`.
+`supervise` runs on the bytecode VM and as native code.
 
 ## `panic` and `assert`
 

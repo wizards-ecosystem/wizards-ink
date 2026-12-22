@@ -8,6 +8,7 @@ import entail.Entailment
 import generated
 import foreign
 import foreign_trees
+import infer
 import inhabited
 import outline
 import outline.ItemKind
@@ -85,7 +86,8 @@ pub struct Check {
 
 /// The type parameters a type is read under and the module it is read in. A body's type is held
 /// to its arguments' bounds `now`, against the derived traits, and a failing argument lowers as the
-/// error type; a signature's requirements are checked once every signature is known.
+/// error type; a signature's requirements are checked once every signature is known. A function type
+/// written without a row has the empty one in a signature and `infer.unread` in a body.
 pub struct Reading {
     module: Int
     generics: Generics
@@ -1966,10 +1968,12 @@ pub fn lower_written(
                 }
             }
             let row = match view.child(s, node, UsesClause) {
-                Some(clause) => read_row(&found, s, clause, reading.module, &diagnostics)
-                None => []
+                Some(clause) =>
+                    Row.Uses(read_row(&found, s, clause, reading.module, &diagnostics))
+                None if reading.now.is_some() => infer.unread
+                None => Row.Uses([])
             }
-            found.types.function(params, result, Row.Uses(row))
+            found.types.function(params, result, row)
         }
         _ => found.types.failed()
     }

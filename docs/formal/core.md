@@ -1025,8 +1025,10 @@ the length of its first `inout Bytes`, a `handle` that is not null, a retained c
 violated check panics `native contract violated: ...`. A C error value is mapped by `returns` to
 `Err(E.from_code(c))`, never a panic. Inside the call every thunk entry is `[R-DIRTY]`, and its
 failure is raised at this step's site on return. The step is not a checkpoint and not a park, and
-is defined only on the bytecode VM. Under production, before the entry runs, the launch opens
-and hashes every declared binding's library and looks up its symbols, and refuses with
+is defined alike on the bytecode VM and as native code. Under production, before the entry
+runs, the launch opens and hashes the library of each binding that code the entry can call
+reaches, and only those a `native:` grant names under a restricted launch. It looks up
+their symbols, and refuses with
 `native-unlocked`, `native-library-invalid`, `native-digest-mismatch` or
 `native-symbol-missing` ([spec/15](../spec/15-foreign-boundaries.md)); like a restricted
 launch's refusal, that happens outside this relation. A binding's `trust` class names its entry
@@ -1727,7 +1729,7 @@ exited, and cancelling it changes nothing. The step asks `D` nothing: it is the 
 trace records it with the caller and `i`.
 
 `[R-SUPERVISE]` `supervise(p?, e)` evaluates `p`, if any, to a limit `n` (`0` without a
-policy; `restart(limit: n)` panics for `n < 0`). It then allocates the least scope id and
+policy; `restart(limit: n)` panics for `n < 0` or `n > 4294967295`). It then allocates the least scope id and
 pushes on its owner's open scope stack a scope marked as a domain, and starts `e` as that
 scope's one child with incarnation `0` under `[R-SPAWN]`: the captures are copied or moved
 as `spawn` does, the child has a fresh guest-call count, and a refused root admission is

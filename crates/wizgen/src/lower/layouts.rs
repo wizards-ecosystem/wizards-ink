@@ -645,7 +645,7 @@ impl Layouts {
                 variants: Vec::new(),
                 counted: Vec::new(),
             }),
-            Shape::Tuple(fields) if !fields.is_empty() => {
+            Shape::Tuple(fields) => {
                 let (fields, size, align, counted) = self.fields(fields)?;
                 Ok(Layout {
                     ty,
@@ -752,7 +752,6 @@ impl Layouts {
                     counted: Vec::new(),
                 })
             }
-            Shape::Tuple(_) => Err("native layout refuses an empty tuple; use Unit".to_owned()),
             Shape::Never => Err(format!("native layout refuses unsupported shape {shape:?}")),
         }
     }
@@ -906,9 +905,6 @@ impl Layouts {
             Shape::Raw(FloatKind::F32) => Ok((4, 4, false)),
             Shape::Bool => Ok((1, 1, false)),
             Shape::Unit => Ok((0, 1, false)),
-            Shape::Tuple(fields) if fields.is_empty() => {
-                Err("native layout refuses an empty tuple; use Unit".to_owned())
-            }
             Shape::Map(..)
             | Shape::Set(_)
             | Shape::Deque(_)

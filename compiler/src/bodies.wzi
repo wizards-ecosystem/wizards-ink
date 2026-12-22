@@ -2849,21 +2849,7 @@ fn let_statement(
     assignable: Bool,
 ) -> Bool {
     let target = parts.get(0) ?? return false
-    let annotation = if parts.len() == 3 {
-        let written = parts[1]
-        let ty = lower(&c, written)
-        match c.world.types.kind(ty) {
-            Callable(params, result, _) if view
-                .child(c.s, written, UsesClause)
-                .is_none() => {
-                let row = infer.fresh_row(&c.infer)
-                Some(c.world.types.intern(Callable(params, result, row)))
-            }
-            _ => Some(ty)
-        }
-    } else {
-        None
-    }
+    let annotation = if parts.len() == 3 { Some(lower(&c, parts[1])) } else { None }
     // As stage 0 reads written source: the first expression from the `=` on, or none, failed over
     // the statement. Generated source shares one span, and its value is its last part.
     let after = match view.token_of(c.s, statement, Eq) {
@@ -4877,7 +4863,9 @@ fn call_at(
     parts: List<NodeId>,
     expected: TypeId?,
 ) -> TypeId {
-    let callee = parts.get(0) ?? return c.world.types.failed()
+    let written = parts.get(0) ?? return c.world.types.failed()
+    let inner = unwrapped(c.s, written)
+    let callee = if view.kind(c.s, inner) == NameExpr { inner } else { written }
     let args = arguments(&c, view.child(c.s, node, ArgList))
     match view.kind(c.s, callee) {
         FieldExpr => method(&c, node, callee, args, expected)
@@ -4929,7 +4917,7 @@ fn call_at(
             }
             if local(c, word.text).is_some()
                 || c.catalog.consts.contains_key((c.module, word.text)) {
-                let ty = infer_expr(&c, callee, None)
+                let ty = infer_expr(&c, written, None)
                 return call_value(&c, node, ty, args, expected)
             }
             let required = if c.const_mode {
@@ -4975,7 +4963,7 @@ fn call_at(
                 ignored(&c, args)
                 return c.world.types.failed()
             }
-            let ty = infer_expr(&c, callee, None)
+            let ty = infer_expr(&c, written, None)
             call_value(&c, node, ty, args, expected)
         }
         _ => {
@@ -6605,7 +6593,8 @@ fn held_function(
     let fields = c.world.defs[def].fields
     for at in 0..fields.len() {
         if fields[at].name == member {
-            let ty = c.world.types.instantiate(fields[at].ty, args)
+            let declared = c.world.types.instantiate(fields[at].ty, args)
+            let ty = shallow(&c, declared)
             return match c.world.types.kind(ty) {
                 Callable(_, _, _) => Some((def, at, ty))
                 _ => None
@@ -7365,7 +7354,15 @@ fn lower(c: inout Checker, node: NodeId) -> TypeId {
     let generics = world.Generics(names: c.generics, bounds: c.bounds, witnesses: [])
     let reading = declare.Reading(module: c.module, generics, now: Some(c.known.traits))
     var postponed = List<declare.Check>()
-    declare.lower_written(&c.world, c.s, node, reading, &c.diagnostics, &postponed)
+    let ty = declare.lower_written(
+        &c.world,
+        c.s,
+        node,
+        reading,
+        &c.diagnostics,
+        &postponed,
+    )
+    infer.numbered(&c.infer, &c.world.types, ty)
 }
 
 /// Binds a pattern against the type of what it matches, writing down every pattern node.

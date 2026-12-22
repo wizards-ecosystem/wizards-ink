@@ -74,6 +74,9 @@ impl<'budget> Walk<'budget> {
                 scrutinee, arms, ..
             } => {
                 let usage = self.destructuring_use(*scrutinee, arms.iter().map(|arm| arm.pat))?;
+                if matches!(usage, Use::Retire) {
+                    self.retiring = self.linear_temp(*scrutinee)?;
+                }
                 work.push(|| Frame::Match(*scrutinee, arms))?;
                 work.push(|| Frame::Expr(*scrutinee, usage))?;
             }
@@ -97,7 +100,6 @@ impl<'budget> Walk<'budget> {
             ExprKind::Supervise { policy, thunk } => {
                 let drops = self.live_drops(&[])?;
                 self.pre_call_drops.set(self.budget, expr, drops)?;
-                work.push(|| Frame::Drops(Site::Expr(expr)))?;
                 work.push(|| Frame::SuperviseBody(*thunk, policy.is_some()))?;
                 if let Some(policy) = policy {
                     work.consumed(*policy)?;
@@ -536,17 +538,18 @@ fn start_binary(
         work.push(|| Frame::Discard(lhs, Site::Expr(expr)))?;
         work.push(|| Frame::Expr(rhs, Use::Borrow))?;
         work.push(|| Frame::Expr(lhs, Use::Borrow))?;
+    } else if matches!(
+        op,
+        wizir::expr::BinOp::And | wizir::expr::BinOp::Or | wizir::expr::BinOp::OrElse
+    ) {
+        work.push(|| Frame::Consume(rhs))?;
+        work.push(|| Frame::Maybe(rhs, Use::Value))?;
+        work.push(|| Frame::Consume(lhs))?;
+        work.push(|| Frame::Expr(lhs, Use::Value))?;
     } else {
         work.push(|| Frame::Consume(rhs))?;
         work.push(|| Frame::Consume(lhs))?;
-        if matches!(
-            op,
-            wizir::expr::BinOp::And | wizir::expr::BinOp::Or | wizir::expr::BinOp::OrElse
-        ) {
-            work.push(|| Frame::Maybe(rhs, Use::Value))?;
-        } else {
-            work.push(|| Frame::Expr(rhs, Use::Value))?;
-        }
+        work.push(|| Frame::Expr(rhs, Use::Value))?;
         work.push(|| Frame::Expr(lhs, Use::Value))?;
     }
     Ok(())

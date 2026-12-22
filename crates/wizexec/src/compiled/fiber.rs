@@ -12,6 +12,13 @@ pub(super) fn recovered(here: usize, floor: usize) -> bool {
     here.saturating_sub(floor) >= HEADROOM / 2
 }
 
+/// The bytes a nest of closes is refused at. Each resume counts as the stack `recovered` asks for, up to the
+/// memory limit and the headroom.
+pub(super) fn refuses_resume(resumes: u64, limit: u64) -> Option<usize> {
+    let bytes = resumes * (HEADROOM as u64 / 2);
+    (bytes > limit + HEADROOM as u64).then_some(bytes as usize)
+}
+
 /// Creates a task on its reserved coroutine stack.
 pub(super) fn create<I: 'static, Y: 'static, R: 'static>(
     profile: ExecutionProfile,

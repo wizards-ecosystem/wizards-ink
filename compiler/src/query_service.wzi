@@ -5,6 +5,7 @@ import driver
 import manifest
 import format_check
 import interface_diff
+import interface_diff.Refusal
 import query_accounting
 import query_accounting.Request
 import query_authority
@@ -266,7 +267,10 @@ pub fn call_entry(
                     let proposed =
                         tool_json.text(params, "proposed")
                             ?? return Err("missing proposed version")
-                    interface_diff.version(before, after, previous, proposed)
+                    match interface_diff.version(before, after, previous, proposed) {
+                        Ok(found) => Ok(found)
+                        Err(Refusal.Mislabelled(why) | Refusal.Unread(why)) => Err(why)
+                    }
                 }
             }
         }
@@ -434,13 +438,20 @@ fn explanations(
 }
 
 /// What a question costs before any source is read again: one pass over the open programs,
-/// and over the effects for each function whose authority an answer shows.
+/// over the effects for each function whose authority an answer shows and over their sources.
 pub fn read(service: Service, request: inout Request) -> Result<(), String> {
     var bytes = 0
     var rows = 0
     for (_, program) in service.programs {
         let found = program.snapshot.analysis.program.world
         rows += found.fns.len() * found.effects.len()
+        let analysis = program.snapshot.analysis.effects
+        for sources in analysis.function_sources {
+            rows += sources.len()
+        }
+        for sources in analysis.test_sources {
+            rows += sources.len()
+        }
         for module in program.snapshot.modules {
             bytes += module.outlined.text.byte_count()
         }

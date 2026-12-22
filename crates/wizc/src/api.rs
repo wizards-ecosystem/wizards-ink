@@ -676,6 +676,8 @@ pub struct FnEffects {
     pub unknown: bool,
     /// Nominal authority origins with their provenance.
     pub origins: Vec<CaptureOrigin>,
+    /// Where each effect enters the function's own text; empty for another package's function ([ADR-0243]).
+    pub sources: Vec<EffectSourceFact>,
     /// What its signature claims beyond what it does ([ADR-0034]).
     pub reserved: Vec<String>,
     /// Parameters this function forwards its callers' effects through.
@@ -696,6 +698,7 @@ pub struct CallableFacts {
     pub behavior: Vec<String>,
     pub unknown: bool,
     pub origins: Vec<CaptureOrigin>,
+    pub sources: Vec<EffectSourceFact>,
     pub reserved: Vec<String>,
     pub forwards: Vec<String>,
     pub cleanup_forwards: Vec<String>,
@@ -717,6 +720,75 @@ pub struct CaptureOrigin {
     pub module: String,
     pub effect: String,
     pub provenance: String,
+}
+
+/// One place an effect enters a function ([ADR-0243]).
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct EffectSourceFact {
+    pub effect: String,
+    pub kind: SourceFactKind,
+    /// The callee, the callee an argument is passed to, or the resource closed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<CloseFactReason>,
+    /// The call a `handoff` hands the resource to.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub via: Option<String>,
+    pub line: u32,
+}
+
+// Declared in the order of their names, which is how every frontend sorts them.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SourceFactKind {
+    Argument,
+    Call,
+    Close,
+    Contract,
+    Retained,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CloseFactReason {
+    Borrowed,
+    Handoff,
+    Owned,
+}
+
+impl std::fmt::Display for EffectSourceFact {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let name = self.name.as_deref().unwrap_or_default();
+        let line = self.line;
+        match (self.kind, self.reason) {
+            (SourceFactKind::Call, _) => write!(formatter, "calls {name} (line {line})"),
+            (SourceFactKind::Argument, _) => write!(
+                formatter,
+                "passes a function value to {name} (line {line}), which calls it"
+            ),
+            (SourceFactKind::Close, Some(CloseFactReason::Borrowed)) => write!(
+                formatter,
+                "closes the {name} it borrows inout (line {line}) if it panics"
+            ),
+            (SourceFactKind::Close, Some(CloseFactReason::Handoff)) => write!(
+                formatter,
+                "hands a {name} to {} (line {line}), which may close it",
+                self.via.as_deref().unwrap_or_default()
+            ),
+            (SourceFactKind::Close, _) => {
+                write!(formatter, "closes the {name} it owns (line {line})")
+            }
+            (SourceFactKind::Contract, _) => write!(
+                formatter,
+                "runs foreign code whose contract declares it (line {line})"
+            ),
+            (SourceFactKind::Retained, _) => write!(
+                formatter,
+                "returns, stores or passes on a function value (line {line})"
+            ),
+        }
+    }
 }
 
 /// One way to fill a hole, ranked.

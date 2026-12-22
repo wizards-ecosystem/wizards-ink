@@ -150,13 +150,7 @@ impl dyn Host + '_ {
         })
     }
 
-    pub(super) fn net_builtin(
-        &mut self,
-        op: CapOp,
-        args: &mut BuiltinArgs,
-        module: ModuleId,
-        span: Span,
-    ) -> RawOutcome {
+    pub(super) fn net_builtin(&mut self, op: CapOp, args: &mut BuiltinArgs) -> RawOutcome {
         let plain = |value: Value| Ok((value, None));
         match op {
             CapOp::NetHost => plain(self.net_host(args)),
@@ -190,7 +184,7 @@ impl dyn Host + '_ {
             | CapOp::NetListen
             | CapOp::NetAccept
             | CapOp::NetRead
-            | CapOp::NetWrite => Err(self.panic_at(module, span, crate::interp::VM_ONLY)),
+            | CapOp::NetWrite => unreachable!("a machine parks {op:?} itself"),
             _ => unreachable!("a network operation"),
         }
     }

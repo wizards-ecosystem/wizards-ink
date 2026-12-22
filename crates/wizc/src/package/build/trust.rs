@@ -352,7 +352,7 @@ fn produce(
         .path
         .clone()
         .unwrap_or_else(|| Project::cache_path(&member.tree));
-    let sources = sources_of(member, &directory)?;
+    let sources = sources_of(&member.files, &directory)?;
     let root = project.root.join(&directory);
     let run = || {
         step::run(

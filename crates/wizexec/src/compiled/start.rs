@@ -13,12 +13,15 @@ struct PendingClose {
     close: abi::Close,
     value: NonNull<Header>,
     depth: u32,
+    resumes: u64,
 }
 
 #[derive(Default)]
 pub(super) struct State {
     pub(super) identity: Option<(TaskKey, bool)>,
     pending: Vec<PendingClose>,
+    /// How many times the running close's nest has reached the stack floor and resumed above it.
+    resumes: u64,
     retired: Vec<NonNull<Header>>,
     pub(super) unwind: Unwind,
     closes: u32,
@@ -561,23 +564,45 @@ unsafe fn cleanup(context: *mut Context, object: *mut Header, mut release: Relea
             return result;
         };
         release = Release::Abandoned;
+        // A host release runs no guest code and nests nothing, so the headroom below the floor holds it.
+        let releases = ptr::fn_addr_eq(close, super::bridge::release as abi::Close);
         // SAFETY: The table supplies the consuming entry for this concrete layout.
         // At the floor, keep the obligation and unwind to a frame that can run it.
         let status = unsafe {
-            if ptr::from_ref(&result).addr() <= (*context).floor {
+            if !releases && ptr::from_ref(&result).addr() <= (*context).floor {
                 let depth = (*context).depth;
-                active(context, |task| {
-                    task.state.pending.push(PendingClose {
-                        close,
-                        value,
-                        depth,
-                    });
-                    task.state
-                        .unwind
-                        .raise(Cause::Memory(Refused::Exhausted), None)
-                })
+                let queued = active(context, |task| {
+                    let resumes = task.state.resumes + 1;
+                    let refused = {
+                        let memory = task.memory.borrow();
+                        super::fiber::refuses_resume(resumes, memory.memory().limit())
+                            .map(|bytes| memory.frame_refusal(bytes))
+                    };
+                    let queued = refused.is_none();
+                    let cause = if let Some(limit) = refused {
+                        Cause::Memory(Refused::Limit(Box::new(limit)))
+                    } else {
+                        task.state.pending.push(PendingClose {
+                            close,
+                            value,
+                            depth,
+                            resumes,
+                        });
+                        Cause::Postponed
+                    };
+                    task.state.unwind.raise(cause, None);
+                    queued
+                });
+                if !queued {
+                    value.as_ref().count.set(0);
+                    first = Some(value);
+                    release = Release::Retiring;
+                }
+                abi::UNWINDING
             } else {
-                (*context).admission = abi::Admission::Cleanup;
+                if !releases {
+                    (*context).admission = abi::Admission::Cleanup;
+                }
                 let status = run_close(context, close, value);
                 if status == abi::UNWINDING
                     && super::fiber::recovered(ptr::from_ref(&result).addr(), (*context).floor)
@@ -615,6 +640,7 @@ pub(super) unsafe fn finish_closes(context: *mut Context, mut status: Status) ->
                 close,
                 value,
                 depth,
+                resumes,
             }) = work.pop()
             else {
                 return status;
@@ -625,9 +651,18 @@ pub(super) unsafe fn finish_closes(context: *mut Context, mut status: Status) ->
             }
             let saved = std::mem::replace(&mut (*context).depth, depth);
             (*context).admission = abi::Admission::Cleanup;
+            let outer = active(context, |task| {
+                std::mem::replace(&mut task.state.resumes, resumes)
+            });
             let result = run_close(context, close, value);
             (*context).depth = saved;
-            status = merge(context, status, result);
+            active(context, |task| {
+                task.state.resumes = outer;
+                if status == abi::UNWINDING && result == abi::UNWINDING {
+                    task.state.unwind.suppress_resumed();
+                }
+            });
+            status |= result;
         }
     }
 }
