@@ -64,7 +64,7 @@ pub(super) fn declared_foreign(
         .unwrap_or_else(|| Project::cache_path(&member.tree));
     let mut native = BTreeSet::new();
     let mut components = BTreeSet::new();
-    for (name, text) in sources_of(member, &directory)? {
+    for (name, text) in sources_of(&member.files, &directory)? {
         request.work(1)?;
         let stem = name.strip_suffix(".wzi").unwrap_or(&name);
         let module = crate::project::analyze_source_with_request(

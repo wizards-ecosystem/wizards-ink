@@ -431,7 +431,10 @@ fn key(file: &Path) -> ExitCode {
 
 fn publish(registry: &Path, key: Option<&Path>, registry_key: Option<&Path>) -> ExitCode {
     with_request(
-        |request| registry::publish(request, registry, key, registry_key, None),
+        |request| {
+            let judged = package::judge(request, Path::new("."), registry)?;
+            registry::publish(request, registry, key, registry_key, &judged)
+        },
         |(published, registry_key)| {
             let mut signed = published
                 .publisher

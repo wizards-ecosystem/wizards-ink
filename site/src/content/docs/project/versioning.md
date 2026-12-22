@@ -85,7 +85,8 @@ toolchain does not make it stale.
 
 A package's own version follows its public interface. `wzi interface-diff` reports whether
 a change to its `pub` items needs a patch, minor or major version, and a widened `uses`
-ceiling needs a major one. Nothing yet refuses a mislabelled version bump at publish time.
+ceiling needs a major one. `wzi publish` makes the same comparison with the release before it in the
+registry and refuses a smaller version than the change needs.
 
 ## Security fixes
 

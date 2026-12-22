@@ -1741,8 +1741,10 @@ The package store checks names, sizes and digest before publication. An
 existing directory must contain the same files, even if another writer
 created it during publication.
 
-For `publish`, the Wizzy driver parses the package and passes its tree digest
-to the host. The host checks the digest again and takes the manifest and
+For `publish`, the Wizzy driver parses the package, compares it with the
+release before it in the registry, and passes its tree digest and that
+release's version and digest to the host. The host checks both again under
+the registry lock and takes the manifest and
 the files it signs from one snapshot. It holds the registry lock while
 updating the owner list and version index. `yank` uses the same lock.
 `key` draws its seed from the operating system and creates the named file

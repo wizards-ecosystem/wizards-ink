@@ -275,7 +275,7 @@ interface: the query answers a structured error naming the side.
 | `publicInterface` | `wzi interface` | Each `pub` item with the signature `wzi doc --json` renders (generic bounds and parameter defaults included), a function's declared `uses` ceiling and inferred `fip` clause, each `pub effect` as an item of kind `effect`, each public conformance as an item of kind `conform`, and every item's `def_hash`. |
 | `interfaceDiff` | `wzi interface-diff BASE FILE` | One verdict and, per changed item, the clause that moved (`item`, `signature`, `bounds`, `default`, `uses`, `fip`) and its direction. |
 | `diffCertificate` | `wzi diff-certificate BASE FILE` | A bound, never a proof: *this diff cannot perform effects outside {...}, and no public signature changed* (or how many did). The set is the inferred authority of every function that is new or changed: its `def_hash`, the declarations its calls resolve to, or its inferred authority differs, so rebinding an import changes the functions that call through it. A hole or unresolved call in one of them, or a parameter it forwards a call through, leaves the diff without a bound, and the sentence says which. |
-| `versionCheck` | none yet | `base`, `file`, the `previous` version and the `proposed` one: the diff when the bump is large enough, else the `error[mislabelled-version]` refusal with the changed items, the version required and the certificate sentence. |
+| `versionCheck` | none; `wzi publish` makes the check | `base`, `file`, the `previous` version and the `proposed` one: the diff when the bump is large enough, else the `error[mislabelled-version]` refusal with the changed items, the version required and the certificate sentence. |
 | `defHash` | `wzi def-hash` | The `sha256` of every declaration's canonical formatted text, private ones included, tagged `scheme = "fmt-1"`. |
 
 `def_hash` formats the declaration alone with the one canonical style, so reformatting
@@ -324,8 +324,9 @@ tuple per entry), a default argument that builds a value (at each call that omit
 value or grows storage: the built-in rows in `crates/wizir/src/language.toml` that say `allocates`. `wzi effects` and `wzi doc` show the
 clause beside the `uses` clause.
 
-`wzi publish` is built on another branch and will call `versionCheck` on the registry's previous release; until
-it lands nothing refuses a mislabelled bump but the query. The check is `wizc::api::check_version_bump_with_request`.
+`wzi publish` makes the same check, `wizc::api::check_version_bump_with_request`, against the greatest version
+below the new one that the registry lists, and refuses with the same `error[mislabelled-version]`
+([chapter 14](../spec/14-packages.md#a-release-is-held-to-the-one-before-it)).
 
 ## Prefix typability
 
