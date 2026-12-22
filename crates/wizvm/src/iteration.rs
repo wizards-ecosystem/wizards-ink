@@ -78,11 +78,7 @@ impl Vm<'_> {
     }
 
     fn iteration_position_failure(&self, site: Site) -> Box<Panic> {
-        self.raise_boxed(
-            site.module,
-            site.span,
-            INVALID_ITERATOR.into(),
-        )
+        self.raise_boxed(site.module, site.span, INVALID_ITERATOR.into())
     }
 }
 

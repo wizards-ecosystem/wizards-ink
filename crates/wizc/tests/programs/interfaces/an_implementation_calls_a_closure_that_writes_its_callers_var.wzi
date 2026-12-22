@@ -20,7 +20,11 @@ conform Bool to Each {
 
 fn total<T: Each>(x: T) -> Int {
     var n = 0
-    x.each(fn(k: Int) { n = n + k })
+    x.each(
+        fn(k: Int) {
+            n = n + k
+        },
+    )
     n
 }
 

@@ -230,8 +230,10 @@ impl BodyVerifier<'_> {
         for (&capture, declaration) in captures.iter().zip(&body.captures) {
             self.capture_source(capture, *declaration)?;
             if let CaptureSrc::Shared(root) = capture {
-                self.site
-                    .require(shared.insert(root), "a closure shares a cell under one name")?;
+                self.site.require(
+                    shared.insert(root),
+                    "a closure shares a cell under one name",
+                )?;
             }
         }
         Ok(())

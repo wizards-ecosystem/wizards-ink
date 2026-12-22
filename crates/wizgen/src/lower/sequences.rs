@@ -119,10 +119,10 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             sequence = self.reserve(target, &sequence, 0)?;
         }
         let index = self.single(index)?;
-        let outside =
-            self.b
-                .ins()
-                .icmp(IntCC::UnsignedGreaterThanOrEqual, index, sequence[2]);
+        let outside = self
+            .b
+            .ins()
+            .icmp(IntCC::UnsignedGreaterThanOrEqual, index, sequence[2]);
         self.trap_if(outside, abi::TrapKind::InvalidIterator);
         let address = self.unchecked_element(&sequence, element, index)?;
         let values = self.load_element(address, element);

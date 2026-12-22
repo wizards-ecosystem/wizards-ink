@@ -1570,7 +1570,10 @@ fn every_route_to_a_mistyped_register_is_refused() {
             "a cleanup plan retiring a register past its frame",
             METER,
             Changes(|program| {
-                let retiring = program.cleanups.iter_mut().find_map(|plan| plan.retiring.as_mut());
+                let retiring = program
+                    .cleanups
+                    .iter_mut()
+                    .find_map(|plan| plan.retiring.as_mut());
                 *retiring.expect("the close's plan") = Reg::MAX;
             }),
             Refused("a plan slot lies within its frame"),
@@ -1929,11 +1932,16 @@ fn an_image_with_one_place_changed_is_refused_or_runs_alike() {
                         if let Ok(bytes) = wizir::image::encode(&program)
                             && let Ok(changed) = wizir::image::decode(&bytes)
                         {
-                            let place = format!("{} place {at} as {root:?} {mode:?}", program.bodies[index].name);
+                            let place = format!(
+                                "{} place {at} as {root:?} {mode:?}",
+                                program.bodies[index].name
+                            );
                             ran += 1;
                             let (vm, native) = (on_vm(&changed), on_native(&changed));
                             if vm != native {
-                                failures.push(format!("{place}: the VM {vm:?}, native code {native:?}"));
+                                failures.push(format!(
+                                    "{place}: the VM {vm:?}, native code {native:?}"
+                                ));
                             }
                         }
                     }

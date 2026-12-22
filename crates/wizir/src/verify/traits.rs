@@ -134,7 +134,12 @@ impl<'program> Graph<'program> {
         let id = declaration - self.types.len();
         match id.checked_sub(self.world.structs.len()) {
             None => self.world.structs[id].field_types.clone(),
-            Some(id) => self.world.enums[id].payloads.iter().flatten().copied().collect(),
+            Some(id) => self.world.enums[id]
+                .payloads
+                .iter()
+                .flatten()
+                .copied()
+                .collect(),
         }
     }
 
@@ -180,11 +185,9 @@ impl<'program> Graph<'program> {
 }
 
 fn all(types: impl IntoIterator<Item = TypeId>, formulas: &[Formula]) -> Formula {
-    types
-        .into_iter()
-        .try_fold(Params::default(), |needed, ty| {
-            Some(needed.with(formulas[ty.0 as usize]?))
-        })
+    types.into_iter().try_fold(Params::default(), |needed, ty| {
+        Some(needed.with(formulas[ty.0 as usize]?))
+    })
 }
 
 /// Whether a shape itself, its parts aside, allows the trait. Both engines show every value but a

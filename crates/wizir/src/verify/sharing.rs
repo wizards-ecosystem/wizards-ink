@@ -231,7 +231,13 @@ impl Flow<'_> {
             .flatten()
             .map(|&reg| {
                 let maker = Maker::Caller;
-                (reg, Held { maker, ended: false })
+                (
+                    reg,
+                    Held {
+                        maker,
+                        ended: false,
+                    },
+                )
             })
             .collect();
         site.require(entry.keys().all(|&reg| !self.is_cell(reg)), CONFINED)?;
@@ -313,9 +319,9 @@ impl Flow<'_> {
                 };
                 for held in state.values_mut() {
                     held.ended |= matches!(held.maker, Maker::Closure(pc)
-                        if self.shares(pc).any(|(root, _)| {
-                            matches!(root, Root::Local(reg) if ends(reg))
-                        }));
+                    if self.shares(pc).any(|(root, _)| {
+                        matches!(root, Root::Local(reg) if ends(reg))
+                    }));
                 }
             }
             _ => {
@@ -395,7 +401,8 @@ impl Flow<'_> {
             };
             site.require(!held.ended, CONFINED)?;
             let targets = site.present(targets.as_deref(), CONFINED)?;
-            self.passed.extend(targets.iter().map(|&target| (target, param)));
+            self.passed
+                .extend(targets.iter().map(|&target| (target, param)));
             for writeback in writebacks {
                 let place = writeback.source.place;
                 let written = &self.program.paths[place.path as usize];
