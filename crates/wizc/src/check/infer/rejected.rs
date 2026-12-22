@@ -37,6 +37,7 @@ impl Checker<'_> {
             let check = self.row_checks.pop().expect("a rejected-body row check");
             self.settle_row_check(&check)?;
         }
+        self.publish_holes(frame.holes_found)?;
         self.settle_hole_owed(frame.holes_found, frame.hole_roots)?;
         for index in frame.audit..self.audit.len() {
             self.budget.work(1)?;
@@ -78,6 +79,14 @@ impl Checker<'_> {
         )?;
         self.budget.work(work)?;
         Appended::restore(&mut self.audit, frame.audit);
+        let work = <Appended as ControlledSnapshot<Append<(ExprId, Ty)>>>::settlement_work(
+            self.budget,
+            &self.holes_found,
+            &frame.holes_found,
+            true,
+        )?;
+        self.budget.work(work)?;
+        Appended::restore(&mut self.holes_found, frame.holes_found);
         Ok(())
     }
 

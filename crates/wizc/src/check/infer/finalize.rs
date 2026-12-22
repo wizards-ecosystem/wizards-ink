@@ -66,7 +66,7 @@ impl Checker<'_> {
         for flow in std::mem::take(&mut self.flows) {
             self.publish_flow(flow)?;
         }
-        self.publish_holes()?;
+        self.publish_holes(0)?;
         let obligations = std::mem::take(&mut self.obligations);
         for phase in Phase::FINALIZATION {
             self.budget.work(1)?;
@@ -90,8 +90,8 @@ impl Checker<'_> {
         Ok(self.tables.into_inner())
     }
 
-    fn publish_holes(&mut self) -> CheckResult<()> {
-        for index in 0..self.holes_found.len() {
+    pub(super) fn publish_holes(&mut self, from: usize) -> CheckResult<()> {
+        for index in from..self.holes_found.len() {
             self.budget.work(1)?;
             let expr = self.holes_found[index].0;
             let ty = self.copy_ty(&self.holes_found[index].1)?;

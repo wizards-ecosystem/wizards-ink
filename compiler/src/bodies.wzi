@@ -997,6 +997,15 @@ fn finish(c: inout Checker) {
     for at in (first..root.index).reversed() {
         let node = NodeId(index: at)
         let broken = match view.kind(c.s, node) {
+            // Junk between statements says nothing about the ones that were read.
+            Block => {
+                for part in view.children(c.s, node) {
+                    if view.kind(c.s, part) == ErrorTree {
+                        body.broken[part.index - first] = false
+                    }
+                }
+                false
+            }
             RejectedFunction => {
                 before = min(before, at - c.s.tree.size[at])
                 true
@@ -7660,6 +7669,14 @@ fn bind_name(c: inout Checker, node: NodeId, written: String, ty: TypeId) {
     put(&c.matchings, &c.writes, node.index, typed.Matched.BindsSlot(slot))
 }
 
+fn repeated(ty: TypeId, count: Int) -> List<TypeId> {
+    var run = List<TypeId>()
+    for _ in 0..count {
+        run.push(ty)
+    }
+    run
+}
+
 /// The types a tuple pattern of `count` parts takes apart, as stage 0 reads them: a tuple's own
 /// parts, whatever their count, an unknown's fresh ones, and failed ones for any other value,
 /// whose refusal is reported.
@@ -7682,14 +7699,8 @@ fn tuple_parts(c: inout Checker, node: NodeId, count: Int, ty: TypeId) -> List<T
             }
             c.world.types.items(run)
         }
-        Never => {
-            var nevers = List<TypeId>()
-            for _ in 0..count {
-                nevers.push(found)
-            }
-            nevers
-        }
-        Unsolved(_) | Failed => {
+        Never | Failed => repeated(found, count)
+        Unsolved(_) => {
             let items = fresh_args(&c, count)
             let tuple = c.world.types.tuple(items)
             expect(&c, node, tuple, ty, "this tuple pattern")
@@ -7706,11 +7717,7 @@ fn tuple_parts(c: inout Checker, node: NodeId, count: Int, ty: TypeId) -> List<T
                 node,
                 "`{shown}` is not a tuple, so it cannot be taken apart here",
             )
-            var failed = List<TypeId>()
-            for _ in 0..count {
-                failed.push(c.world.types.failed())
-            }
-            failed
+            repeated(c.world.types.failed(), count)
         }
     }
 }
@@ -7733,10 +7740,7 @@ fn nominal_parts(
     match c.world.types.kind(found) {
         Nominal(held, run) if held == def => return Some(c.world.types.items(run))
         Never => {
-            var nevers = List<TypeId>()
-            for _ in 0..count {
-                nevers.push(found)
-            }
+            let nevers = repeated(found, count)
             // Stage 0 writes such a pattern down as the matched type over `Never`.
             let last = c.typed.len() - 1
             c.typed[last].ty = c.world.types.nominal(def, nevers)
