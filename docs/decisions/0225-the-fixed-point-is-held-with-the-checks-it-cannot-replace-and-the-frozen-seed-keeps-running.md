@@ -185,3 +185,8 @@ the [rustc-dev-guide on bootstrapping](https://rustc-dev-guide.rust-lang.org/bui
 - Typed register verification cannot be met without rejecting images the engines run correctly.
 - A Rust implementation independent of rustc can build stage 0 at the pin, which brings diversity
   against rustc within reach before the preview.
+
+**Amended 2026-12-21.** The two schedule seeds of item 1.2 vary the images, not the linked files. An
+executable is a function of its image, the runtime archive and the target, so a seeded build whose image
+has the same bytes would link the same executable. [Reproducing the compiler](../design/compiler-architecture.md#reproducing-the-compiler)
+gives the reading of the code behind this.

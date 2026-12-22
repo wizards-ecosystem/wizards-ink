@@ -1293,6 +1293,13 @@ with seed 1. Each image must match its standalone counterpart byte for byte.
 The log gives the seed, decision count and image digest. Different seeds can
 make the same choices when only one task is runnable.
 
+Only the standalone image is linked, because the seeded one has the same bytes and
+an executable depends on nothing else that a schedule can change. `wizgen::object`
+takes the verified program, a launch record derived from it and the target, and
+iterates no hash map. `wizgen::link` runs `rust-lld` with an empty environment on
+that object and the toolchain's files, with no build id. B and C are two such runs
+over equal images, in separate scratch directories, and their executables match.
+
 Rust checks the sources separately, derives the launch from each verified
 image and lowers and links that program. Neither generation reads a retained
 image from disk as its input.
