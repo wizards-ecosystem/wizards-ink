@@ -266,10 +266,6 @@ plugins, `supervise` and graph domains.
 - **Some nested failures are reported wrongly.** When a task has several open scopes, is cancelled, or
   is inside a `close`, a failure one of its scopes stored can be dropped or reported in another order,
   and the VM and native code can disagree.
-- **Some programs that check do not run.** A call that lends a variable holding a function literal,
-  such as `swap(&step)`, passes `wzi check` and is then refused by the image verifier. A `<resource T>`
-  function called with a channel or a function value may not build, and the two compilers can close
-  that channel at different points.
 - **Some generic programs do not build.** `wzi build` refuses some recursive generic functions that
   carry callbacks, channels or tasks.
 - Native library loading has run only on Linux and Windows. On macOS and the BSDs the loader maps a

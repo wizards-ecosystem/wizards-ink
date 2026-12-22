@@ -282,6 +282,10 @@ note. Four changes.
   if a copy stayed behind. The same body then closes a resource and a channel holding that resource
   at the same points. This record's sentence speaks of values that can be copied, which
   `resource T` does not promise.
+- Passing such a value to a parameter whose written type is a copyable one, as a call through a bound
+  does when the implementation names its own type, makes that parameter its one owner. The parameter
+  is an ordinary by-value one, so it holds the value until its function returns, and the channel
+  closes there.
 - What changes. A function over a plain `<T>` is unchanged, and so is every type without a type
   parameter. The language's own functions over `<resource T>` follow the rule too: `map` on a list,
   a range, a stride and an `Option`; `remove`, `truncate` and `extend` on a list; `insert`, `remove`

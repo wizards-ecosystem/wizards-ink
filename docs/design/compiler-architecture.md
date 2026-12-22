@@ -134,8 +134,10 @@ compares sets and moved paths, not order.
 specifies an explicit dictionary-call declaration for interface dispatch. It pairs one
 concrete function with the requirement's parameter modes and ownership classes in the
 generic caller's context. Those classes remain trusted typed facts; the validator checks
-actual transfers against them without downgrading caller ownership. Ordinary direct
-function calls retain their existing compatibility rule. This declaration is `implemented`
+actual transfers against them. At every call an argument, a written-back place and a default
+argument's result may go from a linear owner to one that counts, which then holds the value alone
+and whose release is its close. A value that can hold a resource goes only to an owner that closes
+it. This declaration is `implemented`
 with [focused tests](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/wirm-plans-2026-09-22.md#2026-10-09-erased-dictionary-call-controls);
 the coupled stage-5 corpus, runtime and measured declaration costs are `tested`
 in [the final semantic-oracle record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/semantic-oracles-2026-09-05.md#2026-10-09-corrected-stage-5-corpus-and-measured-costs).

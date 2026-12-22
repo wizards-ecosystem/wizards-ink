@@ -127,7 +127,8 @@ released in its place among the closes, and when it is the channel's last handle
 queued in the channel are closed right there, oldest first, before the next older owner
 ([ADR-0209](../decisions/0209-observable-cleanup-is-lexical.md)). A binding whose type is a
 `resource` type parameter gives its value up when it passes it on, so in such a function a
-channel is released where the resource in its place would be closed. An abrupt exit releases
+channel is released where the resource in its place would be closed. A callee whose parameter names
+the channel's own type holds it, as any by-value parameter does, until it returns. An abrupt exit releases
 exactly the owners the normal end would release at that point, in the same order. All owners
 use one reverse ownership-acquisition order: expression intermediates acquire ownership when
 evaluated, and named bindings when declared:
