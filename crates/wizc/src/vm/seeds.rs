@@ -1,6 +1,9 @@
 //! Programs compiled from source for the verifier's tests, and malformed images they refuse.
 
+use crate::check::Checked;
+use crate::interp::ModuleUnit;
 use crate::project;
+use wizexec::interp::ExecutionError;
 use wizir::code::{Body, Callee, Op, Reg};
 use wizir::ids::Close;
 use wizir::ids::MainAbi;
@@ -9,6 +12,18 @@ use wizir::code::Program;
 
 /// A one-module program from source, compiled as `wzi run` compiles it; panics on source that does not check.
 pub(super) fn compile_source(source: &str) -> Program {
+    compile_as(source, super::compile)
+}
+
+/// The same program with each instance of its generic code lowered apart, as native code is built.
+#[cfg(not(target_family = "wasm"))]
+pub(super) fn compile_mono_source(source: &str) -> Program {
+    compile_as(source, super::compile_mono)
+}
+
+type Compile = fn(&Checked, &[ModuleUnit<'_>]) -> Result<Program, ExecutionError>;
+
+fn compile_as(source: &str, compile: Compile) -> Program {
     let module =
         project::analyze_source("main", "main.wzi", source.into()).expect("the source parses");
     assert!(module.syntax_diagnostics().is_empty());
@@ -24,7 +39,7 @@ pub(super) fn compile_source(source: &str) -> Program {
             .collect::<Vec<_>>()
     );
     let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
-    super::compile(&checked, &units).expect("checked source has structural bytecode")
+    compile(&checked, &units).expect("checked source has structural bytecode")
 }
 
 pub(super) const BOUND: &str = "interface Area {\n fn area(value: Self) -> Int\n}\n\

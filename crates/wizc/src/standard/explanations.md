@@ -120,6 +120,11 @@ touch one of them:
 
     call_it(&x, fn() { x + 1 })  // exclusivity
 
+A closure the call only runs may read another field of the same value. One that is kept, or
+a task it starts, copies the whole variable, so it cannot:
+
+    both(&p.left, fn() { kept = fn() -> Int { p.right.len() } })  // exclusivity
+
 Bind what the closure needs before the call and capture that instead.
 
 See docs/spec/05-functions.md.

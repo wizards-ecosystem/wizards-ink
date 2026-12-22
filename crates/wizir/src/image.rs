@@ -29,6 +29,10 @@ pub const MAX_BODY_INSTRUCTIONS: u32 = 1 << 20;
 /// Summed over bodies: registers times instructions for the dataflow passes, and the registers,
 /// instructions and frame entries the type pass reads once each.
 pub const MAX_VERIFIER_CELLS: u64 = 1 << 30;
+/// How many facts about calls and closures the verifier keeps at once.
+pub const MAX_VERIFIER_FACTS: usize = 1 << 22;
+pub(crate) const TOO_MANY_FACTS: &str =
+    "a program keeps within the verifier's limit on calls and closures";
 pub const MAX_FOREIGN_TYPE_DEPTH: u32 = 512;
 /// How many type parameters a declaration, body or conformance may have.
 pub const MAX_GENERICS: u32 = 256;

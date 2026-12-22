@@ -248,7 +248,7 @@ fn bindings_called(program: &Program, body: &Body) -> BTreeSet<(u32, u32)> {
         .filter(|&(pc, _)| {
             matches!(body.code[pc], Op::Call(_, Callee::Builtin(builtin), ..) if native_call(program, builtin))
         })
-        .filter_map(|(_, [item, ..])| item.and_then(|item| u32::try_from(item).ok()))
+        .filter_map(|(_, operands)| u32::try_from(operands.lead[0]?).ok())
         .map(|item| (body.module.0, item))
         .collect()
 }

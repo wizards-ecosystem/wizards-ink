@@ -2,9 +2,9 @@ use wizir::verify::{InvalidBytecode, verify};
 
 use wizir::builtin::Builtin;
 use wizir::code::{
-    Body, BodyId, Callee, CleanupDrop, CleanupPlan, FailureProbe, FailureProbePhase,
-    FailureSiteKind, Frame, Op, Operand, OwnershipClass, ParamMode, Place, PlanKind, Program, Proj,
-    Reg, Root, Shape, Type, TypeId, Types, Typing, local_operand, local_place,
+    Body, BodyId, Callee, CaptureSrc, CleanupDrop, CleanupPlan, FailureProbe, FailureProbePhase,
+    FailureSiteKind, Frame, Mode, Op, Operand, OwnershipClass, ParamMode, Place, PlanKind, Program,
+    Proj, Reg, Root, Shape, Type, TypeId, Types, Typing, local_operand, local_place,
 };
 use wizir::ids::{BuiltinId, Close, FnId, ModuleId};
 use wizir::image::{Field, ImageError, Site};
@@ -739,7 +739,7 @@ fn stored_task(program: &mut Program) {
                 root: Root::Local(closure),
                 path: 0,
             },
-            mode: wizir::code::Mode::Move,
+            mode: Mode::Move,
         },
     );
     replace(program, ("main", at), store);
@@ -861,7 +861,7 @@ fn stale_cell(program: &mut Program) {
                     root: Root::Local(cell),
                     path: 0,
                 },
-                mode: wizir::code::Mode::Copy,
+                mode: Mode::Copy,
             },
         ),
         plan,
@@ -911,6 +911,167 @@ const SPAWNED: &str = "resource Token {\n name: String\n}\n\
 const SCOPED: &str = "fn work() -> Int {\n 7\n}\n\
      fn main() uses io {\n scope {\n let _ = spawn work()\n }\n print(\"after\")\n}\n";
 
+const TWO_PLACES: &str = "fn both(a: inout List<Int>, b: inout Int) {\n a.push(1)\n b = 2\n}\n\
+     fn main() uses io {\n var xs = [1]\n var ys = [1]\n both(&xs, &ys[0])\n print(\"{xs} {ys}\")\n}\n";
+const SHARED_CALL: &str = "fn bump(x: inout Int, f: fn()) {\n f()\n x = 5\n}\n\
+     fn main() uses io {\n var xs = [1]\n var ys = [1]\n bump(&ys[0], fn() { xs.push(2) })\n\
+     print(\"{xs} {ys}\")\n}\n";
+const SHARED_READ: &str = "fn total(xs: read List<Int>) -> Int {\n xs.len()\n}\n\
+     fn twice(f: fn() uses io) uses io {\n f()\n f()\n}\n\
+     fn main() uses io {\n var xs = [1, 2]\n twice(fn() { print(\"{total(xs)}\") })\n\
+     twice(fn() { xs.push(3) })\n print(\"{total(xs)}\")\n}\n";
+const TWICE_SHARED: &str = "fn twice(f: fn()) {\n f()\n f()\n}\n\
+     fn keep(f: fn()) {\n let kept = [f]\n let _ = kept.len()\n}\n\
+     fn main() uses io {\n var n = 0\n twice(fn() { n = n + 1 })\n keep(fn() { let _ = 1 })\n print(\"{n}\")\n}\n";
+const CALLBACK: &str = "pub enum BindError {\n Failed(Int64)\n}\n\
+     pub fn from_code(code: Int64) -> BindError {\n BindError.Failed(code)\n}\n\
+     binding lib from \"libx\" {\n abi c\n trust trusted-native\n affinity any\n twin none\n error BindError\n\n\
+     fn each(visit: fn(Int) -> Int) -> Int\n symbol \"lib_each\"\n returns value\n callbacks visit via 1 abort 1\n reentrancy none\n}\n\
+     fn main() uses io {\n print(\"{lib.each(fn(n: Int) -> Int { n + 1 })}\")\n}\n";
+const METER: &str = "resource Meter {\n counts: List<Int>\n}\n\
+     fn close(m: Meter) uses io {\n match m {\n Meter(counts: counts) => print(\"closed {counts.len()}\")\n }\n}\n\
+     fn bump(n: inout Int) {\n n = n + 1\n}\n\
+     fn boom(n: Int) -> Int {\n 10 / n\n}\n\
+     fn main() uses io {\n var m = Meter(counts: [1, 2])\n bump(&m.counts[0])\n m.counts.push(3)\n\
+     print(\"{boom(0)}\")\n}\n";
+const LABELLED: &str = "struct Label {\n text: String\n}\n\
+     fn label(limit: Int) -> Label {\n Label(text: \"at {limit}\")\n}\n\
+     fn main() uses io {\n print(label(1).text)\n match supervise restart(limit: 2) {\n 7\n } {\n\
+     Ok(value) => print(\"{value}\")\n Err(fault) => print(fault.summary())\n }\n}\n";
+const COMPARED: &str = "fn noop(n: Int) -> Int {\n n\n}\n\
+     fn same<T: Eq>(a: T, b: T) -> Bool {\n a == b\n}\n\
+     fn main() uses io {\n print(\"{noop(1)} {same(7, 8)}\")\n let xs = [17, 18]\n print(\"{xs.sorted().len()}\")\n}\n";
+const SIBLINGS: &str = "struct Pair {\n left: List<Int>\n right: List<Int>\n}\n\
+     fn both(a: inout List<Int>, b: inout Int, f: fn()) {\n f()\n a.push(1)\n b = 2\n}\n\
+     fn main() uses io {\n var p = Pair(left: [1], right: [2])\n var ys = [5]\n\
+     both(&p.left, &ys[0], fn() { p.right.push(p.right.len()) })\n print(\"{p.left} {p.right} {ys}\")\n}\n";
+const ENTRIES: &str = "let entries = [1]\n\nfn table() -> List<Int> {\n var out: List<Int> = []\n for i in 0..20000 {\n out.push(i)\n }\n out\n}\n\
+     fn size() -> Int {\n entries.len()\n}\n\
+     fn main() uses io {\n print(\"{table().len()}\")\n scope {\n let a = spawn size()\n let b = spawn size()\n\
+     print(\"{a.join()} {b.join()}\")\n }\n}\n";
+
+const EACH: &str = "interface Each {\n fn each(value: Self, f: fn(Int))\n}\n\
+     conform Int to Each {\n fn each(value: Int, f: fn(Int)) {\n f(value)\n }\n}\n\
+     fn total<T: Each>(x: T) -> Int {\n var xs = [1]\n x.each(fn(k: Int) { xs = [k, k] })\n xs.len()\n}\n\
+     fn main() uses io {\n print(\"{total(3)}\")\n}\n";
+
+/// `total` borrows the cell its closure replaces, calls the requirement, and reads the borrow.
+fn borrow_across_a_requirement(program: &mut Program) {
+    let captures = program.captures.clone();
+    let total = body_named(program, "total");
+    let cell = total.code.iter().find_map(|op| match *op {
+        Op::Closure(_, _, at) => captures[at as usize]
+            .iter()
+            .find_map(|source| match source {
+                CaptureSrc::Shared(root) => Some(*root),
+                _ => None,
+            }),
+        _ => None,
+    });
+    let bound = |op: &Op| matches!(op, Op::Call(_, Callee::Bound(..), ..));
+    let at = total.code.iter().position(bound).expect("a bound call");
+    let (borrowed, same, plan) = (fresh(total), fresh(total), total.unwind[at]);
+    let read = Op::Eq(same, borrowed, borrowed);
+    insert(program, ("total", at + 1), read, plan, None);
+    let cell = Operand::new(cell.expect("a shared cell"), Mode::Borrow);
+    insert(program, ("total", at), Op::Load(borrowed, cell), plan, None);
+}
+
+/// The function an image's code calls by `name`.
+fn function_of(program: &Program, name: &str) -> FnId {
+    let named = |&body: &BodyId| program.bodies[body.0 as usize].name == name;
+    let index = program.fns.iter().position(named);
+    FnId(index.unwrap_or_else(|| panic!("no function {name}")) as u32)
+}
+
+/// `main`'s call of `from` calls `to` instead.
+fn call_instead(program: &mut Program, from: &str, to: &str) {
+    let (from, to) = (function_of(program, from), function_of(program, to));
+    for op in &mut body_named(program, "main").code {
+        if let Op::Call(_, Callee::Fn(id), ..) = op
+            && *id == from
+        {
+            *id = to;
+        }
+    }
+}
+
+/// The first whole counted value the first closure body loads from a capture, or `main` from a
+/// cell, is loaded by `mode`.
+fn load_cell(program: &mut Program, captured: bool, mode: Mode) {
+    let whole = |body: &Body, operand: Operand| {
+        operand.has_empty_path()
+            && match operand.place.root {
+                Root::Capture(_) => captured,
+                Root::Local(reg) => !captured && body.cells.contains(&reg),
+            }
+    };
+    for body in &mut program.bodies {
+        for pc in 0..body.code.len() {
+            if let Op::Load(dst, mut operand) = body.code[pc]
+                && whole(body, operand)
+                && body.result_ownership[pc] == OwnershipClass::Counted
+            {
+                operand.mode = mode;
+                body.code[pc] = Op::Load(dst, operand);
+                return;
+            }
+        }
+    }
+    panic!("no load of a cell");
+}
+
+/// Each integer literal of `from` in `main` is a function value instead.
+fn functions_for(program: &mut Program, from: [i64; 2]) {
+    let function = function_of(program, "noop");
+    let main = body_named(program, "main");
+    for (op, class) in main.code.iter_mut().zip(&mut main.result_ownership) {
+        if let Op::Int(dst, value) = *op
+            && from.contains(&value)
+        {
+            *op = Op::FnRef(dst, function);
+            *class = OwnershipClass::Counted;
+        }
+    }
+}
+
+/// Where `main` calls `name`, and that call's inout places.
+fn lent_to(program: &mut Program, name: &str) -> (usize, usize) {
+    let id = function_of(program, name);
+    let mut calls = body_named(program, "main").code.iter().enumerate();
+    calls
+        .find_map(|(at, op)| match *op {
+            Op::Call(_, Callee::Fn(callee), _, _, places) if callee == id => {
+                Some((at, places as usize))
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no call of {name}"))
+}
+
+/// The `Int` element `bump` was lent moves out once `push` has freed the buffer it was in, and the
+/// next call, which fails, names the vacancy.
+fn scalar_vacancy(program: &mut Program) {
+    let (_, places) = lent_to(program, "bump");
+    let (at, _) = lent_to(program, "boom");
+    let place = program.writebacks[places][0].source.place;
+    let main = body_named(program, "main");
+    let (index, moved, plan) = (fresh(main), fresh(main), main.unwind[at]);
+    *program.paths[place.path as usize]
+        .last_mut()
+        .expect("an element's place") = Proj::Index(index);
+    let mut vacant = program.cleanups[plan as usize].clone();
+    vacant.vacancies.push(place);
+    program.cleanups.push(vacant);
+    body_named(program, "main").unwind[at] = program.cleanups.len() as u32 - 1;
+    let back = Op::WritePath(place, Operand::new(Root::Local(moved), Mode::Copy));
+    insert(program, ("main", at + 1), back, plan, None);
+    let mode = Mode::Move;
+    let load = Op::Load(moved, Operand { place, mode });
+    insert(program, ("main", at), load, plan, None);
+    insert(program, ("main", 0), Op::Int(index, 0), 0, None);
+}
+
 enum Change {
     Program(fn(&mut Program)),
     Bytes(fn(&mut Vec<u8>, &[Field])),
@@ -923,6 +1084,7 @@ enum Outcome {
     UnknownVersion(u32),
     Traps(&'static str),
     Prints(&'static str),
+    Verifies,
 }
 
 const GENERIC_CALLS: &str = "fn apply<T>(f: fn(T) -> Int, x: T) -> Int {\n f(x)\n}\n\
@@ -944,7 +1106,7 @@ const BOXED: &str = "struct Holder<T> {\n v: T\n}\n\
 #[expect(clippy::too_many_lines, reason = "one row per refusal")]
 fn every_route_to_a_mistyped_register_is_refused() {
     use Change::{Bytes, Program as Changes};
-    use Outcome::{Malformed, Prints, Refused, Traps, UnknownVersion};
+    use Outcome::{Malformed, Prints, Refused, Traps, UnknownVersion, Verifies};
     const ARGUMENT: &str = "a call's argument has its parameter's type";
     const WRITTEN: &str = "a written value has its place's type";
     const PROJECTION: &str = "a projection matches its input type and fields";
@@ -1410,7 +1572,7 @@ fn every_route_to_a_mistyped_register_is_refused() {
             "a native wrapper behind a million jumps, which verifies in linear time",
             HOST,
             Changes(padded),
-            Traps("native"),
+            Verifies,
         ),
         (
             "a task body returned instead of supervised, then called twice",
@@ -1429,6 +1591,18 @@ fn every_route_to_a_mistyped_register_is_refused() {
             HOST,
             Changes(repeated_member),
             Malformed("a component declaration names each function and resource member once"),
+        ),
+        (
+            "a cleanup plan retiring a register past its frame",
+            METER,
+            Changes(|program| {
+                let retiring = program
+                    .cleanups
+                    .iter_mut()
+                    .find_map(|plan| plan.retiring.as_mut());
+                *retiring.expect("the close's plan") = Reg::MAX;
+            }),
+            Refused("a plan slot lies within its frame"),
         ),
         (
             "a cleanup plan naming one slot many times",
@@ -1470,67 +1644,383 @@ fn every_route_to_a_mistyped_register_is_refused() {
             Refused("a spawn runs inside a scope its body entered"),
         ),
         (
+            "a borrow of a whole shared capture",
+            SHARED_READ,
+            Changes(|program| load_cell(program, true, Mode::Borrow)),
+            Refused("a borrow names a local place"),
+        ),
+        (
+            "a borrow of a cell read after a requirement's call that replaces its value",
+            EACH,
+            Changes(borrow_across_a_requirement),
+            Refused("a borrowed slot retains its original live owner"),
+        ),
+        (
+            "a shared capture moved out by a closure that runs twice",
+            SHARED_READ,
+            Changes(|program| load_cell(program, true, Mode::Move)),
+            Refused("a move never takes a whole shared cell"),
+        ),
+        (
+            "a shared cell moved out by the body that made it",
+            SHARED_READ,
+            Changes(|program| load_cell(program, false, Mode::Move)),
+            Refused("a move never takes a whole shared cell"),
+        ),
+        (
+            "two inout places of one call, one inside the other",
+            TWO_PLACES,
+            Changes(|program| {
+                let (_, places) = lent_to(program, "both");
+                let pair = &mut program.writebacks[places];
+                pair[1].source.place.root = pair[0].source.place.root;
+            }),
+            Refused("the inout places of one call do not overlap"),
+        ),
+        (
+            "an inout place in a cell the call's closure writes",
+            SHARED_CALL,
+            Changes(|program| {
+                let cell = body_named(program, "main").cells[0];
+                let (_, places) = lent_to(program, "bump");
+                program.writebacks[places][0].source.place.root = Root::Local(cell);
+            }),
+            Refused("no closure a call takes reaches one of the call's inout places"),
+        ),
+        (
+            "a closure that shares a cell passed to a function that keeps it",
+            TWICE_SHARED,
+            Changes(|program| call_instead(program, "twice", "keep")),
+            Refused(
+                "a closure that shares a cell is only called, or passed to a function that only calls it, while the cell lives",
+            ),
+        ),
+        (
+            "a closure that writes its own copy of a cell",
+            SHARED_CALL,
+            Changes(|program| {
+                for source in program.captures.iter_mut().flatten() {
+                    if let CaptureSrc::Shared(root) = *source {
+                        *source = CaptureSrc::Boxed(root);
+                    }
+                }
+            }),
+            Refused("a closure never writes a cell that holds its own copy"),
+        ),
+        (
+            "a callback whose declaration passes another type",
+            CALLBACK,
+            Changes(|program| {
+                use wizir::foreign::binding::{Cross, Scalar};
+                let binding = std::sync::Arc::make_mut(&mut program.bindings[0].binding);
+                let Cross::Callback(callback) = &mut binding.functions[0].params[0] else {
+                    panic!("a callback");
+                };
+                callback.params[0] = Scalar::Float;
+            }),
+            Refused("a host call's operands are what its declaration member takes"),
+        ),
+        (
+            "a user struct named as the prelude's arena",
+            BOXED,
+            Changes(|program| {
+                let holder = |info: &wizir::run_world::RunStruct| info.name.ends_with("Holder");
+                let holder = program.world.structs.iter().position(holder);
+                let id = wizir::ids::StructId(holder.expect("the struct") as u32);
+                program
+                    .world
+                    .domains
+                    .as_mut()
+                    .expect("the prelude's domains")
+                    .arena = id;
+            }),
+            Malformed("the image's domains are the prelude's Arena and Graph"),
+        ),
+        (
+            "a vacancy left by an element that owns nothing",
+            METER,
+            Changes(scalar_vacancy),
+            Refused("a move out of a list takes an element that owns something"),
+        ),
+        (
+            "a restart policy that is another struct",
+            LABELLED,
+            Changes(|program| call_instead(program, "restart", "label")),
+            Refused("a restart policy is one Int limit"),
+        ),
+        (
+            "function values compared by generic code",
+            COMPARED,
+            Changes(|program| functions_for(program, [7, 8])),
+            Refused("a value that is compared, ordered, hashed or shown has the trait for it"),
+        ),
+        (
+            "function values sorted by a builtin",
+            COMPARED,
+            Changes(|program| functions_for(program, [17, 18])),
+            Refused("a value that is compared, ordered, hashed or shown has the trait for it"),
+        ),
+        (
+            "a format wider than the source allows",
+            LABELLED,
+            Changes(|program| {
+                program.specs.push(wizir::expr::FormatSpec {
+                    align: None,
+                    plus: false,
+                    zero: false,
+                    width: None,
+                    comma: false,
+                    precision: Some(65_536),
+                    kind: None,
+                });
+            }),
+            Malformed("a format's width and precision are at most 65535"),
+        ),
+        (
+            "a call's closure reaches a sibling of its inout place",
+            SIBLINGS,
+            Changes(|_| {}),
+            Prints("[1, 1] [2, 1] [2]\n"),
+        ),
+        (
+            "a constant two tasks fill, whose first value is freed",
+            ENTRIES,
+            Changes(|program| {
+                let table = function_of(program, "table");
+                program.consts[0] = program.fns[table.0 as usize];
+            }),
+            Prints("20000\n20000 20000\n"),
+        ),
+        (
             "an image runs to its output",
             "fn main() uses io {\n print(\"hello\")\n}\n",
             Changes(|_| {}),
             Prints("hello\n"),
         ),
     ];
-    for (name, source, change, outcome) in rows {
-        let mut program = crate::vm::seeds::compile_source(source);
-        assert_eq!(verify_program(&program), Ok(()), "{name} before");
+    let failures: Vec<String> = rows
+        .iter()
+        .filter_map(|(name, source, change, outcome)| {
+            let wrong = outcome_differs(source, change, outcome)?;
+            Some(format!("{name}: {wrong}"))
+        })
+        .collect();
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// How the mutated image fares other than `outcome` says; one that runs does so on the VM and as
+/// native code.
+fn outcome_differs(source: &str, change: &Change, outcome: &Outcome) -> Option<String> {
+    let mutated = |mut program: Program| {
+        assert_eq!(verify_program(&program), Ok(()), "{source}");
         let bytes = match change {
-            Changes(mutate) => {
+            Change::Program(mutate) => {
                 mutate(&mut program);
-                wizir::image::encode(&program).unwrap_or_else(|error| panic!("{name}: {error}"))
+                wizir::image::encode(&program).unwrap_or_else(|error| panic!("{error}: {source}"))
             }
-            Bytes(corrupt) => {
+            Change::Bytes(corrupt) => {
                 let (mut bytes, fields) = wizir::image::encode_fields(&program).unwrap();
                 corrupt(&mut bytes, &fields);
                 bytes
             }
         };
-        let decoded = wizir::image::decode(&bytes);
-        match (outcome, decoded) {
-            (Refused(invariant), Err(ImageError::Unverified(error))) => {
-                assert_eq!(error.invariant, *invariant, "{name}");
-            }
-            (Malformed(expected), Err(ImageError::Malformed { reason, .. })) => {
-                assert_eq!(reason, *expected, "{name}");
-            }
-            (UnknownVersion(expected), Err(ImageError::UnknownVersion(version))) => {
-                assert_eq!(version, *expected, "{name}");
-            }
-            (Traps(_) | Prints(_), Ok(decoded)) => {
-                let launch = wizexec::authority::Launch::unflagged_for(&decoded);
-                let mut driver = wizexec::runtime::SimulationDriver::with_profile(
-                    crate::interp::TEST_SEED,
-                    wizexec::execution::ExecutionProfile::default(),
-                );
-                let run = crate::vm::run_compiled_main(
-                    &decoded,
-                    &launch,
-                    &mut driver,
-                    wizexec::execution::ExecutionProfile::default(),
-                );
-                match outcome {
-                    Traps(message) => assert!(
-                        run.failure
-                            .as_deref()
-                            .is_some_and(|failure| failure.contains(message)),
-                        "{name}: {:?}",
-                        run.failure
-                    ),
-                    Prints(expected) => {
-                        assert!(run.failure.is_none(), "{name}: {:?}", run.failure);
-                        assert_eq!(driver.stdout_text(), *expected, "{name}");
-                    }
-                    _ => unreachable!("a run outcome"),
-                }
-            }
-            (_, other) => panic!("{name}: {:?}", other.map(drop)),
+        wizir::image::decode(&bytes)
+    };
+    let decoded = mutated(crate::vm::seeds::compile_source(source));
+    let expected = match (outcome, &decoded) {
+        (Outcome::Refused(expected), Err(ImageError::Unverified(error))) => {
+            return (error.invariant != *expected).then(|| error.to_string());
+        }
+        (Outcome::Malformed(expected), Err(ImageError::Malformed { reason, .. })) => {
+            return (reason != expected).then(|| (*reason).to_string());
+        }
+        (Outcome::UnknownVersion(expected), Err(ImageError::UnknownVersion(version))) => {
+            return (version != expected).then(|| format!("version {version}"));
+        }
+        (Outcome::Verifies, Ok(_)) => return None,
+        (Outcome::Traps(_) | Outcome::Prints(_), Ok(_)) => outcome,
+        (_, Ok(_)) => return Some("accepted".to_string()),
+        (_, Err(error)) => return Some(format!("{error:?}")),
+    };
+    let vm = on_vm(decoded.as_ref().expect("an accepted image"));
+    let as_expected = match expected {
+        Outcome::Traps(message) => vm.1.as_ref().is_some_and(|end| end.contains(*message)),
+        Outcome::Prints(printed) => vm.1.is_none() && vm.0 == *printed,
+        _ => unreachable!("a run outcome"),
+    };
+    if !as_expected {
+        return Some(format!("the VM {vm:?}"));
+    }
+    #[cfg(not(target_family = "wasm"))]
+    {
+        let native = on_native(
+            &mutated(crate::vm::seeds::compile_mono_source(source))
+                .expect("an accepted monomorphized image"),
+        );
+        if native != vm {
+            return Some(format!("the VM {vm:?}, native code {native:?}"));
         }
     }
+    None
+}
+
+/// Every place and capture body `index` names, with the mode it is read by.
+#[cfg(not(target_family = "wasm"))]
+fn operands(program: &mut Program, index: usize) -> Vec<(&mut Root, Option<&mut Mode>)> {
+    let body = &mut program.bodies[index];
+    let mut calls = std::collections::HashSet::new();
+    let mut closures = std::collections::HashSet::new();
+    let mut found: Vec<(&mut Root, Option<&mut Mode>)> = Vec::new();
+    for op in &mut body.code {
+        match op {
+            Op::Load(_, source) | Op::Decompose(_, source, _) => {
+                found.push((&mut source.place.root, Some(&mut source.mode)));
+            }
+            Op::Store(place, source) | Op::WritePath(place, source) => {
+                found.push((&mut place.root, None));
+                found.push((&mut source.place.root, Some(&mut source.mode)));
+            }
+            Op::TupleWrite(root, ..) | Op::CheckPlace(root, _) => found.push((root, None)),
+            Op::Call(.., writebacks) => {
+                calls.insert(*writebacks as usize);
+            }
+            Op::Closure(_, _, captures) => {
+                closures.insert(*captures as usize);
+            }
+            _ => {}
+        }
+    }
+    for (at, writebacks) in program.writebacks.iter_mut().enumerate() {
+        if calls.contains(&at) {
+            for writeback in writebacks {
+                let source = &mut writeback.source;
+                found.push((&mut source.place.root, Some(&mut source.mode)));
+            }
+        }
+    }
+    for (at, captures) in program.captures.iter_mut().enumerate() {
+        if closures.contains(&at) {
+            for capture in captures {
+                found.push(match capture {
+                    CaptureSrc::Shared(root) | CaptureSrc::Boxed(root) => (root, None),
+                    CaptureSrc::Snapshot(source) => {
+                        (&mut source.place.root, Some(&mut source.mode))
+                    }
+                });
+            }
+        }
+    }
+    found
+}
+
+/// Each place a body names is given each other root and mode in turn: the verifier refuses the
+/// image, or the VM and native code run it alike.
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn an_image_with_one_place_changed_is_refused_or_runs_alike() {
+    let sources = [
+        // A lent closure's two inout places, in cells it shares.
+        "fn both(a: inout List<Int>, b: inout Int) {\n a.push(4)\n b = 9\n}\n\
+         fn run(f: fn()) {\n f()\n}\n\
+         fn main() uses io {\n var xs = [1]\n var ys = [2]\n\
+         run(fn() { both(&xs, &ys[0]) })\n print(\"{xs} {ys}\")\n}\n",
+        // A kept closure run twice, which changes its own copy of a snapshot.
+        "fn grow(xs: inout List<Int>) {\n xs.push(4)\n}\n\
+         fn main() uses io {\n let xs = [1]\n\
+         let size = fn() -> Int {\n var own = xs\n own[0] = 3\n grow(&own)\n own = [own.len()]\n own[0]\n }\n\
+         let sizes = [size(), size()]\n print(\"{xs} {sizes}\")\n}\n",
+    ];
+    let mut failures = Vec::new();
+    for source in sources {
+        let mut program = crate::vm::seeds::compile_mono_source(source);
+        let module = body_named(&mut program, "main").module;
+        let written: Vec<usize> = (0..program.bodies.len())
+            .filter(|&index| program.bodies[index].module == module)
+            .collect();
+        let mut ran = 0;
+        for index in written {
+            let body = &program.bodies[index];
+            let roots: Vec<Root> = (0..body.registers)
+                .map(Root::Local)
+                .chain((0..body.captures.len() as u32).map(Root::Capture))
+                .collect();
+            for at in 0..operands(&mut program, index).len() {
+                let (root, mode) = operands(&mut program, index).swap_remove(at);
+                let original = (*root, mode.map(|mode| *mode));
+                let modes = match original.1 {
+                    Some(_) => vec![Some(Mode::Copy), Some(Mode::Move), Some(Mode::Borrow)],
+                    None => vec![None],
+                };
+                let set = |program: &mut Program, to: (Root, Option<Mode>)| {
+                    let (root, mode) = operands(program, index).swap_remove(at);
+                    *root = to.0;
+                    if let (Some(mode), Some(to)) = (mode, to.1) {
+                        *mode = to;
+                    }
+                };
+                for &root in &roots {
+                    for &mode in &modes {
+                        set(&mut program, (root, mode));
+                        if let Ok(bytes) = wizir::image::encode(&program)
+                            && let Ok(changed) = wizir::image::decode(&bytes)
+                        {
+                            let place = format!(
+                                "{} place {at} as {root:?} {mode:?}",
+                                program.bodies[index].name
+                            );
+                            ran += 1;
+                            let (vm, native) = (on_vm(&changed), on_native(&changed));
+                            if vm != native {
+                                failures.push(format!(
+                                    "{place}: the VM {vm:?}, native code {native:?}"
+                                ));
+                            }
+                        }
+                    }
+                }
+                set(&mut program, original);
+            }
+        }
+        assert!(ran > 0, "no changed image runs: {source}");
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+fn on_vm(program: &Program) -> (String, Option<String>) {
+    let launch = wizexec::authority::Launch::unflagged_for(program);
+    ran(|driver, profile| crate::vm::run_compiled_main(program, &launch, driver, profile))
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn on_native(program: &Program) -> (String, Option<String>) {
+    ran(|driver, profile| {
+        let record = wizexec::authority::record::LaunchRecord {
+            launch: wizexec::authority::Launch::unflagged_for(program),
+            profile,
+        };
+        let loaded = wizgen::load(program, &record).expect("native code");
+        loaded.run(driver)
+    })
+}
+
+fn ran(
+    run: impl FnOnce(
+        &mut wizexec::runtime::SimulationDriver,
+        wizexec::execution::ExecutionProfile,
+    ) -> wizexec::interp::RunOutcome,
+) -> (String, Option<String>) {
+    let profile = wizexec::execution::ExecutionProfile::default();
+    let mut driver =
+        wizexec::runtime::SimulationDriver::with_profile(crate::interp::TEST_SEED, profile);
+    wizexec::interp::heap::reset_counters();
+    let outcome = run(&mut driver, profile);
+    let counted = wizexec::interp::heap::counters();
+    let kept = counted.allocations - counted.logical_frees;
+    let leak = (kept != 0).then(|| format!("{kept} objects never freed"));
+    (
+        driver.stdout_text(),
+        leak.or(outcome.failure).or(outcome.entry_error),
+    )
 }
 
 #[test]

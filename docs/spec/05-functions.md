@@ -213,7 +213,10 @@ The call site says so, and the place has to be one:
   argument evaluation happens before any access, so nothing is written back.
 - **Exclusivity.** Nothing else may touch a place while the call holds it: passing two
   paths that might be the same place is `exclusivity`, and so is a closure, written in the
-  arguments, that captures the place. Two paths are disjoint only when *statically
+  arguments, that captures the place. So is an escaping closure written inside a non-escaping
+  one in the arguments, for the whole call the non-escaping one is passed to, if it captures `p`
+  while the call holds `p.left`, even to read `p.right`: bind the part it needs before the call,
+  `let right = p.right`, and capture that. Two paths are disjoint only when *statically
   distinct fields* tell them apart, `both(&p.a, &p.b)` is fine, `both(&xs[0], &xs[1])` is
   not, because an index is a value and the rule does not evaluate one to decide whether a
   program is legal.
@@ -338,7 +341,8 @@ owns that use.
 
 - An **escaping** closure (stored in a struct, returned, kept for later) captures
   **immutable copies**, and mutating a captured variable inside one is a **compile
-  error**, never a silent write to a dead copy:
+  error**, never a silent write to a dead copy. Creating it copies the whole of each
+  variable it captures, whichever part its body uses:
 
   ```text
   error[escaping-capture]: `count` is captured by value in an escaping closure

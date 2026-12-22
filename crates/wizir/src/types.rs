@@ -5,15 +5,17 @@
 
 pub mod catalogue;
 
-use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap};
+use std::cell::{Cell, RefCell};
+use std::collections::btree_map::Entry;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::code::{
     Access, Base, Binding, Body, BodyId, Callee, CaptureDecl, CaptureSrc, ConformanceDecl,
     Decomposition, Frame, Mode, Number, Op, Operand, OwnershipClass, ParamMode, Place, Program,
-    Proj, Reg, ResultRule, Root, Shape, Tables, Type, TypeId, Types, Typing,
+    Proj, Reg, Rep, ResultRule, Root, Shape, Tables, Type, TypeId, Types, Typing,
 };
 use crate::ids::{EnumId, StructId};
+use crate::image::{MAX_VERIFIER_FACTS, TOO_MANY_FACTS};
 use crate::numeric::IntKind;
 use crate::prelude::FAULT;
 use crate::run_world::{RunStruct, RunWorld};
@@ -200,7 +202,13 @@ pub fn infer(context: &Context<'_>, body: &Body) -> Inferred {
     }
     let mut states: Vec<Option<Vec<Type>>> = vec![None; length];
     let mut pending = BTreeSet::new();
-    let walker = Walker { context, body };
+    let walker = Walker {
+        context,
+        body,
+        uses: None,
+        bound: Cell::default(),
+        pc: Cell::default(),
+    };
     if length > 0 {
         if points[0] {
             states[0] = Some(entry);
@@ -259,6 +267,19 @@ pub struct Walked {
     pub typing: Typing,
     /// Per instruction, whether its result needed its annotation.
     pub annotated: Vec<bool>,
+    /// Each generic code a strict walk saw named, with its type parameters bound, and where first.
+    pub(crate) uses: BTreeMap<(Generic, Binding), usize>,
+    /// How many types `uses` binds.
+    pub(crate) bound: usize,
+}
+
+/// Code whose type parameters an instruction binds.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub(crate) enum Generic {
+    Body(BodyId),
+    Builtin(u32),
+    Struct(StructId),
+    Conformance(u32),
 }
 
 type Checked<T> = Result<T, &'static str>;
@@ -283,7 +304,13 @@ pub fn walk(
             *slot = Some(frame);
         }
     }
-    let walker = Walker { context, body };
+    let walker = Walker {
+        context,
+        body,
+        uses: strict.then(RefCell::default),
+        bound: Cell::default(),
+        pc: Cell::default(),
+    };
     let mut state = vec![Type::Void; registers];
     let mut bottom = false;
     let mut set: Vec<Reg> = Vec::new();
@@ -327,6 +354,7 @@ pub fn walk(
             continue;
         }
         check(Event::Before(pc, &state)).map_err(refuse)?;
+        walker.pc.set(pc);
         let (written, annotated) = match walker.step(pc, &mut state) {
             Ok(step) => step,
             Err(invariant) if strict => return Err(refuse(invariant)),
@@ -361,6 +389,8 @@ pub fn walk(
     Ok(Walked {
         typing: record.typing,
         annotated: record.annotated,
+        uses: walker.uses.map(RefCell::into_inner).unwrap_or_default(),
+        bound: walker.bound.get(),
     })
 }
 
@@ -489,6 +519,9 @@ pub fn project(
 struct Walker<'walk, 'program> {
     context: &'walk Context<'program>,
     body: &'walk Body,
+    uses: Option<RefCell<BTreeMap<(Generic, Binding), usize>>>,
+    bound: Cell<usize>,
+    pc: Cell<usize>,
 }
 
 impl Walker<'_, '_> {
@@ -637,24 +670,39 @@ impl Walker<'_, '_> {
         self.context.types.borrow_mut().widen(ty)
     }
 
+    fn uses(&self, generic: Generic, binding: &Binding) -> Result<(), &'static str> {
+        let types = binding.iter().count();
+        if let Some(uses) = &self.uses
+            && types > 0
+            && let Entry::Vacant(first) = uses.borrow_mut().entry((generic, binding.clone()))
+        {
+            first.insert(self.pc.get());
+            self.bound.set(self.bound.get().saturating_add(types));
+            if self.bound.get() > MAX_VERIFIER_FACTS {
+                return Err(TOO_MANY_FACTS);
+            }
+        }
+        Ok(())
+    }
+
     /// The result `template` at `binding`, its free variables given by the annotation.
     fn result(
         &self,
         template: TypeId,
-        mut binding: Binding,
+        binding: &mut Binding,
         annotation: Option<TypeId>,
         taken: &mut bool,
     ) -> Checked<TypeId> {
         let mut types = self.context.types.borrow_mut();
-        if !types.free(template, &binding) {
+        if !types.free(template, binding) {
             return types
-                .instantiate(template, &binding)
+                .instantiate(template, binding)
                 .ok_or("a result names only its template's variables");
         }
         let annotation = annotation.ok_or("a result its operands leave unbound is annotated")?;
         *taken = true;
-        let instance = types.bind(template, annotation, &mut binding)
-            && types.instantiate(template, &binding) == Some(annotation);
+        let instance = types.bind(template, annotation, binding)
+            && types.instantiate(template, binding) == Some(annotation);
         instance
             .then_some(annotation)
             .ok_or("an annotation is an instance of its result")
@@ -676,7 +724,7 @@ impl Walker<'_, '_> {
         let open = |shape: fn(TypeId) -> Shape, taken: &mut bool| {
             let variable = context.intern(Shape::Param(0));
             let template = context.intern(shape(variable));
-            owned(self.result(template, Binding::default(), annotation, taken)?)
+            owned(self.result(template, &mut Binding::default(), annotation, taken)?)
         };
         match op.result_rule() {
             ResultRule::Nothing => Ok(None),
@@ -692,7 +740,7 @@ impl Walker<'_, '_> {
                 Base::Option => {
                     let variable = context.intern(Shape::Param(0));
                     let template = context.intern(Shape::Enum(world.option, vec![variable]));
-                    owned(self.result(template, Binding::default(), annotation, taken)?)
+                    owned(self.result(template, &mut Binding::default(), annotation, taken)?)
                 }
             },
             ResultRule::Number(index) => {
@@ -716,14 +764,20 @@ impl Walker<'_, '_> {
                     .builtin(id.0)
                     .ok_or("a builtin names its catalogue row")?;
                 let template = context.intern(Shape::Callable(signature.params, signature.result));
-                owned(self.result(template, Binding::default(), annotation, taken)?)
+                let mut binding = Binding::default();
+                let value = self.result(template, &mut binding, annotation, taken)?;
+                self.uses(Generic::Builtin(id.0), &binding)?;
+                owned(value)
             }
             ResultRule::Constructor(id) => {
                 let info = accessible_struct(world, id)
                     .ok_or("a constructor names an accessible struct")?;
                 let instance = context.intern(Shape::Struct(id, context.params(info.generics)));
                 let template = context.intern(Shape::Callable(info.field_types.clone(), instance));
-                owned(self.result(template, Binding::default(), annotation, taken)?)
+                let mut binding = Binding::default();
+                let value = self.result(template, &mut binding, annotation, taken)?;
+                self.uses(Generic::Struct(id), &binding)?;
+                owned(value)
             }
             ResultRule::Variant(id, variant) => {
                 let (instance, payload) = self.variant_template(id, variant)?;
@@ -732,14 +786,14 @@ impl Walker<'_, '_> {
                 } else {
                     context.intern(Shape::Callable(payload, instance))
                 };
-                owned(self.result(template, Binding::default(), annotation, taken)?)
+                owned(self.result(template, &mut Binding::default(), annotation, taken)?)
             }
             ResultRule::List(start, count) => {
                 let element = context.intern(Shape::Param(0));
                 let template = context.intern(Shape::List(element));
                 let mut binding = Binding::default();
                 self.bind_run(state, start, count, 1, element, &mut binding)?;
-                owned(self.result(template, binding, annotation, taken)?)
+                owned(self.result(template, &mut binding, annotation, taken)?)
             }
             ResultRule::Map(start, pairs) => {
                 let key = context.intern(Shape::Param(0));
@@ -748,7 +802,7 @@ impl Walker<'_, '_> {
                 let mut binding = Binding::default();
                 self.bind_run(state, start, pairs, 2, key, &mut binding)?;
                 self.bind_run(state, start + 1, pairs, 2, value, &mut binding)?;
-                owned(self.result(template, binding, annotation, taken)?)
+                owned(self.result(template, &mut binding, annotation, taken)?)
             }
             ResultRule::Tuple(start, count) => {
                 if count == 0 {
@@ -763,7 +817,12 @@ impl Walker<'_, '_> {
                 let Op::Closure(_, _, captures) = op else {
                     return Err("a closure rule belongs to a closure");
                 };
-                self.closure(body, captures, state)
+                let made = self.closure(body, captures, state)?;
+                if self.body.generics > 0 {
+                    let own = context.params(self.body.generics);
+                    self.uses(Generic::Body(body), &Binding::of(&own))?;
+                }
+                Ok(made)
             }
             ResultRule::Dictionary(conformance, start, count) => {
                 self.dictionary(conformance, start, count, state, annotation, taken)
@@ -838,8 +897,11 @@ impl Walker<'_, '_> {
                 owned(self.body_result(body)?)
             }
             ResultRule::Body(body) => {
-                let result = self.body_result(body)?;
-                owned(self.result(result, Binding::default(), annotation, taken)?)
+                let mut binding = Binding::default();
+                let value =
+                    self.result(self.body_result(body)?, &mut binding, annotation, taken)?;
+                self.uses(Generic::Body(body), &binding)?;
+                owned(value)
             }
             ResultRule::Call(callee) => {
                 let Op::Call(_, _, start, count, writebacks) = op else {
@@ -983,7 +1045,10 @@ impl Walker<'_, '_> {
             .cloned()
             .ok_or("an instruction names an existing body")?;
         let template = self.context.intern(Shape::Callable(params, result));
-        self.result(template, Binding::default(), annotation, taken)
+        let mut binding = Binding::default();
+        let value = self.result(template, &mut binding, annotation, taken)?;
+        self.uses(Generic::Body(body), &binding)?;
+        Ok(value)
     }
 
     /// An enum over its type parameters and a variant's payload templates.
@@ -1129,7 +1194,7 @@ impl Walker<'_, '_> {
         let template = self
             .context
             .intern(Shape::Dict(interface, declared.args.clone()));
-        let ty = self.result(template, binding.clone(), annotation, taken)?;
+        let ty = self.result(template, &mut binding.clone(), annotation, taken)?;
         let mut types = self.context.types.borrow_mut();
         if !types.bind(template, ty, &mut binding) {
             return Err("a dictionary takes its conformance's bounds' dictionaries");
@@ -1144,6 +1209,8 @@ impl Walker<'_, '_> {
                 return Err("a dictionary takes its conformance's bounds' dictionaries");
             }
         }
+        drop(types);
+        self.uses(Generic::Conformance(conformance), &binding)?;
         Ok(Some(Type::Owned(ty)))
     }
 
@@ -1242,8 +1309,15 @@ impl Walker<'_, '_> {
                 return Err("a by-value call argument is owned");
             }
         }
+        if matches!(callee, Callee::Struct(_) | Callee::Variant(..))
+            && let (start, count) = window
+            && (start..start + count)
+                .any(|reg| !matches!(state.get(reg as usize), Some(Type::Owned(_))))
+        {
+            return Err("a constructor's fields are owned");
+        }
         let mut binding = Binding::default();
-        let (params, result) = match callee {
+        let (generic, params, result) = match callee {
             Callee::Fn(_) | Callee::Dictionary(_) => {
                 let function = match callee {
                     Callee::Dictionary(index) => {
@@ -1259,27 +1333,29 @@ impl Walker<'_, '_> {
                     _ => unreachable!("matched as a function call"),
                 };
                 let body = self.function(function)?;
-                context
+                let (params, result) = context
                     .signatures
                     .get(body.0 as usize)
                     .cloned()
-                    .ok_or("a call names an existing function")?
+                    .ok_or("a call names an existing function")?;
+                (Generic::Body(body), params, result)
             }
             Callee::Builtin(id) => {
                 let signature = context
                     .builtin(id.0)
                     .ok_or("a call names an existing builtin")?;
-                (signature.params, signature.result)
+                (Generic::Builtin(id.0), signature.params, signature.result)
             }
             Callee::Struct(id) => {
                 let info = accessible_struct(context.world, id)
                     .ok_or("a constructor names an accessible struct")?;
                 let instance = context.intern(Shape::Struct(id, context.params(info.generics)));
-                (info.field_types.clone(), instance)
+                (Generic::Struct(id), info.field_types.clone(), instance)
             }
             Callee::Variant(id, variant) => {
                 let (instance, payload) = self.variant_template(id, variant)?;
-                (payload, instance)
+                self.instantiate_call(&payload, &arguments, &mut binding)?;
+                return self.result(instance, &mut binding, annotation, taken);
             }
             Callee::Value(reg) => {
                 let callee = Self::value(state, reg)?;
@@ -1304,15 +1380,10 @@ impl Walker<'_, '_> {
                 return self.bound(state, dictionary, index, &arguments);
             }
         };
-        if matches!(callee, Callee::Struct(_) | Callee::Variant(..))
-            && let (start, count) = window
-            && (start..start + count)
-                .any(|reg| !matches!(state.get(reg as usize), Some(Type::Owned(_))))
-        {
-            return Err("a constructor's fields are owned");
-        }
         self.instantiate_call(&params, &arguments, &mut binding)?;
-        self.result(result, binding, annotation, taken)
+        let result = self.result(result, &mut binding, annotation, taken)?;
+        self.uses(generic, &binding)?;
+        Ok(result)
     }
 
     fn accepts_lent(&self, callee: Callee, slot: usize) -> bool {
@@ -1433,6 +1504,18 @@ impl Walker<'_, '_> {
                     Ok(())
                 } else {
                     Err("a comparison's operands have one type")
+                }
+            }
+            Op::Supervise(_, _, Some(policy)) => {
+                let limit = match self.shape(Self::value(state, policy)?) {
+                    Shape::Struct(id, _) => accessible_struct(self.context.world, id)
+                        .filter(|info| info.close.is_none()),
+                    _ => None,
+                };
+                let types = self.context.types.borrow();
+                match limit.map(|info| info.field_types.as_slice()) {
+                    Some(&[field]) if types.rep(field) == Rep::Int => Ok(()),
+                    _ => Err("a restart policy is one Int limit"),
                 }
             }
             Op::IsVariant(_, source, id, _) => {

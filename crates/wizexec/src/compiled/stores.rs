@@ -282,7 +282,7 @@ pub unsafe extern "C" fn wizzy_store_at(
         if let Some(position) = position {
             entry(store, stride, position).cast_mut()
         } else {
-            super::start::panic_at(context, site, "invalid WIR iterator position".to_owned());
+            super::start::panic_at(context, site, crate::execution::INVALID_ITERATOR.to_owned());
             ptr::null_mut()
         }
     }

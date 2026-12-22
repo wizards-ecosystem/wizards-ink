@@ -1,6 +1,6 @@
 use cranelift::codegen::ir::MemFlagsData;
 use cranelift::module::Module;
-use cranelift::prelude::{InstBuilder, Value, types};
+use cranelift::prelude::{InstBuilder, IntCC, Value, types};
 use wizexec::compiled::abi::{self, LayoutId};
 use wizir::code::{Mode, Operand, Reg, Root};
 
@@ -119,7 +119,12 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             sequence = self.reserve(target, &sequence, 0)?;
         }
         let index = self.single(index)?;
-        let address = self.element_address(&sequence, element, index)?;
+        let outside = self
+            .b
+            .ins()
+            .icmp(IntCC::UnsignedGreaterThanOrEqual, index, sequence[2]);
+        self.trap_if(outside, abi::TrapKind::InvalidIterator);
+        let address = self.unchecked_element(&sequence, element, index)?;
         let values = self.load_element(address, element);
         if self.counted_layout(element) {
             match source.mode {

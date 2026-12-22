@@ -1121,25 +1121,38 @@ frontend.
 ### What native code relies on in a verified image
 
 The VM checks a value's kind where an instruction uses it; native code does not, so the
-WIR-M verifier (`crates/wizir/src/verify.rs` and `verify/`) is meant to check each fact
-native code takes from an image, so that a mutant the verifier accepts runs on both engines to
-the same defined outcome
-([ADR-0225](../decisions/0225-the-fixed-point-is-held-with-the-checks-it-cannot-replace-and-the-frozen-seed-keeps-running.md)
-items 1 and 7). The end of this section lists what has not been traced. Each class of reliance
-and the check that discharges it, `implemented`,
-with a refused mutant for each of the last four classes in
-`crates/wizc/src/vm/verify/tests.rs` (`tested`):
+WIR-M verifier (`crates/wizir/src/verify.rs` and `verify/`) checks each fact native code
+takes from an image but the one named at the end of this section, and an image the verifier
+accepts is meant to run on both engines to the same defined outcome ([ADR-0225](../decisions/0225-the-fixed-point-is-held-with-the-checks-it-cannot-replace-and-the-frozen-seed-keeps-running.md)
+items 1 and 7). Each class of reliance and the check that discharges it, `implemented`.
+The mutants are in `crates/wizc/src/vm/verify/tests.rs`: a table of images each changed by hand,
+and a test that gives every place in two programs each other root and mode. Each mutant is
+refused, or runs on the VM and as native code to one outcome (`tested`):
 
 - **Register types and layouts.** The strict walk in `verify/types.rs` types every
   register at every instruction and checks every join frame. Lowering re-runs that walk
   and takes every operand and result layout from it, so the two cannot disagree.
 - **Ownership and borrows.** `verify/ownership.rs`, `verify/initialization.rs` and
-  `verify/places.rs` check linear ownership, cleanup claims, borrow provenance and holes.
+  `verify/places.rs` check linear ownership, cleanup claims, the provenance of a borrow,
+  which names a local place and, where that is a cell, ends at every call, and holes.
   A counted value also protects itself: its frame owner slot is zeroed when it moves, and
   release skips a null one. A capture that closures share through a cell holds no linear
   value. Ownership classes stay facts the image states at each instruction; the verifier
   checks that they agree with one another, not that each one is the class of its type, so
-  a part read out of a linear aggregate may be declared counted.
+  a part read out of a linear aggregate may be declared counted. A move out of a list takes
+  an element that owns something, so the vacancy it leaves is one native code recorded.
+- **Shared cells and `inout` places.** Native code finds the address of every `inout` place
+  before a call and writes through it after, and another holder of a cell may read it during
+  any call. So the places of one call do not overlap, and no cell or place of the same call
+  selects one; a move never takes a whole shared cell, a closure shares each cell under one
+  name, and nothing writes a snapshot or lends one `inout`, since every run of the closure
+  reads it (`verify.rs`). A closure that shares a cell is only called, or passed to code that
+  only calls it, while the cell lives. For a requirement that is every implementation the call
+  may enter, and a function value is never passed one. No closure passed to a call reaches one
+  of the call's `inout` places, and taking a snapshot of a cell counts as reaching all of it,
+  because the copy makes the next write move the value the address points into. The checker
+  refuses the same programs (`exclusivity`). A closure never writes a cell that holds its own
+  copy (`verify/sharing.rs`).
 - **Calls and closures.** `verify.rs` checks call windows, arities, writeback sets and
   dictionary declarations, and `verify/types.rs` checks arguments and each bound call's
   arms. A function value's type has no parameter modes, so a closure body takes every
@@ -1153,29 +1166,59 @@ with a refused mutant for each of the last four classes in
   on an abnormal exit (`verify.rs`). That is the
   shape both compilers emit; the releases between are stage 0's release placement. The
   rule depends on no class an instruction states. A value call or a restarted supervise of a
-  callee whose class is linear is refused as well (`verify/ownership.rs`).
-- **Host calls.** A reachable `native_call` or `component_call` names its binding or
-  component member with constants written earlier in the call's block, never through a
-  cell or a register something borrowed, and its result type is what that member returns
-  (`verify/hosts.rs`). The image reader refuses a component declaration that repeats a
-  function or resource member number, so the verifier and the dispatch resolve a member
-  the same way. No wrapper
-  primitive is reached through a function value. The dispatch checks the arguments
-  against the declaration at run time on both engines.
+  callee whose class is linear is refused as well (`verify/ownership.rs`), and a restart
+  policy is a struct of one `Int`.
+- **Traits.** A value that is compared, ordered, hashed or used as a key, or passed to a
+  builtin that asks for it, has the structural trait, and a dictionary is never shown.
+  Generic code asks this of the types it is instantiated at (`verify/traits.rs`).
+- **Host calls.** A reachable call of a binding or component primitive names its
+  declaration, and a member where it has one, with constants written earlier in the call's
+  block, never through a cell or a register something borrowed. Its operands have the types
+  that member takes, a callback's parameters and result included, and its result type is what
+  that member returns (`verify/hosts.rs`). The image reader refuses a component declaration
+  that repeats a function or resource member number, so the verifier and the dispatch resolve
+  a member the same way. No wrapper primitive is reached through a function value. The
+  dispatch checks the argument values against the declaration at run time on both engines.
 - **Task structure.** In each body a spawn sits inside a scope that body entered, every
   path leaves its scopes before it returns, and paths that join are inside the same
   scopes (`scopes_nest` in `verify.rs`).
 
 A plan a body names lists each slot once, checked once per body, and an instruction's
 register effects are listed in linear time, so walking one instruction's slots and effects
-costs at most the frame's registers, and `MAX_VERIFIER_CELLS` bounds the sum over a body. A plan's vacancies are not
-bounded this way; the slot walks of the passes this page does not trace were not measured.
+costs at most the frame's registers, and `MAX_VERIFIER_CELLS` bounds the sum over a body.
+What the trait and closure passes keep about calls, and what the closure pass compares with a
+call's `inout` places, is bounded by `MAX_VERIFIER_FACTS`. A plan's vacancies are not bounded
+this way; the slot walks of the passes this section does not name were not measured.
 
-Native code checks at run time what no image fixes: index bounds, an enum payload's
-variant, integer overflow and division by zero, call depth and memory admission. Not yet
-traced against native code: each builtin's lowering beyond its verified signature, the runtime's
-scheduler, channel, store, display and foreign-callback helpers, most value adaptation,
-layout construction, task and callback entry adapters, and boxing at erased calls.
+The runtime and the rest of the lowering rely on less:
+
+- **Builtins.** The reader matches each builtin row to its signature and `verify/types.rs`
+  checks the arguments, so a lowering knows the form of every operand. A lowering that meets
+  another form, count or receiver returns an error and no code is made. Index, slice, window
+  and queue bounds are tested in the generated code or the runtime. The reader bounds a
+  format's width and precision as the source does.
+- **Layouts, adaptation and boxing.** Layouts are computed from the type table the reader
+  checked, never read from the image. The reader refuses `Arena` and `Graph` numbers that name
+  types of another shape. Lowering refuses an empty tuple, a value of type `Never`, a size that
+  does not fit and a bridge through a recursive type. Values cross an erased call through one
+  adapter that compares kinds and fails on a mismatch, and an indirect call and its target take
+  their signature from the same callable type.
+- **Scheduler, channels and stores.** These helpers work on objects the runtime made. A task's
+  result state, a channel's transfer flag, a store's row and an iterator's position are tested
+  when used.
+- **Entry adapters.** The program entry, task and callback adapters take their signatures from
+  the verified closure type, and lowering refuses any other form.
+- **Foreign calls.** Argument and result values are tested against the declaration on every
+  call, and a callback's run, presence and argument count when it is invoked.
+
+Native code checks at run time what no image fixes: index bounds, an enum payload's variant,
+integer overflow and division by zero, call depth and memory admission. A frame's owner slot is
+zeroed when its value moves and release skips a null one, so what native code frees does not
+depend on the ownership an image states.
+
+One fact is relied on and not checked: a task is joined only by the task that owns its scope.
+`Task<T>` crosses no task in the source language, and no verifier rule says so. An image that
+joins from another task may wait forever as native code and not on the VM.
 
 ### Bounded semantic references
 

@@ -19,6 +19,7 @@ pub const FUEL: u32 = 4000;
 
 pub const INVALID_CONTROL_FLOW: &str = "invalid WIR control flow";
 pub const INVALID_PANIC_MESSAGE: &str = "invalid WIR value: expected String";
+pub const INVALID_ITERATOR: &str = "invalid WIR iterator position";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct ExecutionOptions {

@@ -104,6 +104,16 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         self.propagate();
 
         self.b.switch_to_block(store);
+        if counted {
+            // Another task may have filled the slot while this one was evaluating.
+            let filled = self.b.ins().load(
+                types::I64,
+                MemFlagsData::trusted(),
+                slot,
+                abi::CONSTANT_OWNER,
+            );
+            self.release_pointer(filled);
+        }
         for (index, &value) in results[1..].iter().enumerate() {
             self.b.ins().store(
                 MemFlagsData::trusted(),

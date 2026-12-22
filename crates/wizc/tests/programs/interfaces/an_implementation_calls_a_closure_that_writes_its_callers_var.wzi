@@ -1,0 +1,33 @@
+// run
+// rules: S-CLOSURE
+// The requirement lends its closure, so each implementation the call may enter only calls it.
+interface Each {
+    fn each(value: Self, f: fn(Int))
+}
+
+conform Int to Each {
+    fn each(value: Int, f: fn(Int)) {
+        f(value)
+    }
+}
+
+conform Bool to Each {
+    fn each(value: Bool, f: fn(Int)) {
+        f(2)
+        f(if value { 3 } else { 0 })
+    }
+}
+
+fn total<T: Each>(x: T) -> Int {
+    var n = 0
+    x.each(
+        fn(k: Int) {
+            n = n + k
+        },
+    )
+    n
+}
+
+fn main() uses io {
+    print("{total(3)} {total(true)}")
+}

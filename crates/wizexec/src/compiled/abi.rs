@@ -314,6 +314,7 @@ pub enum TrapKind {
     FloatRemOverflow,
     InvalidVariant,
     InvalidPanicMessage,
+    InvalidIterator,
 }
 
 impl TrapKind {
@@ -334,6 +335,7 @@ impl TrapKind {
             Self::InvalidVariant => crate::interp::value::INVALID_VARIANT,
             Self::Unreachable => crate::execution::INVALID_CONTROL_FLOW,
             Self::InvalidPanicMessage => crate::execution::INVALID_PANIC_MESSAGE,
+            Self::InvalidIterator => crate::execution::INVALID_ITERATOR,
         }
     }
 
@@ -354,6 +356,7 @@ impl TrapKind {
             13 => Self::FloatRemOverflow,
             14 => Self::InvalidVariant,
             15 => Self::InvalidPanicMessage,
+            16 => Self::InvalidIterator,
             _ => return None,
         })
     }

@@ -663,16 +663,6 @@ impl Vm<'_> {
                 dst,
                 Operand {
                     place: Place { root, path: 0 },
-                    mode: OperandMode::Borrow,
-                },
-            ) => {
-                let value = self.read_root(index, root);
-                self.set_reg(base, dst, value);
-            }
-            Op::Load(
-                dst,
-                Operand {
-                    place: Place { root, path: 0 },
                     mode: OperandMode::Move,
                 },
             ) => {

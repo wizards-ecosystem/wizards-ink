@@ -9,8 +9,6 @@ use wizir::ids::{ClosureId, ExprId, ItemId, PatId, Site};
 use wizir::numeric::Exact;
 use wizir::span::Span;
 
-pub const MAX_FORMAT_COUNT: u32 = u16::MAX as u32;
-
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct TypeId(pub u32);
 
