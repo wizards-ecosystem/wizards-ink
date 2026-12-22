@@ -3,6 +3,7 @@ use std::fmt;
 use std::slice;
 
 use crate::check::effects::set::sorted_union;
+use crate::check::effects::slots::SlotKey;
 use crate::check::types::materialize::{Controlled, Materializer, Ordinary, Producer, ordinary};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
@@ -270,15 +271,17 @@ impl<T: Copy + Ord, const N: usize> From<[T; N]> for OrderedSet<T> {
 
 controlled!(u32, scalar_compare);
 
-impl OrderedSet<u32> {
+impl<T: Copy + Ord> OrderedSet<T> {
     pub(in crate::check) fn contains_in(
         &self,
         budget: &dyn Budget,
-        value: u32,
+        value: T,
     ) -> Result<bool, CompilerError> {
         self.contains_with(&Controlled(budget), &value, scalar_compare)
     }
 }
+
+controlled!(SlotKey, scalar_compare);
 
 controlled!(FnId, scalar_compare);
 
