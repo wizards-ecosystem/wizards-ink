@@ -84,7 +84,7 @@ pub(super) enum Frame<'state> {
     CallableField {
         expr: ExprId,
         base: ExprId,
-        callee: Span,
+        name: Span,
         optional: bool,
     },
     IfThen {
@@ -250,9 +250,9 @@ impl<'budget> Walk<'budget> {
                 Frame::CallableField {
                     expr,
                     base,
-                    callee,
+                    name,
                     optional,
-                } => self.read_callable_field(expr, base, callee, optional)?,
+                } => self.read_callable_field(expr, base, name, optional)?,
                 Frame::IfThen {
                     then_branch,
                     else_branch,
