@@ -2,3 +2,13 @@
 fn spaced() -> String {
     "ad\u{200B}min" //~ ERROR hidden-character
 }
+
+fn filled() -> List<String> {
+    [
+        "a\u{2029}b", //~ ERROR hidden-character
+        "a\u{115F}b", //~ ERROR hidden-character
+        "a\u{1160}b", //~ ERROR hidden-character
+        "a\u{3164}b", //~ ERROR hidden-character
+        "a\u{FFA0}b", //~ ERROR hidden-character
+    ]
+}
