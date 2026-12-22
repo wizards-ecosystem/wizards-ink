@@ -1008,24 +1008,32 @@ fn functions_for(program: &mut Program, from: [i64; 2]) {
     }
 }
 
+/// Where `main` calls `name`, and that call's inout places.
+fn lent_to(program: &mut Program, name: &str) -> (usize, usize) {
+    let id = function_of(program, name);
+    let calls = body_named(program, "main").code.iter().enumerate();
+    calls
+        .filter_map(|(at, op)| match *op {
+            Op::Call(_, Callee::Fn(callee), _, _, places) if callee == id => {
+                Some((at, places as usize))
+            }
+            _ => None,
+        })
+        .next()
+        .unwrap_or_else(|| panic!("no call of {name}"))
+}
+
 /// The `Int` element `bump` was lent moves out once `push` has freed the buffer it was in, and the
 /// next call, which fails, names the vacancy.
 fn scalar_vacancy(program: &mut Program) {
-    let (bump, boom) = (function_of(program, "bump"), function_of(program, "boom"));
+    let (_, places) = lent_to(program, "bump");
+    let (at, _) = lent_to(program, "boom");
+    let place = program.writebacks[places][0].source.place;
     let main = body_named(program, "main");
-    let calls = |id: FnId| {
-        let called = |op: &Op| matches!(*op, Op::Call(_, Callee::Fn(callee), ..) if callee == id);
-        main.code.iter().position(called).expect("the call")
-    };
-    let (lent, at) = (calls(bump), calls(boom));
-    let Op::Call(.., writebacks) = main.code[lent] else {
-        unreachable!()
-    };
-    let (moved, plan) = (fresh(main), main.unwind[at]);
-    let place = program.writebacks[writebacks as usize][0].source.place;
-    let Some(&Proj::Index(index)) = program.paths[place.path as usize].last() else {
-        unreachable!("an element's place")
-    };
+    let (index, moved, plan) = (fresh(main), fresh(main), main.unwind[at]);
+    *program.paths[place.path as usize]
+        .last_mut()
+        .expect("an element's place") = Proj::Index(index);
     let mut vacant = program.cleanups[plan as usize].clone();
     vacant.vacancies.push(place);
     program.cleanups.push(vacant);
@@ -1035,7 +1043,7 @@ fn scalar_vacancy(program: &mut Program) {
     let mode = Mode::Move;
     let load = Op::Load(moved, Operand { place, mode });
     insert(program, ("main", at), load, plan, None);
-    insert(program, ("main", at), Op::Int(index, 0), 0, None);
+    insert(program, ("main", 0), Op::Int(index, 0), 0, None);
 }
 
 enum Change {
@@ -1619,11 +1627,8 @@ fn every_route_to_a_mistyped_register_is_refused() {
             "two inout places of one call, one inside the other",
             TWO_PLACES,
             Changes(|program| {
-                let pair = program
-                    .writebacks
-                    .iter_mut()
-                    .find(|places| places.len() == 2);
-                let pair = pair.expect("the call's places");
+                let (_, places) = lent_to(program, "both");
+                let pair = &mut program.writebacks[places];
                 pair[1].source.place.root = pair[0].source.place.root;
             }),
             Refused("the inout places of one call do not overlap"),
@@ -1633,17 +1638,8 @@ fn every_route_to_a_mistyped_register_is_refused() {
             SHARED_CALL,
             Changes(|program| {
                 let cell = body_named(program, "main").cells[0];
-                let places = program.writebacks.iter_mut().flatten();
-                let element = places
-                    .map(|writeback| &mut writeback.source.place)
-                    .find(|place| {
-                        matches!(
-                            program.paths[place.path as usize].last(),
-                            Some(Proj::Index(_))
-                        )
-                    })
-                    .expect("the element's place");
-                element.root = Root::Local(cell);
+                let (_, places) = lent_to(program, "bump");
+                program.writebacks[places][0].source.place.root = Root::Local(cell);
             }),
             Refused("no closure a call takes reaches one of the call's inout places"),
         ),
