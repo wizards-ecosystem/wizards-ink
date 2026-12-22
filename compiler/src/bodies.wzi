@@ -1028,7 +1028,6 @@ fn finish(c: inout Checker) {
                 before = min(before, at - c.s.tree.size[at])
                 true
             }
-            FieldExpr => member_word(c, node).is_none()
             RangePat => exhaust.integers(c.s, node).is_none()
             UnaryExpr => !negates(operator(c, node))
             BinaryExpr => misspelled(c, node)
