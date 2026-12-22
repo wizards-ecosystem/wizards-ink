@@ -2850,17 +2850,7 @@ fn let_statement(
 ) -> Bool {
     let target = parts.get(0) ?? return false
     let annotation = if parts.len() == 3 {
-        let written = parts[1]
-        let ty = lower(&c, written)
-        match c.world.types.kind(ty) {
-            Callable(params, result, _) if view
-                .child(c.s, written, UsesClause)
-                .is_none() => {
-                let row = infer.fresh_row(&c.infer)
-                Some(c.world.types.intern(Callable(params, result, row)))
-            }
-            _ => Some(ty)
-        }
+        Some(lower(&c, parts[1]))
     } else {
         None
     }
@@ -7368,7 +7358,9 @@ fn lower(c: inout Checker, node: NodeId) -> TypeId {
     let generics = world.Generics(names: c.generics, bounds: c.bounds, witnesses: [])
     let reading = declare.Reading(module: c.module, generics, now: Some(c.known.traits))
     var postponed = List<declare.Check>()
-    declare.lower_written(&c.world, c.s, node, reading, &c.diagnostics, &postponed)
+    let ty =
+        declare.lower_written(&c.world, c.s, node, reading, &c.diagnostics, &postponed)
+    infer.numbered(&c.infer, &c.world.types, ty)
 }
 
 /// Binds a pattern against the type of what it matches, writing down every pattern node.
