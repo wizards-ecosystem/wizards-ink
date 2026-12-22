@@ -5,8 +5,9 @@ sidebar:
   order: 1
 ---
 
-- [Language specification](./spec/): the normative rules, in fifteen chapters.
-- [CLI reference](./cli/): every `wzi` command and flag.
+- [Language specification](./spec/): the normative rules, in sixteen chapters; the last, on actors,
+  is designed and not built.
+- [CLI reference](./cli/): every `wzi` command and the options that matter most.
 - [Diagnostics](./diagnostics/): human, JSON and SARIF output, fixes and explanations.
 - [Standard library](./standard-library/): the prelude and the modules, with the
   [prelude inventory](./spec/prelude-inventory/) of every signature.
