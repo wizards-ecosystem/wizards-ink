@@ -889,7 +889,7 @@ fn builds_heap(found: World, s: Syntax, body: Body, node: NodeId) -> Bool {
             .types[row]
             .map(fn(ty) { found.types.kind(ty) }) {
             Some(Never) => false
-            Some(Scalar(name)) => !found.built_in_types.foreign.contains_key(name)
+            Some(Scalar(name)) => name == "String" || name == "Bytes"
             Some(_) => true
             // The inner comparison of `a < b < c`, which is one expression over three operands.
             None => false
