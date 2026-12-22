@@ -49,6 +49,23 @@ fn a_scaffolded_project_says_hello_and_passes_its_test() {
 }
 
 #[test]
+fn coverage_runs_bounded_bodies_that_no_type_specialised() {
+    let program = Path::new(env!("CARGO_MANIFEST_DIR")).join(
+        "../wizc/tests/programs/core/a_bounded_body_keeps_its_dictionaries_apart_from_its_locals.wzi",
+    );
+    let tested = wzi(
+        program.parent().expect("a directory"),
+        &[
+            "test",
+            "--coverage",
+            program.to_str().expect("a UTF-8 path"),
+        ],
+    );
+    assert!(tested.status.success(), "{}", text(&tested));
+    assert!(text(&tested).contains("1 passed"), "{}", text(&tested));
+}
+
+#[test]
 fn memory_report_includes_unused_types_and_lists_filled_after_creation() {
     let root = project("memory-layouts");
     let source = "\

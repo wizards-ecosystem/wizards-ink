@@ -1,0 +1,164 @@
+import loader.Outlined
+import query_accounting
+import query_accounting.Request
+import token.TokenKind
+import tree
+
+pub struct Tokens {
+    source: Bytes
+    kinds: List<TokenKind>
+    starts: List<Int>
+    ends: List<Int>
+}
+
+/// The tokens formatting keeps: newlines and trivia are layout.
+pub fn tokens(outlined: Outlined) -> Tokens {
+    let syntax = outlined.syntax
+    var found = Tokens(
+        source: syntax.source,
+        kinds: List<TokenKind>(),
+        starts: List<Int>(),
+        ends: List<Int>(),
+    )
+    for index in 0..syntax.written_tokens {
+        let kind = syntax.tokens.kinds[index]
+        if !tree.is_trivia(kind) && kind != Newline && kind != Eof {
+            found.kinds.push(kind)
+            found.starts.push(syntax.tokens.starts[index])
+            found.ends.push(syntax.tokens.starts[index + 1])
+        }
+    }
+    found
+}
+
+/// The token an offset falls in or before, or the end.
+pub fn at(found: Tokens, offset: Int) -> Int {
+    var low = 0
+    var high = found.ends.len()
+    while low < high {
+        let middle = low + (high - low) / 2
+        if found.ends[middle] <= offset {
+            low = middle + 1
+        } else {
+            high = middle
+        }
+    }
+    low
+}
+
+/// For each token of `after`, and its end, the token of `before` it was kept from: aligned by
+/// kind through a shortest edit script, and kept only where its text is unchanged.
+pub fn kept_from(
+    before: Tokens,
+    after: Tokens,
+    request: inout Request,
+) -> Result<List<Int?>, String> {
+    let (n, m) = (before.kinds.len(), after.kinds.len())
+    try query_accounting.charge(&request, n + m, n + m)
+    var kept = List<Int?>()
+    for _ in 0..m + 1 {
+        kept.push(None)
+    }
+    kept[m] = Some(n)
+    // Myers' linear-space refinement: each region's middle snake is kept, then the regions around it.
+    var regions = [(0, n, 0, m)]
+    while let Some((from, to, first, last)) = regions.pop() {
+        var (low, high, start, end) = (from, to, first, last)
+        while low < high && start < end && before.kinds[low] == after.kinds[start] {
+            keep(&kept, before, after, low, start)
+            low += 1
+            start += 1
+        }
+        while low < high && start < end
+            && before.kinds[high - 1] == after.kinds[end - 1] {
+            high -= 1
+            end -= 1
+            keep(&kept, before, after, high, end)
+        }
+        if low == high || start == end {
+            continue
+        }
+        let (x, y, length) = try middle_snake(
+            before,
+            after,
+            (low, high),
+            (start, end),
+            &request,
+        )
+        for step in 0..length {
+            keep(&kept, before, after, x + step, y + step)
+        }
+        regions.push((low, x, start, y))
+        regions.push((x + length, high, y + length, end))
+    }
+    Ok(kept)
+}
+
+fn keep(kept: inout List<Int?>, before: Tokens, after: Tokens, x: Int, y: Int) {
+    let old = before.source[before.starts[x]..before.ends[x]]
+    if old == after.source[after.starts[y]..after.ends[y]] {
+        kept[y] = Some(x)
+    }
+}
+
+/// The run of equal kinds, as its start in each list and its length, that a shortest edit script of a
+/// region with differing ends passes through at its middle edit.
+fn middle_snake(
+    before: Tokens,
+    after: Tokens,
+    (low, high): (Int, Int),
+    (start, end): (Int, Int),
+    request: inout Request,
+) -> Result<(Int, Int, Int), String> {
+    let (n, m) = (high - low, end - start)
+    let delta = n - m
+    let odd = delta % 2 != 0
+    let limit = (n + m + 1) / 2
+    let offset = limit + 1
+    let width = 2 * limit + 3
+    try query_accounting.charge(&request, 2 * (n + m) + 2 * width, 2 * width)
+    var forward = List<Int>()
+    var backward = List<Int>()
+    for _ in 0..width {
+        forward.push(0)
+        backward.push(0)
+    }
+    for d in 0..limit + 1 {
+        try query_accounting.charge(&request, 2 * (d + 1), 0)
+        for step in 0..d + 1 {
+            let k = 2 * step - d
+            let entered = advanced(forward, offset, d, k)
+            var x = entered
+            while x < n && x - k < m
+                && before.kinds[low + x] == after.kinds[start + x - k] {
+                x += 1
+            }
+            forward[offset + k] = x
+            let reverse = delta - k
+            if odd && reverse.abs() < d && x + backward[offset + reverse] >= n {
+                return Ok((low + entered, start + entered - k, x - entered))
+            }
+        }
+        for step in 0..d + 1 {
+            let k = 2 * step - d
+            let entered = advanced(backward, offset, d, k)
+            var x = entered
+            while x < n && x - k < m
+                && before.kinds[high - 1 - x] == after.kinds[end - 1 - (x - k)] {
+                x += 1
+            }
+            backward[offset + k] = x
+            let ahead = delta - k
+            if !odd && ahead.abs() <= d && x + forward[offset + ahead] >= n {
+                return Ok((high - x, end - (x - k), x - entered))
+            }
+        }
+    }
+    panic("two frontiers of a region meet within half its length")
+}
+
+/// Where edit `d` enters diagonal `k`, from the frontier the edit before it left.
+fn advanced(frontier: List<Int>, offset: Int, d: Int, k: Int) -> Int {
+    let (below, above) = (frontier[offset + k - 1], frontier[offset + k + 1])
+    if k == -d || (k != d && below < above) { above } else { below + 1 }
+}

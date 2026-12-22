@@ -350,6 +350,9 @@ fn fn_item(o: inout Outliner, node: NodeId, member: Bool) {
 }
 
 fn function_name(o: inout Outliner, name: Word) {
+    if name.text == "" {
+        return
+    }
     if o.declared.values[name.text] == Some(false) {
         let message =
             "`{name.text}` is already defined in this module, and not as a function"
@@ -367,6 +370,9 @@ fn const_item(o: inout Outliner, node: NodeId) {
 }
 
 fn value_name(o: inout Outliner, name: Word) {
+    if name.text == "" {
+        return
+    }
     if o.declared.values.contains_key(name.text) {
         let message = "`{name.text}` is already defined in this module"
         o.registering.push(report.error("duplicate-name", name.start, name.end, message))
@@ -525,6 +531,9 @@ fn type_name_free(o: inout Outliner, name: Word) -> Bool {
         o
             .registering
             .push(report.error("reserved-type-name", name.start, name.end, message))
+        return false
+    }
+    if name.text == "" {
         return false
     }
     if o.declared.types.contains_key(name.text) {

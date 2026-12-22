@@ -258,7 +258,7 @@ fn readable_component(s: Syntax, def: Foreign, types: BuiltinTypes) -> Bool {
         let functions = if member.kind == Resource { member.methods } else { [member] }
         for function in functions {
             for param in foreign.params(s, function.node) {
-                if !canonical(s, foreign.param_type(s, param), resources, true, types) {
+                if !canonical(s, view.param_type(s, param), resources, true, types) {
                     return false
                 }
             }
@@ -318,7 +318,7 @@ fn misplaced_self(s: Syntax, def: Foreign) -> Diagnostic? {
             let borrowed = match first {
                 Some(param) => {
                     view.reads(s, param)
-                        && bare_name(s, foreign.param_type(s, param)) == Some(name)
+                        && bare_name(s, view.param_type(s, param)) == Some(name)
                 }
                 None => false
             }
@@ -355,7 +355,7 @@ fn component_wrappers(out: inout Generated, s: Syntax, def: Foreign, item: Int) 
         let callable = Callable(
             params: foreign
                 .params(s, entry.node)
-                .map(fn(param) { copied(foreign.param_type(s, param), false) }),
+                .map(fn(param) { copied(view.param_type(s, param), false) }),
             result: match foreign.result_type(s, entry.node) {
                 Some(result) => Some(Copied(node: result, closed: false))
                 None => None
@@ -426,9 +426,7 @@ fn wrapped(
     for param in written {
         let label = label_of(s, param, &unnamed)
         let passing = if view.reads(s, param) { Passing.Read } else { ByValue }
-        params.push(
-            Param(label, passing, ty: copied(foreign.param_type(s, param), false)),
-        )
+        params.push(Param(label, passing, ty: copied(view.param_type(s, param), false)))
     }
     let returned = foreign.result_type(s, member.node)
     let result = match returned {
@@ -440,7 +438,7 @@ fn wrapped(
     let (item, index, method) = slot
     let first = if instance.is_some() { 0 } else { 1 }
     let arguments = written[first..written.len()].map(
-        fn(param) { resource_path(s, foreign.param_type(s, param), resources) },
+        fn(param) { resource_path(s, view.param_type(s, param), resources) },
     )
     let output = match resource_path(s, returned, resources) {
         Some(path) => ComponentResult.Handle(path)
@@ -500,7 +498,7 @@ fn crosses(
         _ => None
     }
     for param in foreign.params(s, member.node) {
-        let ty = foreign.param_type(s, param)
+        let ty = view.param_type(s, param)
         let crosses = if callback.is_some() && foreign.param_name(s, param) == callback {
             callback_crosses(s, ty, types)
         } else {
@@ -607,7 +605,7 @@ fn binding_wrappers(
         let returned = native_result(s, member, failure, owned) ?? continue
         var arguments = List<NativeArgument>()
         for param in foreign.params(s, member.node) {
-            let ty = foreign.param_type(s, param)
+            let ty = view.param_type(s, param)
             let argument = if ty.map(fn(node) { view.kind(s, node) == FnType }) ?? false {
                 CallbackHolder("{kind}{foreign.camel(member.name.text)}Callback")
             } else if resource_path(s, ty, owned).is_some() {
@@ -684,7 +682,7 @@ fn native(out: inout Generated, s: Syntax, def: Foreign, member: Member, kind: S
     var unnamed = 0
     for param in foreign.params(s, member.node) {
         let label = label_of(s, param, &unnamed)
-        let ty = foreign.param_type(s, param)
+        let ty = view.param_type(s, param)
         if let Some(node) = ty {
             if view.kind(s, node) == FnType {
                 if let Some(clause) = view.child(s, node, UsesClause) {

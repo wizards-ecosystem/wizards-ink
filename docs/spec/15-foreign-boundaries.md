@@ -17,8 +17,9 @@ Core: `[S-BINDING]`, `[S-COMPONENT]`, `[G-EVIDENCE]` and `[R-DIRTY]` in
 `component-trap` failure cause exist. A `component` declaration produces its wrappers and
 runs on the bytecode VM (`implemented`, `tested` by `crates/wizc/tests/component.rs`). A `binding`
 declaration produces its wrappers and calls the library through the closed shape table on the
-bytecode VM (`implemented`, `tested` by `crates/wizc/tests/native_binding.rs` against vendored
-SQLite, zstd and a callback fixture). `wzi run` and `wzi test` pass the libraries and the component digests `wzi.lock` holds to the launch as `Sources`
+bytecode VM and as native code (`implemented`). On the VM it is `tested` against vendored SQLite
+and a callback fixture by `crates/wizc/tests/native_binding.rs` and against zstd by
+`crates/wizc/tests/package_interop.rs`; no test runs a binding as native code. `wzi run` and `wzi test` pass the libraries and the component digests `wzi.lock` holds to the launch as `Sources`
 ([chapter 14](14-packages.md#build-plugins)). A component artifact the lock covers is one a locked package ships under
 `src/`, held by that package's name and the artifact's, so two packages may ship the same file name; a registry package's
 is read from the cache and a path dependency's from its own directory. A component built into the root project has no row yet. A launch
@@ -406,7 +407,7 @@ wrapper whose summary may suspend is `error[callback-suspends]` where it is hand
 ([ADR-0078](../decisions/0078-contracts-use-clauses-not-closed-syntax.md)). The summary follows
 the value: a closure by what it calls, a named function by its own, a local by what was bound to
 it. A parameter's type says nothing of suspension, so a callable forwarded from a parameter is
-checked at the entry: if it tries to park, the entry fails with the same name. A deadlock
+checked at the entry: if it spawns, supervises or tries to park, the entry fails with the same name. A deadlock
 or a failed scope of the outer task waits for its next checkpoint, and the entry's teardown
 leaves the deferred drops of the program to the machine. A panic or a
 resource limit inside the entry is returned to the foreign call site, which re-raises it there

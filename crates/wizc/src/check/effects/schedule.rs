@@ -1,4 +1,5 @@
 use crate::ast::{self, ExprKind, StmtKind};
+use crate::check::transaction::retire;
 use crate::check::types::materialize::{Controlled, Producer};
 use crate::check::types::{Row, Ty};
 use crate::check::{ArgSource, CallRes, CallTarget, IndexKind, NameRes, PatRes};
@@ -10,7 +11,10 @@ use wizir::ids::{ExprId, Site};
 
 use super::solver::retire_effects;
 use super::walker::{Position, Walk};
-use super::{BehaviorFacet, CloseReason, FnEffects, SourceKind, SourceName};
+use super::{
+    BehaviorFacet, CloseReason, EffectSource, Entering, FnEffects, OrderedSet, SourceKind,
+    SourceName,
+};
 
 enum Step<'statement> {
     Expr(ExprId, Position),
@@ -25,6 +29,8 @@ enum Step<'statement> {
     /// A default left out of a call, whose value reaches what it holds whatever its parameter does with it.
     Held(FnId, ExprId),
     CallTarget(ExprId, Option<ExprId>, Option<CallTarget>),
+    /// The end of a `scope`, back in the one around it.
+    LeaveScope(Option<ExprId>),
     Closure {
         expr: ExprId,
         position: Option<Position>,
@@ -132,7 +138,7 @@ impl<'budget> Walk<'budget> {
                     let found = self.default_effects(callee, default)?;
                     self.effects.absorb_in(self.budget, &found)?;
                     let kind = SourceKind::Argument(SourceName::Fn(callee));
-                    self.note(&found.unplaced, kind, self.start(call))?;
+                    self.note(&found.unplaced, found.suspends(), kind, self.start(call))?;
                     retire_effects(self.budget, found)?;
                 }
                 Step::Held(callee, default) => {
@@ -143,6 +149,7 @@ impl<'budget> Walk<'budget> {
                 Step::CallTarget(expr, callee, target) => {
                     self.call_target(expr, callee, target, &mut pending)?;
                 }
+                Step::LeaveScope(outer) => self.waiting = outer,
                 Step::Closure {
                     expr,
                     position,
@@ -154,6 +161,16 @@ impl<'budget> Walk<'budget> {
                         found.holds = self.held_by(expr)?;
                         self.place_fn_value(expr, position, found)?;
                     } else {
+                        // The task suspends inside its body, not the function that started it.
+                        let mut kept = OrderedSet::<EffectSource>::new_in(self.budget)?;
+                        for &source in &found.sources {
+                            self.budget.work(1)?;
+                            if source.entering != Entering::Suspend {
+                                kept.insert_in(self.budget, source)?;
+                            }
+                        }
+                        let all = std::mem::replace(&mut found.sources, kept);
+                        retire::finish(self.budget, all, Ok(()))?;
                         self.effects.absorb_in(self.budget, &found)?;
                         retire_effects(self.budget, found)?;
                     }
@@ -241,17 +258,17 @@ impl<'budget> Walk<'budget> {
             }
             ExprKind::Return(Some(value)) => pending.push_value(*value)?,
             ExprKind::Try(inner) => self.schedule_try(expr, position, *inner, pending)?,
-            ExprKind::Spawn(thunk) => self.schedule_spawn(*thunk, pending)?,
+            ExprKind::Spawn(thunk) => {
+                self.schedule_spawn(*thunk, SourceKind::Scope, self.scope_end(), pending)?;
+            }
             ExprKind::Supervise { policy, thunk } => {
-                self.schedule_spawn(*thunk, pending)?;
+                let at = Some(self.start(expr));
+                self.schedule_spawn(*thunk, SourceKind::Supervise, at, pending)?;
                 if let Some(policy) = policy {
                     pending.push_value(*policy)?;
                 }
             }
-            ExprKind::Scope { body } => {
-                let position = self.branch_position(expr, position)?;
-                pending.push(|| Step::Expr(*body, position))?;
-            }
+            ExprKind::Scope { body } => self.schedule_scope(expr, position, *body, pending)?,
             ExprKind::List(elements) | ExprKind::Tuple(elements) => {
                 pending.extend(
                     elements
@@ -385,6 +402,7 @@ impl<'budget> Walk<'budget> {
                 pending.push_value(*base)?;
             }
             ExprKind::Index { base, index } => {
+                self.note_allocation(target, &expression.kind)?;
                 if let Some(value) = value {
                     pending.push_value(value)?;
                 }
@@ -477,7 +495,7 @@ impl<'budget> Walk<'budget> {
                     let found = self.row_summary(&row)?;
                     self.effects.absorb_in(self.budget, &found)?;
                     let kind = SourceKind::Call(self.written_name(expr)?);
-                    self.note(&found.unplaced, kind, self.start(expr))?;
+                    self.note(&found.unplaced, found.suspends(), kind, self.start(expr))?;
                     retire_effects(self.budget, found)?;
                 } else {
                     self.effects.unknown = true;
@@ -741,10 +759,14 @@ impl<'budget> Walk<'budget> {
         pending: &mut Pending<'budget>,
     ) -> Result<(), CompilerError> {
         if let Some(tail) = block.tail {
+            self.effects.unknown |= self.ast.cut_short_in(self.budget, tail)?;
             let position = self.branch_position(expr, position)?;
             pending.push(|| Step::Expr(tail, position))?;
         }
         for (index, statement) in block.statements.iter().enumerate().rev() {
+            if let ast::StmtKind::Expr(value) = statement.kind {
+                self.effects.unknown |= self.ast.cut_short_in(self.budget, value)?;
+            }
             let index = u32::try_from(index).map_err(|_| self.budget.overflow_error())?;
             pending.push(|| Step::Stmt(Site::Stmt(expr, index), statement))?;
         }
@@ -792,16 +814,39 @@ impl<'budget> Walk<'budget> {
         pending.push_value(inner)
     }
 
+    fn schedule_scope(
+        &mut self,
+        expr: ExprId,
+        position: Position,
+        body: ExprId,
+        pending: &mut Pending<'budget>,
+    ) -> Result<(), CompilerError> {
+        let position = self.branch_position(expr, position)?;
+        let outer = self.waiting.replace(expr);
+        pending.push(|| Step::LeaveScope(outer))?;
+        pending.push(|| Step::Expr(body, position))
+    }
+
+    fn scope_end(&self) -> Option<u32> {
+        let scope = self.waiting?;
+        Some(self.ast.expr(scope).span.end.saturating_sub(1))
+    }
+
+    /// Starts `thunk`, whose end the function waits for at `until`.
     fn schedule_spawn(
         &mut self,
         thunk: ExprId,
+        kind: SourceKind,
+        until: Option<u32>,
         pending: &mut Pending<'budget>,
     ) -> Result<(), CompilerError> {
         self.budget.work(1)?;
-        // The enclosing scope's exit waits for this task.
         self.effects
             .facets
             .insert_in(self.budget, BehaviorFacet::Suspend)?;
+        if let Some(until) = until {
+            self.note_entering(Entering::Suspend, kind, until)?;
+        }
         let ExprKind::Closure { body, .. } = self.ast.expr(thunk).kind else {
             unreachable!("a spawn thunk is a closure")
         };
@@ -873,7 +918,7 @@ impl<'budget> Walk<'budget> {
             }
             _ => SourceKind::Call(name),
         };
-        self.note(&found.ground, kind, at)?;
+        self.note(&found.ground, found.suspends(), kind, at)?;
         self.budget.lookup(4)?;
         if let Some(resolution) = self.tables.call_resolutions.get(&expr)
             && let CallTarget::Fn(id) = resolution.target

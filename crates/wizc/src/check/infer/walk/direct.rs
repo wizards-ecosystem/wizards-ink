@@ -118,7 +118,9 @@ impl<'input> Walk<'input> {
         span: Span,
     ) -> CheckResult<()> {
         self.next(move |checker, walk| {
-            if !checker.call_type_args(expr)?.is_empty() {
+            if !checker.call_type_args(expr)?.is_empty()
+                && !matches!(checker.shallow(&callee)?, Ty::Error)
+            {
                 checker.error("type-application-value", span, "explicit type arguments apply to a directly resolved generic callable, not a stored function value")?;
             }
             let callee = if checker.hole_open(&callee)? {
@@ -188,7 +190,7 @@ impl<'input> Walk<'input> {
                 if checker.const_mode {
                     self.result(checker.const_call_error(span)?)?;
                 } else if !checker.world.fn_info(id).params.is_empty()
-                    && checker.shares_name_with_prelude(&name)?
+                    && checker.shares_name_with_prelude(&name, id)?
                 {
                     self.overload(expr, name, args, span, expected)?;
                 } else {

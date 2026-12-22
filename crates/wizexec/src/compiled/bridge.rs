@@ -74,6 +74,9 @@ unsafe fn invoke(
                 host.builtin(kind, &mut args, &[], module, span)
             }));
         };
+        if let Reply::Failed(error) = scheduler::switch(context, Request::Poll) {
+            return Err(error);
+        }
         let pending = start::access(context, |_, services, driver| {
             let host: &mut dyn Host = &mut services.bind(driver);
             host.driver().observation_site(Some(SourceSite {

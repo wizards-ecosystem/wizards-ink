@@ -943,7 +943,15 @@ pub(super) fn check_fn_body(input: BodyInput<'_>, fn_id: FnId) -> CheckResult<Mo
         if let Some(default) = param.default {
             checker.push_body(default, checker.copy_ty(&param.ty)?, false)?;
             checker.const_mode = true;
-            checker.infer_expr(default, Some(&param.ty))?;
+            let flows = checker.flows.len();
+            let given = checker.infer_expr(default, Some(&param.ty))?;
+            // A call that leaves the parameter out reads this row in another body.
+            let result = if checker.has_open_row(&given)? {
+                checker.settle_constant_rows(flows)
+            } else {
+                Ok(())
+            };
+            retire::finish(budget, given, result)?;
             checker.const_mode = false;
             checker.pop_body()?;
         }
@@ -998,7 +1006,7 @@ pub(super) fn check_const_body(
     checker.const_mode = true;
     let ty = checker.infer_expr(value, annotation.as_ref())?;
     checker.const_mode = false;
-    checker.settle_constant_rows()?;
+    checker.settle_constant_rows(0)?;
     // A constant has the type it is declared with, whose rows may be wider than its value's.
     let resolved = checker.resolve_settled_prepaid(annotation.as_ref().unwrap_or(&ty))?;
     checker.pop_body()?;

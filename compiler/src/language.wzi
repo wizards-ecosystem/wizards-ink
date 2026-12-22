@@ -397,6 +397,7 @@ fn shell(entries: List<Entry>, found: inout World) -> Result<(Int, Syntax), Stri
         return Err(refuse("only an opaque type keeps traits outside its module"))
     }
     let affine = try flag(entries, "affine")
+    found.owned_docs.push(try text(entries, "docs"))
     let def = world.add_def(
         &found,
         Def(

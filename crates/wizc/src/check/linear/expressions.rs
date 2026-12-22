@@ -43,10 +43,11 @@ impl<'budget> Walk<'budget> {
             ExprKind::Field { base, .. } => self.start_field(expr, *base, span, as_place, work)?,
             ExprKind::MethodCall {
                 base,
+                name,
                 args,
                 optional,
                 ..
-            } => self.start_method_call(expr, *base, args, *optional, work)?,
+            } => self.start_method_call(expr, *base, name.span, args, *optional, work)?,
             ExprKind::Call { callee, args, .. } => {
                 self.start_call(expr, *callee, args, work)?;
             }
@@ -190,6 +191,7 @@ impl<'budget> Walk<'budget> {
         &mut self,
         expr: ExprId,
         base: ExprId,
+        name: Span,
         args: &'budget [ast::Arg],
         optional: bool,
         work: &mut Work<'budget>,
@@ -202,7 +204,10 @@ impl<'budget> Walk<'budget> {
             optional,
         })?;
         let usage = match self.receiver_passing(expr)? {
-            ReceiverPassing::CallableField => self.callable_receiver_use(base)?,
+            ReceiverPassing::CallableField => {
+                self.read_callable_field(expr, base, name, optional)?;
+                self.callable_receiver_use(base)?
+            }
             ReceiverPassing::Inout => {
                 if self.receiver_mutates(expr)? {
                     self.check_mutation(base)?;
@@ -219,6 +224,36 @@ impl<'budget> Walk<'budget> {
         };
         work.push(|| Frame::Expr(base, usage))?;
         Ok(())
+    }
+
+    fn read_callable_field(
+        &mut self,
+        expr: ExprId,
+        base: ExprId,
+        name: Span,
+        optional: bool,
+    ) -> Result<()> {
+        let mut whole = optional;
+        let mut target = base;
+        let (root, mut path) = loop {
+            if let Some(found) = self.place(target)? {
+                break found;
+            }
+            target = match self.expr_kind(target)? {
+                ExprKind::Field { base, .. } | ExprKind::Index { base, .. } => *base,
+                _ => return Ok(()),
+            };
+            whole = true;
+        };
+        if let PlaceRoot::Local(slot) = root {
+            self.budget.lookup(4)?;
+            if !whole && let Some(field) = self.tables.field_resolutions.get(&expr) {
+                path.push(self.budget, *field)?;
+            }
+            let callee = Span::new(self.expr_span(expr)?.start, name.end);
+            self.read_path(slot, path.as_slice(), callee)?;
+        }
+        path.finish(self.budget)
     }
 
     fn callable_receiver_use(&self, mut receiver: ExprId) -> Result<Use> {

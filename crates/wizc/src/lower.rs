@@ -262,7 +262,17 @@ impl<'source, 'meter, 'db> Lowerer<'source, 'meter, 'db> {
     }
 
     fn type_child(&self, node: NodeId) -> Result<Option<NodeId>, CompilerError> {
-        self.first_node(node, is_type_kind)
+        // What stands before the `:` is no type, though a missing name or pattern there is an error tree.
+        let at = self
+            .token_of(node, T::Colon)?
+            .map_or(0, |token| token.span.end);
+        let mut children = self.children(node)?;
+        while let Some(child) = children.next_node()? {
+            if is_type_kind(self.kind(child)?) && self.span(child)?.start >= at {
+                return Ok(Some(child));
+            }
+        }
+        Ok(None)
     }
 
     fn pat_child(&self, node: NodeId) -> Result<Option<NodeId>, CompilerError> {
@@ -278,17 +288,15 @@ impl<'source, 'meter, 'db> Lowerer<'source, 'meter, 'db> {
         fallback: Span,
     ) -> Result<ExprId, CompilerError> {
         match node {
-            Some(node) => self.lower_expr(node),
+            Some(node) => Ok(self.walk_node(walk::Role::Expr, node, fallback)?.expr()),
             None => self.missing_expr(fallback),
         }
     }
 
-    fn lower_expr(&mut self, node: NodeId) -> Result<ExprId, CompilerError> {
-        Ok(self.walk_node(walk::Role::Expr, node)?.expr())
-    }
-
     fn string_parts(&mut self, node: NodeId) -> Result<Vec<StrPart>, CompilerError> {
-        Ok(self.walk_node(walk::Role::StringParts, node)?.parts())
+        Ok(self
+            .walk_node(walk::Role::StringParts, node, self.span(node)?)?
+            .parts())
     }
 
     fn multiline_string_indent(&self, node: NodeId) -> Result<Option<String>, CompilerError> {

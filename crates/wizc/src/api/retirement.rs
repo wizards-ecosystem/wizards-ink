@@ -546,7 +546,9 @@ fn retire_effect_source(
     source: &super::EffectSourceFact,
 ) -> Result<(), CompilerError> {
     retire_aggregate_owner(budget)?;
-    retire_text(budget, &source.effect)?;
+    let (super::EnteringFact::Effect(name) | super::EnteringFact::Behavior(name)) =
+        &source.entering;
+    retire_text(budget, name)?;
     if let Some(name) = &source.name {
         retire_text(budget, name)?;
     }

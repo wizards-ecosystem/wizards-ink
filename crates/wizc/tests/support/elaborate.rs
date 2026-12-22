@@ -1189,6 +1189,7 @@ impl<'checked> Elaborator<'checked> {
             _ => None,
         });
         let site = self.site(info.module, info.span);
+        let end = self.site(info.module, self.ast(info.module).expr(info.body).span);
         self.reserve(
             instance,
             Code {
@@ -1197,6 +1198,7 @@ impl<'checked> Elaborator<'checked> {
                 slots,
                 body: None,
                 site,
+                end,
                 retiring,
                 entry: Vec::new(),
             },
@@ -1296,10 +1298,11 @@ impl<'checked> Elaborator<'checked> {
         }
         let inner = self.expr(&mut scope, *body)?;
         let site = self.site(module, ast.expr(expr).span);
+        let end = self.site(module, ast.expr(*body).span);
         let body_term = if prologue.is_empty() {
             inner
         } else {
-            term(Term::Block(prologue, inner, site))
+            term(Term::Block(prologue, inner, end))
         };
         Ok(Code {
             name: Rc::from("fn(..)"),
@@ -1307,6 +1310,7 @@ impl<'checked> Elaborator<'checked> {
             slots: scope.next_slot,
             body: Some(body_term),
             site,
+            end,
             retiring: None,
             entry,
         })
@@ -1531,14 +1535,14 @@ impl<'checked> Elaborator<'checked> {
                 );
                 panic_with(term(Term::Value(Value::str(&text))), site)
             }
-            ExprKind::Break => term(Term::Break),
-            ExprKind::Continue => term(Term::Continue),
+            ExprKind::Break => term(Term::Break(site)),
+            ExprKind::Continue => term(Term::Continue(site)),
             ExprKind::Return(value) => {
                 let value = match value {
                     Some(value) => self.operand(body, *value)?,
                     None => unit(),
                 };
-                term(Term::Return(value))
+                term(Term::Return(value, site))
             }
             ExprKind::Int(value) => {
                 self.fire(Rule::GValue);
@@ -1735,12 +1739,12 @@ impl<'checked> Elaborator<'checked> {
                         Some(guard) => Some(self.operand(body, guard)?),
                         None => None,
                     };
-                    let arm_site = self.site(body.module, ast.pat(arm.pat).span);
                     elaborated.push(Arm {
                         pat,
                         guard,
                         body: self.expr(body, arm.body)?,
-                        site: arm_site,
+                        site: self.site(body.module, ast.pat(arm.pat).span),
+                        end: self.site(body.module, ast.expr(arm.body).span),
                     });
                 }
                 term(Term::Match(scrutinee, elaborated))
@@ -1863,12 +1867,14 @@ impl<'checked> Elaborator<'checked> {
                     guard: None,
                     body: some(value),
                     site,
+                    end: site,
                 },
                 Arm {
                     pat: Pat::Ctor(data, 1, Vec::new()),
                     guard: None,
                     body: none,
                     site,
+                    end: site,
                 },
             ],
         )))
@@ -1955,7 +1961,8 @@ impl<'checked> Elaborator<'checked> {
             NameRes::Const(constant) => {
                 let index = self.constant(constant)?;
                 body.constants.push(index);
-                term(Term::Const(index))
+                let site = self.site(body.module, body.ast.expr(id).span);
+                term(Term::Inline(term(Term::Const(index)), site))
             }
             NameRes::Fn(function) => {
                 let info = self.world.fn_info(function);
@@ -2086,6 +2093,7 @@ impl<'checked> Elaborator<'checked> {
                 slots: arity as u32,
                 body: Some(term(body(values))),
                 site,
+                end: site,
                 retiring: None,
                 entry: Vec::new(),
             },
@@ -2343,7 +2351,6 @@ impl<'checked> Elaborator<'checked> {
                     path: Vec::new(),
                 };
                 let taken = self.read_or_move(body, id, payload);
-                let arm_site = self.site(body.module, body.ast.expr(lhs).span);
                 term(Term::Match(
                     left,
                     vec![
@@ -2351,13 +2358,15 @@ impl<'checked> Elaborator<'checked> {
                             pat: Pat::Ctor(option, 0, vec![Pat::temporary(slot)]),
                             guard: None,
                             body: taken,
-                            site: arm_site,
+                            site,
+                            end: site,
                         },
                         Arm {
                             pat: Pat::Ctor(option, 1, Vec::new()),
                             guard: None,
                             body: right,
-                            site: arm_site,
+                            site,
+                            end: site,
                         },
                     ],
                 ))
@@ -2552,17 +2561,17 @@ impl<'checked> Elaborator<'checked> {
                         }
                         let pat = self.pattern(body, *pat)?;
                         let inner = self.expr(body, *inner)?;
-                        Term::Loop(Loop::Iterate(pat, iterable), inner)
+                        Term::Loop(Loop::Iterate(pat, iterable), inner, site)
                     }
                     ast::LoopKind::While {
                         condition,
                         body: inner,
                     } => {
                         let condition = self.operand(body, *condition)?;
-                        Term::Loop(Loop::Pretest(condition), self.expr(body, *inner)?)
+                        Term::Loop(Loop::Pretest(condition), self.expr(body, *inner)?, site)
                     }
                     ast::LoopKind::Infinite { body: inner } => {
-                        Term::Loop(Loop::Infinite, self.expr(body, *inner)?)
+                        Term::Loop(Loop::Infinite, self.expr(body, *inner)?, site)
                     }
                 };
                 into.push(Stmt::Evaluate(term(looped), site));
@@ -2820,12 +2829,17 @@ impl<'checked> Elaborator<'checked> {
                     guard: None,
                     body: value,
                     site,
+                    end: site,
                 },
                 Arm {
                     pat: Pat::Ctor(data, 1, vec![Pat::temporary(err)]),
                     guard: None,
-                    body: term(Term::Return(term(Term::Ctor(data, 1, vec![(0, error)])))),
+                    body: term(Term::Return(
+                        term(Term::Ctor(data, 1, vec![(0, error)])),
+                        site,
+                    )),
                     site,
+                    end: site,
                 },
             ],
         )))
@@ -2938,6 +2952,7 @@ impl<'checked> Elaborator<'checked> {
                 ArgSource::Default(default) => {
                     self.fire(Rule::ESugar);
                     let value = self.default(body, &defaults, *default)?;
+                    let value = term(Term::Inline(value, site));
                     elaborated.push(Arg {
                         param: *param,
                         kind: match mode {

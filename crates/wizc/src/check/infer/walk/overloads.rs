@@ -343,17 +343,13 @@ impl<'input> Walk<'input> {
                     }
                     [] => {
                         walk.commit(checker, scope)?;
-                        reject_named_overload(checker, &first_ty, &name, span)?;
+                        reject_overload(checker, &first_ty, &name, span)?;
                         walk.result(materialize::error_type(checker.budget)?)?;
                         walk.ignored_arguments(calls::without_arg(checker.budget, args, first)?)?;
                     }
                     _ => {
                         walk.commit(checker, scope)?;
-                        checker.error(
-                            "ambiguous-call",
-                            span,
-                            format_args!("`{name}` matches more than one function in that module"),
-                        )?;
+                        reject_several(checker, &first_ty, &name, span)?;
                         walk.result(materialize::error_type(checker.budget)?)?;
                         walk.ignored_arguments(calls::without_arg(checker.budget, args, first)?)?;
                     }
@@ -442,14 +438,7 @@ impl<'input> Walk<'input> {
         }
         match selected {
             UfcsSelection::None => {
-                let shown = checker.show(first_ty)?;
-                shown.retire_in(checker.budget, |shown| {
-                    checker.error(
-                        "no-overload",
-                        span,
-                        format_args!("`{}` does not accept {shown}", state.name),
-                    )
-                })?;
+                reject_overload(checker, first_ty, &state.name, span)?;
                 self.overload_error_arguments(&state, None)?;
             }
             UfcsSelection::Builtin(id) => {
@@ -486,22 +475,12 @@ impl<'input> Walk<'input> {
         unresolved: bool,
     ) -> CheckResult<()> {
         let span = state.call.span;
-        let shown = checker.show(first_ty)?;
-        shown.retire_in(checker.budget, |shown| {
-            if unresolved {
-                let message = checker.unresolved_call(UnresolvedCall::Function(&state.name))?;
-                checker.error("cannot-infer", span, message)
-            } else {
-                checker.error(
-                    "ambiguous-call",
-                    span,
-                    format_args!(
-                        "`{}` is several functions here, and more than one takes {} first",
-                        state.name, shown
-                    ),
-                )
-            }
-        })?;
+        if unresolved {
+            let message = checker.unresolved_call(UnresolvedCall::Function(&state.name))?;
+            checker.error("cannot-infer", span, message)?;
+        } else {
+            reject_several(checker, first_ty, &state.name, span)?;
+        }
         self.overload_error_arguments(state, None)
     }
 
@@ -699,7 +678,25 @@ fn reject_named_overload_without_first(
     )
 }
 
-fn reject_named_overload(
+fn reject_several(
+    checker: &mut Checker<'_>,
+    first_ty: &Ty,
+    name: &str,
+    span: Span,
+) -> CheckResult<()> {
+    let shown = checker.show(first_ty)?;
+    shown.retire_in(checker.budget, |shown| {
+        checker.error(
+            "ambiguous-call",
+            span,
+            format_args!(
+                "`{name}` is several functions here, and more than one takes {shown} first"
+            ),
+        )
+    })
+}
+
+fn reject_overload(
     checker: &mut Checker<'_>,
     first_ty: &Ty,
     name: &str,
@@ -710,7 +707,7 @@ fn reject_named_overload(
         checker.error(
             "no-overload",
             span,
-            format_args!("no `{name}` in that module takes {shown} first"),
+            format_args!("`{name}` does not accept {shown}"),
         )
     })
 }

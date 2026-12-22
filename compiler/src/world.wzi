@@ -259,6 +259,8 @@ pub struct World {
     prelude: Int
     /// The compiler-owned types every module names bare, by name.
     owned: Map<String, Int>
+    /// What the language source says of each compiler-owned type, by its place in `defs`.
+    owned_docs: List<String>
     built_in_types: BuiltinTypes
     lang: Lang
     /// The program's entry, once the entry pass finds it.
@@ -435,6 +437,7 @@ pub fn new() -> World {
         hosts: 0,
         prelude: -1,
         owned: Map<String, Int>(),
+        owned_docs: [],
         built_in_types: BuiltinTypes(
             scalars: Map<String, String>(),
             containers: Map<String, List<Trait?>>(),

@@ -48,7 +48,12 @@ pub unsafe extern "C" fn wizzy_scope(
             Reply::Ready => abi::RETURNED,
             Reply::Failed(error) => start::deliver(context, error),
             Reply::Retired(handles, error) => {
-                let status = error.map_or(abi::RETURNED, |error| start::deliver(context, error));
+                let mut status =
+                    error.map_or(abi::RETURNED, |error| start::deliver(context, error));
+                if status == abi::UNWINDING && matches!(action, ScopeAction::Unwind) {
+                    start::wizzy_suppress(context);
+                    status = abi::RETURNED;
+                }
                 retire(context, handles, status)
             }
             _ => unreachable!("a scope returns only retired handles"),

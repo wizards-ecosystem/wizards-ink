@@ -262,10 +262,20 @@ impl From<Stuck> for Stop {
 /// `[G-SIGNAL]`, for the signals the sequential fragment raises.
 #[derive(Debug)]
 enum Signal {
-    Return(Value),
-    Break,
-    Continue,
+    Return(Value, Site),
+    Break(Site),
+    Continue(Site),
     Fail(Box<Failure>),
+}
+
+impl Signal {
+    /// Where a `close` it calls on its way out is called.
+    fn site(&self) -> Site {
+        match self {
+            Self::Return(_, site) | Self::Break(site) | Self::Continue(site) => *site,
+            Self::Fail(failure) => failure.left,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -274,6 +284,8 @@ pub(crate) struct Failure {
     pub(crate) message: String,
     pub(crate) site: Site,
     pub(crate) stack: Vec<(Rc<str>, Site)>,
+    /// The operation the frame it is unwinding left, which is where a `close` that frame calls is called.
+    left: Site,
     pub(crate) suppressed: Vec<Self>,
 }
 
@@ -537,7 +549,7 @@ enum Frame {
     },
     Args(Args),
     Return(Return),
-    ReturnValue,
+    ReturnValue(Site),
     IterStart(T),
     Iterate(T, Iter),
     WhileCond(T),
@@ -549,6 +561,7 @@ enum Frame {
         dep: usize,
     },
     ConstInit(u32),
+    Inline(Site),
     /// A spawned task's root: its result is delivered to its handle here.
     TaskRoot,
     Spawn(Site),
@@ -578,7 +591,8 @@ struct Regs {
     stack: Vec<(Rc<str>, Site)>,
     calls: u32,
     fuel: u32,
-    due: bool,
+    /// Where the task gave up its slice.
+    due: Option<Site>,
 }
 
 struct Machine<'program> {
@@ -594,8 +608,8 @@ struct Machine<'program> {
     stack: Vec<(Rc<str>, Site)>,
     calls: u32,
     fuel: u32,
-    /// The fuel reached zero: the task is descheduled at its next step.
-    due: bool,
+    /// Where the fuel reached zero: the task is descheduled there at its next step.
+    due: Option<Site>,
     tasks: Vec<Option<Task>>,
     current: Option<u32>,
     ready: VecDeque<u32>,
@@ -650,7 +664,7 @@ impl<'program> Machine<'program> {
             stack: Vec::new(),
             calls: 0,
             fuel: SLICE,
-            due: false,
+            due: None,
             tasks: vec![Some(Task::root())],
             current: Some(0),
             ready: VecDeque::new(),
@@ -758,15 +772,14 @@ impl<'program> Machine<'program> {
         if self.current.is_none() {
             return self.schedule();
         }
-        if self.due {
-            self.due = false;
+        if let Some(site) = self.due.take() {
             self.fuel = SLICE;
             let atomic = self
                 .frames
                 .iter()
                 .any(|frame| matches!(frame, Frame::Constant { .. } | Frame::ConstInit(_)));
             if !atomic && self.dirty.is_empty() {
-                self.yield_now();
+                self.yield_now(site);
                 return Ok(());
             }
         }
@@ -784,17 +797,17 @@ impl<'program> Machine<'program> {
         Ok(())
     }
 
-    /// `[R-SCHEDULE]`: one unit of fuel; at zero the task is descheduled at its next step.
-    fn tick(&mut self) {
+    /// `[R-SCHEDULE]`: one unit of fuel; at zero the task is descheduled at its next step, standing at `site`.
+    fn tick(&mut self, site: Site) {
         self.fuel -= 1;
         if self.fuel == 0 {
-            self.due = true;
+            self.due = Some(site);
         }
     }
 
     /// A loop back-edge: one unit of fuel, and level-triggered cancellation is checked.
-    fn back_edge(&mut self, site: Site) -> Option<Box<Failure>> {
-        self.tick();
+    fn back_edge(&mut self, site: Site) -> Option<tasks::Delivery> {
+        self.tick(site);
         self.checkpoint(site)
     }
 
@@ -804,6 +817,7 @@ impl<'program> Machine<'program> {
             kind,
             message: crate::prim::redacted(&self.remembered, message),
             site,
+            left: site,
             stack: self.stack.clone(),
             suppressed: Vec::new(),
         }
@@ -1018,19 +1032,19 @@ impl<'program> Machine<'program> {
                     awaiting: Awaiting::Callee,
                 })?;
             }
-            Term::Return(value) => {
-                self.context(Frame::ReturnValue);
+            Term::Return(value, site) => {
+                self.context(Frame::ReturnValue(*site));
                 self.control = Control::Eval(Rc::clone(value));
             }
-            Term::Break => {
+            Term::Break(site) => {
                 self.fire(Rule::RControl);
-                self.control = Control::Signal(Signal::Break);
+                self.control = Control::Signal(Signal::Break(*site));
             }
-            Term::Continue => {
+            Term::Continue(site) => {
                 self.fire(Rule::RControl);
-                self.control = Control::Signal(Signal::Continue);
+                self.control = Control::Signal(Signal::Continue(*site));
             }
-            Term::Loop(kind, body) => {
+            Term::Loop(kind, body, _) => {
                 self.fire(Rule::RControl);
                 match kind {
                     Loop::Iterate(_, iterable) => {
@@ -1048,6 +1062,10 @@ impl<'program> Machine<'program> {
                 }
             }
             Term::Const(id) => self.force(*id)?,
+            Term::Inline(body, site) => {
+                self.frames.push(Frame::Inline(*site));
+                self.control = Control::Eval(Rc::clone(body));
+            }
             Term::Spawn(thunk, site) => {
                 self.context(Frame::Spawn(*site));
                 self.control = Control::Eval(Rc::clone(thunk));
@@ -1133,7 +1151,7 @@ impl<'program> Machine<'program> {
                     && let Some(Pending::Value(value)) = pending
                 {
                     if root {
-                        self.root_returned(value);
+                        self.finish_value(&value);
                     } else {
                         self.finish_task(value);
                     }
@@ -1345,9 +1363,10 @@ impl<'program> Machine<'program> {
                 self.next_argument(args)?;
             }
             Frame::Return(ret) => self.returned(ret, value)?,
-            Frame::ReturnValue => {
+            Frame::Inline(_) => self.control = Control::Value(value),
+            Frame::ReturnValue(site) => {
                 self.fire(Rule::RControl);
-                self.control = Control::Signal(Signal::Return(value));
+                self.control = Control::Signal(Signal::Return(value, site));
             }
             Frame::IterStart(term) => {
                 let iter = match value {
@@ -1410,9 +1429,10 @@ impl<'program> Machine<'program> {
                 self.pass(&term, iter)?;
             }
             Frame::Iterate(term, iter) => {
-                if let Some(failure) = self.back_edge(loop_site(&term)) {
+                let site = loop_site(&term);
+                if let Some(delivery) = self.back_edge(site) {
                     self.frames.push(Frame::Iterate(term, iter));
-                    self.raise(failure);
+                    self.stop(delivery, Vec::new(), site);
                     return Ok(());
                 }
                 self.pass(&term, iter)?;
@@ -1423,7 +1443,7 @@ impl<'program> Machine<'program> {
                 };
                 self.fire(Rule::RControl);
                 if holds {
-                    let Term::Loop(_, body) = &*term else {
+                    let Term::Loop(_, body, _) = &*term else {
                         unreachable!("a loop frame holds its loop")
                     };
                     let body = Rc::clone(body);
@@ -1434,12 +1454,13 @@ impl<'program> Machine<'program> {
                 }
             }
             Frame::WhileBody(term) => {
-                if let Some(failure) = self.back_edge(loop_site(&term)) {
-                    self.raise(failure);
+                let site = loop_site(&term);
+                if let Some(delivery) = self.back_edge(site) {
+                    self.stop(delivery, Vec::new(), site);
                     return Ok(());
                 }
                 self.fire(Rule::RControl);
-                let Term::Loop(Loop::Pretest(condition), _) = &*term else {
+                let Term::Loop(Loop::Pretest(condition), ..) = &*term else {
                     unreachable!("a loop frame holds its loop")
                 };
                 let condition = Rc::clone(condition);
@@ -1447,12 +1468,13 @@ impl<'program> Machine<'program> {
                 self.control = Control::Eval(condition);
             }
             Frame::Forever(term) => {
-                if let Some(failure) = self.back_edge(loop_site(&term)) {
-                    self.raise(failure);
+                let site = loop_site(&term);
+                if let Some(delivery) = self.back_edge(site) {
+                    self.stop(delivery, Vec::new(), site);
                     return Ok(());
                 }
                 self.fire(Rule::RControl);
-                let Term::Loop(_, body) = &*term else {
+                let Term::Loop(_, body, _) = &*term else {
                     unreachable!("a loop frame holds its loop")
                 };
                 let body = Rc::clone(body);
@@ -1472,7 +1494,7 @@ impl<'program> Machine<'program> {
         Ok(())
     }
 
-    fn propagate(&mut self, signal: Signal) -> Stepped {
+    fn propagate(&mut self, mut signal: Signal) -> Stepped {
         let Some(frame) = self.frames.pop() else {
             return Err(self.no_rule(Rule::RUnwind, "a signal with no context"));
         };
@@ -1500,37 +1522,33 @@ impl<'program> Machine<'program> {
             }
             Frame::Scope(scope) => self.leave_scope(&scope, Pending::Signal(signal))?,
             Frame::Return(ret) => match signal {
-                Signal::Return(value) => self.returned(ret, value)?,
+                Signal::Return(value, _) => self.returned(ret, value)?,
                 Signal::Fail(failure) => self.failed(ret, failure),
-                Signal::Break | Signal::Continue => {
+                Signal::Break(_) | Signal::Continue(_) => {
                     return Err(self.no_rule(Rule::RCall, "a break that leaves its function"));
                 }
             },
             frame @ (Frame::WhileBody(_) | Frame::Forever(_)) => match signal {
-                Signal::Break => {
+                Signal::Break(_) => {
                     self.fire(Rule::RControl);
                     self.control = Control::Value(Value::unit());
                 }
-                Signal::Continue => {
+                Signal::Continue(_) => {
                     self.frames.push(frame);
                     self.control = Control::Value(Value::unit());
                 }
                 signal => self.control = Control::Signal(signal),
             },
             Frame::Iterate(term, iter) => match signal {
-                Signal::Break => {
+                Signal::Break(site) => {
                     self.fire(Rule::RControl);
-                    let site = loop_site(&term);
                     self.unwind_values(remainder(iter), site, Pending::Value(Value::unit()));
                 }
-                Signal::Continue => {
+                Signal::Continue(_) => {
                     self.frames.push(Frame::Iterate(term, iter));
                     self.control = Control::Value(Value::unit());
                 }
-                signal => {
-                    let site = loop_site(&term);
-                    self.unwind_values(remainder(iter), site, Pending::Signal(signal));
-                }
+                signal => self.unwind_held(remainder(iter), signal),
             },
             Frame::Clean(clean) => self.entry_failed(clean, signal)?,
             Frame::ConstInit(id) => {
@@ -1539,6 +1557,12 @@ impl<'program> Machine<'program> {
                 self.constant_failed(id, signal);
             }
             Frame::Constant { id, .. } => self.constant_failed(id, signal),
+            Frame::Inline(site) => {
+                if let Signal::Fail(failure) = &mut signal {
+                    failure.left = site;
+                }
+                self.control = Control::Signal(signal);
+            }
             Frame::Seq { done, .. } => self.unwind_held(done, signal),
             Frame::BinaryRight(_, held) | Frame::RangeEnd(_, held) => {
                 self.unwind_held(vec![held], signal);
@@ -1578,14 +1602,13 @@ impl<'program> Machine<'program> {
             | Frame::Spawn(_)
             | Frame::SupervisePolicy(_)
             | Frame::SuperviseThunk(..)
-            | Frame::ReturnValue => self.control = Control::Signal(signal),
+            | Frame::ReturnValue(_) => self.control = Control::Signal(signal),
         }
         Ok(())
     }
 
     fn unwind_held(&mut self, held: Vec<Value>, signal: Signal) {
-        let site = self.stack.last().map_or(Site(0), |(_, site)| *site);
-        self.unwind_values(held, site, Pending::Signal(signal));
+        self.unwind_values(held, signal.site(), Pending::Signal(signal));
     }
 
     /// The owners a frame holds, newest first, under `[R-UNWIND]` for a failure and `[R-CLEAN]` otherwise.
@@ -1604,6 +1627,10 @@ impl<'program> Machine<'program> {
     }
 
     fn run_plan(&mut self, plan: Vec<Entry>, site: Site, pending: Pending) {
+        let site = match &pending {
+            Pending::Signal(signal) => signal.site(),
+            Pending::Value(_) | Pending::Eval(_) => site,
+        };
         let mode = match pending {
             Pending::Signal(Signal::Fail(failure)) => CleanMode::Unwind(failure),
             pending => CleanMode::Normal(pending),
@@ -1698,12 +1725,14 @@ impl<'program> Machine<'program> {
         self.fire(Rule::RUnwind);
         clean.mode = match clean.mode {
             CleanMode::Unwind(mut primary) => {
-                primary.suppressed.push(*failure);
+                primary.suppress(*failure);
                 CleanMode::Unwind(primary)
             }
             CleanMode::Normal(pending) => {
                 let carried = match pending {
-                    Pending::Value(value) | Pending::Signal(Signal::Return(value)) => Some(value),
+                    Pending::Value(value) | Pending::Signal(Signal::Return(value, _)) => {
+                        Some(value)
+                    }
                     Pending::Eval(_) | Pending::Signal(_) => None,
                 };
                 if let Some(value) = carried {
@@ -2082,10 +2111,10 @@ impl<'program> Machine<'program> {
             _ => unreachable!("arguments belong to a call"),
         };
         if matches!(&*term, Term::Call(..))
-            && let Some(failure) = self.checkpoint(site)
+            && let Some(delivery) = self.checkpoint(site)
         {
             self.frames.push(Frame::Args(args));
-            self.raise(failure);
+            self.stop(delivery, Vec::new(), site);
             return Ok(());
         }
         let invalid = args.got.iter().find_map(|(_, got)| match got {
@@ -2195,6 +2224,7 @@ impl<'program> Machine<'program> {
             None
         };
         let target = &self.program.code[code as usize];
+        let entry = target.site;
         let base = self.store.len();
         self.store.resize(base + target.slots as usize, Slot::Empty);
         let mut declared = Vec::new();
@@ -2218,7 +2248,7 @@ impl<'program> Machine<'program> {
         }));
         self.frames.push(Frame::Scope(Scope {
             declared,
-            site: target.site,
+            site: target.end,
             kind: ScopeKind::Entry {
                 inout,
                 retiring: target.retiring.filter(|_| admitted),
@@ -2229,14 +2259,15 @@ impl<'program> Machine<'program> {
             if !exempt {
                 self.calls += 1;
             }
-            self.tick();
+            self.tick(entry);
             self.control = Control::Eval(body);
         } else {
             let kind = Kind::Limit {
                 limit: self.input.limit,
                 attempted: u64::from(self.calls) + 1,
             };
-            let failure = Box::new(self.failure(kind, String::new(), site));
+            let mut failure = Box::new(self.failure(kind, String::new(), site));
+            failure.left = entry;
             self.raise(failure);
         }
         Ok(())
@@ -2277,13 +2308,14 @@ impl<'program> Machine<'program> {
     }
 
     /// `[R-CALL]` step 6: nothing is written back; the callee's own cleanup has already run.
-    fn failed(&mut self, ret: Return, failure: Box<Failure>) {
+    fn failed(&mut self, ret: Return, mut failure: Box<Failure>) {
         let act = self.acts.pop().expect("a callee's activation");
         self.store.truncate(act.base);
         if ret.permit {
             self.calls -= 1;
         }
         let site = self.leave_frame(ret.root);
+        failure.left = site;
         self.fire(Rule::RCall);
         self.unwind_values(ret.temps, site, Pending::Signal(Signal::Fail(failure)));
     }
@@ -2499,7 +2531,7 @@ impl<'program> Machine<'program> {
         }
         self.frames.push(Frame::Scope(Scope {
             declared,
-            site: arm.site,
+            site: arm.end,
             kind: ScopeKind::Body,
         }));
         self.drop_parts(matched.drops, arm.site, Pending::Eval(Rc::clone(&arm.body)));
@@ -2598,10 +2630,12 @@ impl<'program> Machine<'program> {
             );
             return Ok(());
         };
-        let Term::Loop(Loop::Iterate(pat, _), body) = &**term else {
+        let Term::Loop(Loop::Iterate(pat, _), body, _) = &**term else {
             unreachable!("an iteration frame holds its loop")
         };
-        let site = loop_site(term);
+        let Term::Block(_, _, site) = **body else {
+            unreachable!("a loop's body is a block")
+        };
         let body = Rc::clone(body);
         self.frames.push(Frame::Iterate(Rc::clone(term), iter));
         self.frames.push(Frame::Scope(Scope {
@@ -2659,18 +2693,7 @@ impl<'program> Machine<'program> {
         self.control = Control::Signal(signal);
     }
 
-    /// `[R-MAIN]` for a root value: `Err(e)` is code 1 with `Show(e)`, anything else code 0. A cancelled
-    /// root that reaches its last return before a checkpoint receives the cancellation there.
-    fn root_returned(&mut self, value: Value) {
-        if let Some(failure) = self.cancelled_at_return() {
-            self.frames.push(Frame::Main);
-            self.raised(&failure);
-            self.unwind_held(vec![value], Signal::Fail(failure));
-            return;
-        }
-        self.finish_value(&value);
-    }
-
+    /// `[R-MAIN]` for a root value: `Err(e)` is code 1 with `Show(e)`, anything else code 0.
     fn finish_value(&mut self, value: &Value) {
         self.fire(Rule::RMain);
         let error = match value {
@@ -2738,7 +2761,7 @@ fn registers_tags(control: &Control, frames: &[Frame], store: &[Slot], found: &m
             tags(value, found);
         }
     }
-    if let Control::Value(value) | Control::Signal(Signal::Return(value)) = control {
+    if let Control::Value(value) | Control::Signal(Signal::Return(value, _)) = control {
         tags(value, found);
     }
     for frame in frames {
@@ -2787,7 +2810,7 @@ fn plan_of(value: Value, plan: &mut Vec<Entry>) {
 }
 
 fn pending_tags(pending: &Pending, found: &mut Vec<Tag>) {
-    if let Pending::Value(value) | Pending::Signal(Signal::Return(value)) = pending {
+    if let Pending::Value(value) | Pending::Signal(Signal::Return(value, _)) = pending {
         tags(value, found);
     }
 }
@@ -2954,11 +2977,8 @@ fn matches(pat: &Pat, value: &Value, matched: &mut Matched) -> bool {
 
 fn loop_site(term: &T) -> Site {
     match &**term {
-        Term::Loop(_, body) => match &**body {
-            Term::Block(_, _, site) => *site,
-            _ => Site(0),
-        },
-        _ => Site(0),
+        Term::Loop(_, _, site) => *site,
+        _ => unreachable!("a loop frame holds its loop"),
     }
 }
 

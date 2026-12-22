@@ -1,0 +1,25 @@
+fn countdown(ticks: Channel<Int>, from: Int) {
+    var left = from
+    while left > 0 {
+        ticks.send(left)
+        left -= 1
+    }
+    ticks.close()
+}
+
+fn collect(ticks: Channel<Int>) -> List<Int> {
+    var seen: List<Int> = []
+    while let Some(tick) = ticks.receive() {
+        seen.push(tick)
+    }
+    seen
+}
+
+fn main() uses io {
+    let ticks: Channel<Int> = channel(1)
+    let seen = scope {
+        let _ = spawn countdown(ticks, 3)
+        collect(ticks)
+    }
+    print("{seen}")
+}

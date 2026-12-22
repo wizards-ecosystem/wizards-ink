@@ -13,6 +13,7 @@ use crate::syntax::kind::NodeKind;
 use crate::syntax::token::TokenKind;
 use crate::syntax::tree::NodeId;
 use wizir::ids::ItemId;
+use wizir::span::Span;
 
 use super::build::push;
 
@@ -87,8 +88,12 @@ impl Lowerer<'_, '_, '_> {
                 .idents(param)?
                 .into_iter()
                 .nth(usize::from(resource.is_some()));
-            let Some(name) = name else {
-                continue;
+            let name = match name {
+                Some(name) => name,
+                None => Name {
+                    text: String::new(),
+                    span: self.span(param)?,
+                },
             };
             let mut bounds = Vec::new();
             let mut bounds_capacity = 0;
@@ -255,8 +260,9 @@ impl Lowerer<'_, '_, '_> {
         let return_type = return_node.map(|node| self.lower_type(node)).transpose()?;
         let uses = self.uses_of(node)?;
         let signature_end = self.signature_end(node, return_node, &name)?;
-        let body = self.lower_expr_opt(self.node_of(node, N::Block)?, self.span(node)?)?;
         let span = self.span(node)?;
+        let after = Span::new(span.end, span.end);
+        let body = self.lower_expr_opt(self.node_of(node, N::Block)?, after)?;
         let docs = self.docs(node)?;
         self.meter.nodes(1)?;
         self.push_item(Item::Fn(FnDef {
@@ -282,7 +288,12 @@ impl Lowerer<'_, '_, '_> {
             .type_child(node)?
             .map(|node| self.lower_type(node))
             .transpose()?;
-        let value = self.lower_expr_opt(self.expr_after(node, T::Eq)?, self.span(node)?)?;
+        let written = if self.has(node, T::Eq)? {
+            self.expr_after(node, T::Eq)?
+        } else {
+            None
+        };
+        let value = self.lower_expr_opt(written, self.span(node)?)?;
         let span = self.span(node)?;
         let docs = self.docs(node)?;
         self.meter.nodes(1)?;
@@ -315,7 +326,8 @@ impl Lowerer<'_, '_, '_> {
                 }
             }
         }
-        let mut body = self.lower_expr_opt(self.node_of(node, N::Block)?, span)?;
+        let after = Span::new(span.end, span.end);
+        let mut body = self.lower_expr_opt(self.node_of(node, N::Block)?, after)?;
         let mut params = self.params_of(node)?;
         let caps = |ty: TypeId| {
             matches!(
@@ -337,14 +349,18 @@ impl Lowerer<'_, '_, '_> {
             params.clear();
         }
         if let Some(param) = params.pop() {
-            let root = self.alloc_expr(ExprKind::Name(TEST_ROOT.to_string()), span)?;
+            // The capability reaches the body with no text of its own, so no position in the file is inside the call.
+            let written = self.module.pat(param.pat).span;
+            let unwritten = Span::new(written.start, written.start);
+            let whole = self.module.expr(body).span;
+            let root = self.alloc_expr(ExprKind::Name(TEST_ROOT.to_string()), unwritten)?;
             let value = self.alloc_expr(
                 ExprKind::Call {
                     callee: root,
                     type_args: Vec::new(),
                     args: Vec::new(),
                 },
-                span,
+                unwritten,
             )?;
             let bind = Stmt {
                 kind: StmtKind::Let {
@@ -353,14 +369,14 @@ impl Lowerer<'_, '_, '_> {
                     ty: Some(param.ty),
                     value,
                 },
-                span,
+                span: written,
             };
             body = self.alloc_expr(
                 ExprKind::Block(Block {
                     statements: vec![bind],
                     tail: Some(body),
                 }),
-                span,
+                whole,
             )?;
         }
         self.meter.nodes(1)?;
@@ -773,7 +789,7 @@ impl Lowerer<'_, '_, '_> {
 
     fn fn_params(&mut self, list: NodeId) -> Result<Vec<Param>, CompilerError> {
         Ok(self
-            .walk_node(walk::Role::FunctionParams, list)?
+            .walk_node(walk::Role::FunctionParams, list, self.span(list)?)?
             .function_params())
     }
 }

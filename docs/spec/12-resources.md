@@ -218,7 +218,7 @@ the base the update already took is cleaned like any other intermediate.
 
 Assignment may restore a linear place once every linear part of its current value was
 moved: the moved place itself, or an ancestor whose remaining parts are only non-linear
-data, which the replacement discards
+data, which is released once the replacement is ready
 ([ADR-0168](../decisions/0168-a-value-whose-linear-parts-moved-may-be-replaced.md)). A
 part counts as moved through ordinary structs and tuples field by field; an enum, a
 collection or a `resource` type parameter counts only when it was moved whole.

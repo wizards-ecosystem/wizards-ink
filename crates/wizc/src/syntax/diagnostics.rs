@@ -114,6 +114,9 @@ fn collect<E>(
     }
     sort(&collected)?;
     collected.sort_by_key(|diagnostic| (diagnostic.span.start, diagnostic.span.end));
+    collected.dedup_by(|later, kept| {
+        later.code == kept.code && later.span == kept.span && later.message == kept.message
+    });
     Ok(collected)
 }
 

@@ -204,7 +204,9 @@ fn refuse_new_errors(
                 format_args!(
                     "the fixes would leave error[{code}] at {}:{}:{}, which the file did not have \
                      there: a fix-it is wrong. Nothing was written.",
-                    module.path, at.line, at.column
+                    module.path,
+                    at.line + 1,
+                    at.column + 1
                 ),
             )?);
         }

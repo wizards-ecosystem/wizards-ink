@@ -276,6 +276,8 @@ pub struct Analysis {
     entry_unit: Int
     held: holds.Holds
     effects: effects.Analysis
+    /// Each module's assignment targets that hold what the moves of their linear parts left.
+    residues: List<Set<tree.NodeId>>
     issues: List<List<report.Diagnostic>>
 }
 
@@ -308,6 +310,7 @@ pub fn analyze(
         d.units,
         dump_count,
         solved,
+        d.declared.nonescaping,
         ordered.order.order,
         demand,
     )
@@ -322,6 +325,7 @@ pub fn analyze(
     // refused.
     var escaped = List<List<report.Diagnostic>>()
     var cleanup = List<Map<Int, List<linear.Frame>>>()
+    var residues = List<Set<tree.NodeId>>()
     let shapes = crossing.solve(
         program.world,
         solved.storage.readers,
@@ -333,6 +337,7 @@ pub fn analyze(
         let module = program.modules[index]
         if !checking {
             cleanup.push(Map<Int, List<linear.Frame>>())
+            residues.push(Set<tree.NodeId>())
             escaped.push([])
             continue
         }
@@ -346,6 +351,7 @@ pub fn analyze(
         )
         try proceed(program, &spent)
         cleanup.push(walked.cleanup)
+        residues.push(walked.residues)
         var refusals = walked.diagnostics
         refusals.extend(
             task_escape.check(
@@ -414,6 +420,7 @@ pub fn analyze(
             entry_unit,
             held: effected.held,
             effects: effected.analysis,
+            residues,
             issues,
         ),
     )

@@ -1,0 +1,73 @@
+panic: a return
+  --> a_close_names_the_exit_that_called_it.wzi:8:5
+  in fail at a_close_names_the_exit_that_called_it.wzi:14:31
+  in close at a_close_names_the_exit_that_called_it.wzi:29:9
+  in returns at a_close_names_the_exit_that_called_it.wzi:89:13
+  in main at a_close_names_the_exit_that_called_it.wzi:88:1
+
+panic: a return out of a scope
+  --> a_close_names_the_exit_that_called_it.wzi:8:5
+  in fail at a_close_names_the_exit_that_called_it.wzi:14:31
+  in close at a_close_names_the_exit_that_called_it.wzi:38:13
+  in leaves at a_close_names_the_exit_that_called_it.wzi:90:13
+  in main at a_close_names_the_exit_that_called_it.wzi:88:1
+
+panic: a try
+  --> a_close_names_the_exit_that_called_it.wzi:8:5
+  in fail at a_close_names_the_exit_that_called_it.wzi:14:31
+  in close at a_close_names_the_exit_that_called_it.wzi:50:18
+  in tries at a_close_names_the_exit_that_called_it.wzi:91:13
+  in main at a_close_names_the_exit_that_called_it.wzi:88:1
+
+panic: a break
+  --> a_close_names_the_exit_that_called_it.wzi:8:5
+  in fail at a_close_names_the_exit_that_called_it.wzi:14:31
+  in close at a_close_names_the_exit_that_called_it.wzi:56:9
+  in breaks at a_close_names_the_exit_that_called_it.wzi:92:5
+  in main at a_close_names_the_exit_that_called_it.wzi:88:1
+
+panic: a remaining item
+  --> a_close_names_the_exit_that_called_it.wzi:8:5
+  in fail at a_close_names_the_exit_that_called_it.wzi:14:31
+  in close at a_close_names_the_exit_that_called_it.wzi:56:9
+  in breaks at a_close_names_the_exit_that_called_it.wzi:92:5
+  in main at a_close_names_the_exit_that_called_it.wzi:88:1
+
+panic: a continue
+  --> a_close_names_the_exit_that_called_it.wzi:8:5
+  in fail at a_close_names_the_exit_that_called_it.wzi:14:31
+  in close at a_close_names_the_exit_that_called_it.wzi:62:9
+  in continues at a_close_names_the_exit_that_called_it.wzi:93:5
+  in main at a_close_names_the_exit_that_called_it.wzi:88:1
+
+kept
+panic: a parameter
+  --> a_close_names_the_exit_that_called_it.wzi:8:5
+  in fail at a_close_names_the_exit_that_called_it.wzi:14:31
+  in close at a_close_names_the_exit_that_called_it.wzi:66:30
+  in keeps at a_close_names_the_exit_that_called_it.wzi:94:5
+  in main at a_close_names_the_exit_that_called_it.wzi:88:1
+
+matched
+panic: an arm
+  --> a_close_names_the_exit_that_called_it.wzi:8:5
+  in fail at a_close_names_the_exit_that_called_it.wzi:14:31
+  in close at a_close_names_the_exit_that_called_it.wzi:72:23
+  in matches at a_close_names_the_exit_that_called_it.wzi:95:5
+  in main at a_close_names_the_exit_that_called_it.wzi:88:1
+
+panic: a result nobody joined
+  --> a_close_names_the_exit_that_called_it.wzi:8:5
+  in fail at a_close_names_the_exit_that_called_it.wzi:14:31
+  in close at a_close_names_the_exit_that_called_it.wzi:78:5
+  in abandons at a_close_names_the_exit_that_called_it.wzi:96:5
+  in main at a_close_names_the_exit_that_called_it.wzi:88:1
+
+after the scope
+panic: a turn that ended before a wait
+  --> a_close_names_the_exit_that_called_it.wzi:8:5
+  in fail at a_close_names_the_exit_that_called_it.wzi:14:31
+  in close at a_close_names_the_exit_that_called_it.wzi:84:1
+  in reads at a_close_names_the_exit_that_called_it.wzi:105:13
+  in main at a_close_names_the_exit_that_called_it.wzi:88:1
+

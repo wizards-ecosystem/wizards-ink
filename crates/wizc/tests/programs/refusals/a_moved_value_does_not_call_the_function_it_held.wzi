@@ -1,0 +1,61 @@
+// check-fail
+resource Loud {
+    name: String
+}
+
+fn close(loud: Loud) uses io {
+    match loud {
+        Loud(name) => print("closed {name}")
+    }
+}
+
+struct Held {
+    a: Loud
+    run: fn() uses io
+}
+
+struct Outer {
+    held: Held
+}
+
+fn shout() uses io {
+    print("shout")
+}
+
+fn whole(h: Held) uses io {
+    let g = h
+    h.run() //~ ERROR use-after-move
+}
+
+fn part(o: Outer) uses io {
+    let g = o.held
+    o.held.run() //~ ERROR use-after-move
+}
+
+fn sibling(h: Held) uses io {
+    let g = h.a
+    h.run()
+}
+
+fn listed(hs: List<Held>) uses io {
+    let g = hs
+    hs[0].run() //~ ERROR use-after-move
+}
+
+fn optional(h: Held?) uses io {
+    let g = h
+    let _ = h?.run() //~ ERROR use-after-move
+}
+
+fn lent(h: inout Held) uses io {
+    h.run()
+}
+
+fn main() uses io {
+    var h = Held(a: Loud(name: "a"), run: shout)
+    lent(&h)
+    let g = h
+    h.run() //~ ERROR use-after-move
+    h = Held(a: Loud(name: "b"), run: shout)
+    h.run()
+}

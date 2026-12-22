@@ -328,7 +328,12 @@ anything inside it.
 
 `supervise` contains a panic and a resource limit, and a component trap. It does not contain cancellation, process termination, a deadlock, a capability
 denial or a native crash. Cancellation delivered to the supervisor reaches the body as it
-reaches a sibling, and the expression yields no value. `supervise` is not an effect, and
+reaches a sibling, and the expression yields no value. A supervisor that unwinds for any reason
+before it takes a fault its domain already holds drops that fault, with every `close` panic
+suppressed on it, and nothing reports it. A failure that had not reached the domain was never
+contained and is reported, as in any cancelled task
+([chapter 11](11-concurrency.md#failure-and-cancellation)): a `close` that panics while the
+cancelled body unwinds, or a panic a `scope` inside the body had recorded and not yet raised. `supervise` is not an effect, and
 the body's effects count against the enclosing function as a `scope` body's do.
 
 ### Policy
@@ -445,9 +450,16 @@ suppressed panic: close of bad fails
   from 1, and the path as the program's own, relative to its project.
 - Then one `  in NAME at SITE` line per active call, innermost first: `NAME` is the function,
   `fn(..)` for a closure, and `close` for a cleanup the compiler called; `SITE` is where that
-  call was made, the block whose cleanup called a `close`, or, for `main`, the declaration. A
-  spawned task's lines continue the lines its spawner had at the `spawn`, and the thunk a `spawn`
-  or `supervise` body enters has no line of its own; `propagate()` adds `in supervise at SITE`,
+  call was made, or, for `main`, the declaration. A `close` line names the block whose cleanup
+  called it when that block ended normally: a function's body for its parameters, a `match` arm's
+  for what its pattern bound, the `scope` for a result nobody joined. A `return`, `break`, `continue`
+  or `try` that leaves blocks is itself named, for everything it closes. When a failure or a
+  cancellation unwinds the block, the line names the operation the unwind left in that frame: the
+  one that failed or was cancelled in the innermost frame, the call in an outer one. A task
+  cancelled between two turns of a loop left the loop, and a frame that had run nothing, as in a
+  task cancelled before it started or a call past the depth limit, left its body: the function's
+  declaration, or the spawned expression. A spawned task's lines continue the lines its spawner
+  had at the `spawn`, and the thunk a `spawn` or `supervise` body enters has no line of its own; `propagate()` adds `in supervise at SITE`,
   the `supervise` expression, innermost. A stack deeper than seventeen calls shows its eight innermost and eight outermost lines with
   `  ... N more frames ...` between.
 - Each cause suppressed on the primary follows, in the order it was suppressed, each

@@ -535,9 +535,7 @@ fn delta_json<T>(found: Delta<T>, show: fn(T) -> json.Value) -> List<json.Member
 }
 
 fn authority_json(change: Delta<Nominal>, ceiling: Bool) -> json.Value {
-    var fields = delta_json(change, nominal_json)
-    fields.push(
-        tool_json.member("change", json.Value.Text(change_class(change, ceiling))),
-    )
-    tool_json.object(fields)
+    let class = tool_json.member("change", json.Value.Text(change_class(change, ceiling)))
+    let fields = delta_json(change, nominal_json)
+    tool_json.object([fields[0], class, fields[1], fields[2]])
 }

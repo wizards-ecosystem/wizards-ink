@@ -2,6 +2,7 @@
 
 - Status: accepted
 - Date: 2026-10-31
+- Amended by: [ADR-0148](0148-checks-run-in-tiers-and-rows-are-declared-in-batches.md) (its note of 2026-12-07 replaced the path-scoped merge tier; see the note at the end)
 - Amends: [ADR-0148](0148-checks-run-in-tiers-and-rows-are-declared-in-batches.md) in what the
   merge tier runs, and [ADR-0150](0150-work-reaches-main-daily-by-reviewed-pull-request.md) in
   what the daily merge runs
@@ -86,3 +87,10 @@ the classes can only ever narrow the tier where a path is known to be outside th
 
 A defect reaches `main` through a scoped run that the full suite would have caught. The
 superseding record moves that path's class rather than restoring the full suite for every path.
+
+**Amended 2026-12-22.** [ADR-0148](0148-checks-run-in-tiers-and-rows-are-declared-in-batches.md)'s note of 2026-12-07
+replaced this record's merge tier. `python scripts/verify.py land` runs one fixed list for every batch
+(formatting, the instruction generation check, workspace and `wasm32` Clippy, the agent reference check
+and the workspace tests), nothing labels a run `merge-scoped`, and the site steps run as
+`verify.py ci --job site` from the `site` workflow, started by hand, and the `release` workflow, so a
+documentation change no longer runs them before `main` moves.
