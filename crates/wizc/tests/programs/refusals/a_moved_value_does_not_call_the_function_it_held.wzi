@@ -42,6 +42,12 @@ fn listed(hs: List<Held>) uses io {
     hs[0].run() //~ ERROR use-after-move
 }
 
+fn count(hs: List<Held>) -> Int { hs.len() }
+
+fn indexed(hs: List<Held>) uses io {
+    hs[count(hs) - 1].run() //~ ERROR use-after-move
+}
+
 fn optional(h: Held?) uses io {
     let g = h
     let _ = h?.run() //~ ERROR use-after-move

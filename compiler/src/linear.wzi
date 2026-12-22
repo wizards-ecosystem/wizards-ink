@@ -1617,7 +1617,7 @@ fn field(w: inout Walk, node: NodeId, parts: List<NodeId>, usage: Use) {
         return expr(&w, base, Place)
     }
     if is_linear_node(&w, node) {
-        return refuse_at(
+        refuse_at(
             &w,
             "linear-element-copy",
             node,
@@ -1656,16 +1656,15 @@ fn has_resource_ancestor(w: Walk, place: NodeId) -> Bool {
 fn index(w: inout Walk, node: NodeId, parts: List<NodeId>, usage: Use) {
     if is_linear_node(&w, node) {
         if let Some(typed.IndexKind.ListSlice) = w.body.indexes[row(w, node)] {
-            return refuse_at(
+            refuse_at(
                 &w,
                 "linear-slice",
                 node,
                 "a slice shares its list's storage, and these elements may be linear, so they cannot be shared",
                 "take them with `pop` or `remove`, or iterate the list by value",
             )
-        }
-        if usage != Place {
-            return refuse_at(
+        } else if usage != Place {
+            refuse_at(
                 &w,
                 "linear-element-copy",
                 node,
@@ -1674,7 +1673,11 @@ fn index(w: inout Walk, node: NodeId, parts: List<NodeId>, usage: Use) {
             )
         }
     }
-    let path = tracked_path(&w, node, true)
+    let path = if usage != Place && is_linear_node(&w, node) {
+        None
+    } else {
+        tracked_path(&w, node, true)
+    }
     if let Some(base) = parts.get(0) {
         expr(&w, base, if usage == Place || path.is_some() { Place } else { Borrow })
     }
@@ -1816,8 +1819,7 @@ fn call(w: inout Walk, node: NodeId, parts: List<NodeId>) {
             }
         }
         _ if calls_value && !field => expr(&w, callee, Borrow)
-        _ if !field => name_callee(&w, callee)
-        _ => {}
+        _ => name_callee(&w, callee)
     }
     for arg in args {
         if arg.by_ref {
