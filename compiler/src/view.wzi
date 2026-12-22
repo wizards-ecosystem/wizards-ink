@@ -226,9 +226,10 @@ pub fn callee(s: Syntax, call: NodeId) -> NodeId? {
 pub fn param_type(s: Syntax, param: NodeId) -> NodeId? {
     let after = token_of(s, param, Colon).map(fn(token) { word_at(s, token).end }) ?? 0
     let parts = children(s, param)
-    for at in 1..parts.len() {
+    for at in 0..parts.len() {
         let from = start(s, parts[at])
-        if is_type(kind(s, parts[at])) && (from >= after || from == end(s, parts[at])) {
+        let empty = at > 0 && from == end(s, parts[at])
+        if is_type(kind(s, parts[at])) && (from >= after || empty) {
             return Some(parts[at])
         }
     }
