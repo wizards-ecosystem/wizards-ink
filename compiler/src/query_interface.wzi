@@ -48,9 +48,6 @@ pub fn read(snapshot: Snapshot, side: String) -> Result<Surface, String> {
             "the {side} has {errors} error diagnostics; an interface is read from a program that checks",
         )
     }
-    if let Some(what) = snapshot.analysis.pending {
-        return Err("not-yet {what}")
-    }
     let found = snapshot.analysis.program.world
     var functions = Map<(Int, Int), Int>()
     for id in 0..found.fns.len() {

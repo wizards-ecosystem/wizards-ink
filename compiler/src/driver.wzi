@@ -15,7 +15,6 @@ import language
 import linear
 import loader
 import loader.Module
-import lower_world.Unlowered
 import manifest
 import names
 import report
@@ -270,7 +269,6 @@ pub struct Analysis {
     held: holds.Holds
     effects: effects.Analysis
     issues: List<List<report.Diagnostic>>
-    pending: String?
 }
 
 /// Dumps and images accept the same program. Only a dump needs the rendered types.
@@ -280,30 +278,15 @@ pub fn analyze(
     source: language.Language,
     dump_count: Int,
     demand: bodies.Demand,
-) -> Result<Analysis, Unlowered> {
-    let result = try analyze_partial(d, selection, source, dump_count, demand)
-    if let Some(what) = result.pending {
-        return Err(NotYet(what))
-    }
-    Ok(result)
-}
-
-/// Collects every established diagnostic even when a pass cannot finish a module.
-pub fn analyze_partial(
-    d: Declaration,
-    selection: entry.Selection,
-    source: language.Language,
-    dump_count: Int,
-    demand: bodies.Demand,
-) -> Result<Analysis, Unlowered> {
+) -> Result<Analysis, String> {
     var found = d.declared.world
     if let Err(why) = language.read(source, &found) {
-        return Err(Broken("language.toml:{why}"))
+        return Err("language.toml:{why}")
     }
     holds.builtin_closes(&found)
     let owned = match bodies.owned(found) {
         Ok(owned) => owned
-        Err(why) => return Err(Broken("defect {why}"))
+        Err(why) => return Err("defect {why}")
     }
     let ordered = constants.order(found, d.units)
     let solved = d.declared.solved
@@ -400,7 +383,6 @@ pub fn analyze_partial(
             held: effected.held,
             effects: effected.analysis,
             issues,
-            pending: None,
         ),
     )
 }

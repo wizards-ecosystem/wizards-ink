@@ -554,8 +554,5 @@ fn unsoundness(snapshot: Snapshot, roots: List<Declaration>) -> String? {
             "the capture summary is incomplete (a hole or unresolved call), so code past it may reach an effect that is not listed here",
         )
     }
-    if let Some(why) = snapshot.analysis.pending {
-        return Some("the compiler could not finish analysis: {why}")
-    }
     None
 }

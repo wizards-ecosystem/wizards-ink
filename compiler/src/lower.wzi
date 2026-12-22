@@ -20,7 +20,6 @@ import lower_patterns
 import lower_places
 import lower_tasks
 import lower_world
-import lower_world.Unlowered
 import ownership_flow
 import releases
 import seating
@@ -122,9 +121,8 @@ pub struct Lowering {
     enclosed: Map<Int, Enclosed>
     /// How many instances of each closure are lowered, which numbers the next one's site.
     instances: Map<wirm.Definition, Int>
-    /// Why the lowering stopped: the first construct no piece lowers yet, or the first fact an
-    /// earlier pass owed it and did not give.
-    missing: Unlowered?
+    /// Why the lowering stopped: the first fact an earlier pass owed it and did not give.
+    missing: String?
 }
 
 /// The bodies of `program`, whose world tables and roots `lower_world` has filled, lowered from
@@ -138,7 +136,7 @@ pub fn lower(
     checked: List<typed.Body>,
     session_main: Int?,
     observed: Bool,
-) -> Result<wirm.Program, Unlowered> {
+) -> Result<wirm.Program, String> {
     let first = units.get(0) ?? return Ok(program)
     var typed_functions = Map<Int, typed.Body>()
     var typed_tests = Map<Int, typed.Body>()
@@ -711,7 +709,7 @@ pub fn expr(l: inout Lowering, node: NodeId, want: Want) -> Value? {
 /// compiler is broken, not the program; the first stop is the lowering's answer.
 pub fn broken(l: inout Lowering, what: String) {
     if l.missing.is_none() {
-        l.missing = Some(Broken(what))
+        l.missing = Some(what)
     }
 }
 

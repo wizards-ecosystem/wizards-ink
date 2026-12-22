@@ -290,7 +290,7 @@ pub fn call_entry(
             }
             var rows = List<diagnostics.Located>()
             for (_, program) in service.programs {
-                rows.extend(try tool_sarif.checked_rows(program.snapshot))
+                rows.extend(tool_sarif.checked_rows(program.snapshot))
             }
             let found = if rows.len() > 0 {
                 try explanations(caps, input.standard, &service)
