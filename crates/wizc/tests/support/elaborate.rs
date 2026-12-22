@@ -166,10 +166,7 @@ impl Body<'_> {
     }
 
     fn bounds(&self) -> &[TraitSet] {
-        self.tables
-            .bodies
-            .get(&self.key)
-            .map_or(&[], |info| info.param_bounds.as_slice())
+        self.tables.bodies[&self.key].param_bounds.as_slice()
     }
 }
 

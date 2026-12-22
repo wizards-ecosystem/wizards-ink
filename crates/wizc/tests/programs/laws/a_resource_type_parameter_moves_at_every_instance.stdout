@@ -64,6 +64,18 @@ used
 closed before the panic
 closed at the panic
 panicked
+a method of a bound
+closed replaced
+refill ends
+report ends
+closed refilled
+bound calls end
+a default
+default ends
+closed beside a default
+default ends
+closed beside a passed default
+passed on
 a copyable type parameter
 used
 kept ends

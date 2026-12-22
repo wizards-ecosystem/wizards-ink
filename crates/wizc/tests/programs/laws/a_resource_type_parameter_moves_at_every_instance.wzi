@@ -64,6 +64,44 @@ fn stopped<resource T>(value: T, other: T, use: fn(T) uses io) uses io {
     panic("stop")
 }
 
+interface Report {
+    fn refill(value: inout Self) uses io
+    fn report(value: Self) uses io
+}
+
+struct Line {
+    messages: Channel<Ledger>
+}
+
+conform Line to Report {
+    fn refill(value: inout Line) uses io {
+        value = Line(messages: filled("refilled"))
+        print("refill ends")
+    }
+
+    fn report(_value: Line) uses io {
+        print("report ends")
+    }
+}
+
+fn through_a_bound<resource T: Report>(value: T) uses io {
+    var line = value
+    line.refill()
+    line.report()
+    print("bound calls end")
+}
+
+fn with_a_default<resource T>(value: T, spare: T? = None) uses io {
+    let held = value
+    let other = spare
+    print("default ends")
+}
+
+fn passing_on<resource T>(value: T) uses io {
+    with_a_default(value)
+    print("passed on")
+}
+
 fn kept<T>(value: T, use: fn(T) uses io) uses io {
     let held = value
     use(held)
@@ -92,6 +130,11 @@ fn main() uses io {
     every(filled, fn(_ch) { print("used") })
     print("a function value")
     every(fn(name) { keeper(filled(name)) }, fn(_holds) { print("used") })
+    print("a method of a bound")
+    through_a_bound(Line(messages: filled("replaced")))
+    print("a default")
+    with_a_default(filled("beside a default"))
+    passing_on(filled("beside a passed default"))
     print("a copyable type parameter")
     kept(filled("kept"), fn(_ch) { print("used") })
 }
