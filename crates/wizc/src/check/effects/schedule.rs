@@ -378,6 +378,7 @@ impl<'budget> Walk<'budget> {
                 pending.push_value(*base)?;
             }
             ExprKind::Index { base, index } => {
+                self.note_allocation(target, &expression.kind)?;
                 if let Some(value) = value {
                     pending.push_value(value)?;
                 }

@@ -488,6 +488,8 @@ struct Site {
     frames: List<Int>
     captured: Map<Int, crossing.Refused>
     binding_values: Set<Int>
+    /// The ranges a `for` counts through and the tuples an assignment takes apart, never built.
+    unbuilt: Set<Int>
 }
 
 struct Reading {
@@ -527,7 +529,57 @@ fn site_of(p: Program, at: Int, block: NodeId, forwarded: List<Int>) -> Site {
         frames,
         captured: p.captured[at],
         binding_values: bound_values(s, body, block),
+        unbuilt: unbuilt(s, block),
     )
+}
+
+fn unbuilt(s: Syntax, block: NodeId) -> Set<Int> {
+    var found = Set<Int>()
+    for index in block.index - s.tree.size[block.index] + 1..block.index {
+        let node = NodeId(index)
+        match view.kind(s, node) {
+            ForStmt => {
+                if let Some(iterable) = view.children(s, node).get(1) {
+                    let range = view.unwrapped(s, iterable)
+                    if view.kind(s, range) == RangeExpr {
+                        found.add(range.index)
+                    }
+                }
+            }
+            AssignStmt => {
+                let parts = view.children(s, node)
+                if parts.len() == 2 {
+                    take_apart(&found, s, parts[0], parts[1])
+                }
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
+fn take_apart(found: inout Set<Int>, s: Syntax, target: NodeId, value: NodeId) {
+    var pending = [(target, Some(value))]
+    while let Some((written, given)) = pending.pop() {
+        let tuple = view.unwrapped(s, written)
+        if view.kind(s, tuple) != TupleExpr {
+            continue
+        }
+        found.add(tuple.index)
+        let targets = view.children(s, tuple)
+        var values = targets.map(fn(_) -> NodeId? { None })
+        if let Some(given) = given {
+            let whole = view.unwrapped(s, given)
+            let parts = view.children(s, whole)
+            if view.kind(s, whole) == TupleExpr && parts.len() == targets.len() {
+                found.add(whole.index)
+                values = parts.map(fn(part) { Some(part) })
+            }
+        }
+        for at in 0..targets.len() {
+            pending.push((targets[at], values[at]))
+        }
+    }
 }
 
 /// Local bindings keep their actual function value facts. A return or argument flowing into a
@@ -624,7 +676,8 @@ fn visit(r: Reading, w: inout Walk, node: NodeId) {
         AssignStmt => assign(r, &w, node, frame)
         _ => {}
     }
-    if builds_heap(r.p.found, s, body, node) {
+    if builds_heap(r.p.found, s, body, node) && !r.site.unbuilt.contains(node.index)
+        || walks_map(r.p.found, s, body, node) {
         absorb(&w, frame, allocation())
     }
     if view.kind(s, node) == SpawnExpr || view.kind(s, node) == SuperviseExpr {
@@ -688,6 +741,19 @@ fn matches_unknown(kind: NodeKind) -> Bool {
     }
 }
 
+/// A `for` over a map builds a tuple for each entry.
+fn walks_map(found: World, s: Syntax, body: Body, node: NodeId) -> Bool {
+    if view.kind(s, node) != ForStmt {
+        return false
+    }
+    let iterable = view.children(s, node).get(1) ?? return false
+    let ty = body.types[iterable.index - body.first] ?? return false
+    match found.types.kind(ty) {
+        Container("Map", _) => true
+        _ => false
+    }
+}
+
 fn builds_heap(found: World, s: Syntax, body: Body, node: NodeId) -> Bool {
     let row = node.index - body.first
     match view.kind(s, node) {
@@ -700,7 +766,9 @@ fn builds_heap(found: World, s: Syntax, body: Body, node: NodeId) -> Bool {
             .map(fn(ty) { found.types.kind(ty) }) {
             Some(Never) => false
             Some(Scalar(name)) => !found.built_in_types.foreign.contains_key(name)
-            _ => true
+            Some(_) => true
+            // The inner comparison of `a < b < c`, which is one expression over three operands.
+            None => false
         }
         CallExpr => match body.calls[row].map(fn(call) { call.callee }) {
             Some(Constructs(_)) | Some(Updates(_)) => true
