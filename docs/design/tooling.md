@@ -831,16 +831,16 @@ compiler itself, permanently and publicly, because compiling on the user's machi
 distributes. The table below says where to see what each channel has published.
 
 crates.io has one global namespace, first-come and permanent, and claiming a name requires
-publishing something, which is why the names were claimed before any release. The four names are claimed as `0.0.0`
-placeholders: `wzi` and `wizc` on 2026-08-29, `wizrt` and `wizrun` on 2026-09-06. Each
-placeholder carries no implementation and says so in its own README. Trusted Publishing
-below needs a hand-published first version of every crate regardless, so these four
-publications are that bootstrap and not a separate errand.
+publishing something, which is why the names were claimed before any release. The ten names the release publishes were claimed as `0.0.0`
+placeholders: `wzi` and `wizc` on 2026-08-29, `wizrt` and `wizrun` on 2026-09-06, and `wizir`,
+`wizexec`, `wizcomp`, `wizgen`, `wizvm` and `wizwasm` on 2026-12-22. A placeholder carries no
+implementation. Trusted Publishing below needs a hand-published first version of every crate
+regardless, so these ten publications are that bootstrap and not a separate errand.
 
 | Channel | State |
 | --- | --- |
 | GitHub Releases | Archives of the compiler written in Wizzy for x86-64 Linux, gnu and musl ([ADR-0244](../decisions/0244-the-first-preview-offers-x86-64-linux-only.md)), built on `v*` tags by `.github/workflows/release.yml`. The [releases page](https://github.com/wizards-ecosystem/wizards-ink/releases) lists what a tag has published. |
-| crates.io | `cargo install wzi` builds the toolchain from source. The release job publishes ten crates, including the standalone `wizrun` runner, compiler libraries and runtime, in the order below. **Gated on the first release**: until then the claimed names hold `0.0.0` placeholders, and [the crate page](https://crates.io/crates/wzi) shows the current version. |
+| crates.io | `cargo install wzi` builds the toolchain from source. The release job publishes ten crates, including the standalone `wizrun` runner, compiler libraries and runtime, in the order below. **Gated on the first release**: a `0.0.0` version is a placeholder, and [the crate page](https://crates.io/crates/wzi) shows the current version. |
 | Script installer | Deferred. It is not worth owning before the first tagged release proves the archives are right. |
 | System package managers | Post-preview (G-118): project-maintained Homebrew tap, WinGet and Scoop manifests, and a Nix package consume the exact GitHub Release archive and SHA-256. They are distribution channels, not alternate builds or binary sources. |
 
