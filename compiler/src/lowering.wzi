@@ -55,7 +55,12 @@ fn node(l: inout Lowering, at: NodeId) {
             )
         AssignStmt => assignment(&l, at)
         StringHole => format_spec(&l, at)
-        LiteralPat => {
+        LiteralPat | RangePat => {
+            for token in view.tokens_of(l.s, at) {
+                if l.s.tokens.kinds[token] == IntLiteral {
+                    int_range(&l, token)
+                }
+            }
             if let Some(string) = string_child(l, at) {
                 holes(
                     &l,
@@ -118,7 +123,7 @@ fn assignment(l: inout Lowering, at: NodeId) {
                     pending.push(elements[index])
                 }
             }
-            LiteralExpr if !literal_lowers(l, target) => {}
+            LiteralExpr if !literal_lowers(l.s, target) => {}
             _ => {
                 complain(&l, "invalid-assign-target", target, invalid_assign_target)
             }
@@ -142,17 +147,17 @@ fn transparent(l: Lowering, at: NodeId) -> NodeId {
 }
 
 /// Whether a literal stands for a value: a malformed or oversized number stands for nothing.
-fn literal_lowers(l: Lowering, at: NodeId) -> Bool {
-    for token in view.tokens_of(l.s, at) {
-        let kind = l.s.tokens.kinds[token]
+pub fn literal_lowers(s: Syntax, at: NodeId) -> Bool {
+    for token in view.tokens_of(s, at) {
+        let kind = s.tokens.kinds[token]
         if kind == IntLiteral {
-            return match int_literal(text_of(l, token)) {
+            return match int_literal(view.word_at(s, token).text) {
                 Value(_) => true
                 _ => false
             }
         }
         if kind == FloatLiteral {
-            return float_holds(text_of(l, token))
+            return float_holds(view.word_at(s, token).text)
         }
         return kind == True || kind == False
     }

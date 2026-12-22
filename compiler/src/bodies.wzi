@@ -1028,7 +1028,8 @@ fn finish(c: inout Checker) {
                 before = min(before, at - c.s.tree.size[at])
                 true
             }
-            RangePat => exhaust.integers(c.s, node).is_none()
+            LiteralPat | RangePat => exhaust.integers(c.s, node).is_none()
+            LiteralExpr => !lowering.literal_lowers(c.s, node)
             UnaryExpr => !negates(operator(c, node))
             BinaryExpr => misspelled(c, node)
             _ => false
@@ -1761,6 +1762,7 @@ fn quiet_marks(s: Syntax, root: NodeId) -> List<NodeId> {
         let node = NodeId(index)
         match view.kind(s, node) {
             ErrorTree | RejectedFunction | RejectedStringExpr => found.push(node)
+            LiteralExpr if !lowering.literal_lowers(s, node) => found.push(node)
             _ if view.lacks_part(s, node) => found.push(node)
             _ => {}
         }
@@ -2372,6 +2374,9 @@ fn container_part(
 
 /// A numeric literal takes a fixed-width or raw domain from its context, else `Int` or `Float`.
 fn literal(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
+    if !lowering.literal_lowers(c.s, node) {
+        return c.world.types.failed()
+    }
     match literal_token(c, node) ?? Error {
         IntLiteral => integer(&c, node, node, expected)
         FloatLiteral => {
@@ -7861,8 +7866,9 @@ fn bind_pattern(c: inout Checker, node: NodeId, ty: TypeId) {
                     match first.map(fn(token) { c.s.tokens.kinds[token] }) {
                         Some(True) | Some(False) => scalar(&c, "Bool")
                         _ => {
+                            let values = exhaust.integers(c.s, node) ?? return
                             let kind = integer_kind(&c, ty) ?? "Int"
-                            for value in exhaust.integers(c.s, node) ?? [] {
+                            for value in values {
                                 in_range(&c, node, value, kind)
                             }
                             scalar(&c, kind)
