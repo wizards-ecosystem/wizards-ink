@@ -51,7 +51,7 @@ fn escapes(s: Syntax, body: NodeId, name: String) -> Bool {
                 }
             }
             CallExpr => {
-                let callee = parts.get(0) ?? continue
+                let callee = view.callee(s, node) ?? continue
                 let direct =
                     view.kind(s, callee) == NameExpr && view.text(s, callee) == name
                 if direct && inside {

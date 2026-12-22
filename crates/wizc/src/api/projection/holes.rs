@@ -27,7 +27,11 @@ impl Projection<'_, '_> {
         let allowed_effects = self.allowed_effects_at(index, offset)?.unwrap_or_default();
         let in_scope = self.symbols_at(index, offset)?;
         let enclosing = self.fn_at(index, offset)?;
-        let fits = self.rank_fits(index, &hole.ty, &in_scope, &allowed_effects, enclosing)?;
+        let fits = if hole.expected.is_some() {
+            self.rank_fits(index, &hole.ty, &in_scope, &allowed_effects, enclosing)?
+        } else {
+            Vec::new()
+        };
         let at = self.locate(index, hole.span)?;
         let expected = self.hole_text(hole)?;
         admit_aggregate_owner(meter)?;

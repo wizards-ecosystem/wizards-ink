@@ -671,7 +671,7 @@ impl fmt::Debug for ModuleInfo {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum TypeDef {
     Struct(StructId),
     Enum(EnumId),
@@ -971,7 +971,7 @@ pub enum ReceiverUse {
 }
 
 impl ReceiverUse {
-    pub(super) fn accepts(self, inout: bool) -> bool {
+    pub(crate) fn accepts(self, inout: bool) -> bool {
         match self {
             Self::Any => true,
             Self::Read => !inout,

@@ -50,6 +50,7 @@ fn reported(snapshot: Snapshot, program: wirm.Program) -> List<Function> {
         fn(index) { memory_layout.elements(snapshot, index) },
     )
     var functions = List<Function>()
+    var seen = Set<Definition>()
     for index in 0..program.bodies.len() {
         let body = program.bodies[index]
         let module = body.module - found.hosts
@@ -61,6 +62,11 @@ fn reported(snapshot: Snapshot, program: wirm.Program) -> List<Function> {
             TestDef(_) => "test \"{body.name}\""
             _ => body.name
         }
+        // Every instance of a generic function has the decisions of its one body.
+        if seen.contains(program.requests[index].definition) {
+            continue
+        }
+        seen.add(program.requests[index].definition)
         let decisions = memory_scan.decisions(
             snapshot,
             program,

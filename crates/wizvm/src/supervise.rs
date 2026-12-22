@@ -2,8 +2,7 @@ use std::cell::RefCell;
 
 use wizexec::interp::value::{ClosureValue, Heap, TaskResult, Value};
 use wizexec::runtime::observations::{Kind, Supervision};
-pub(super) use wizexec::scheduler::is_contained;
-use wizexec::scheduler::{fault_value, restart_limit};
+use wizexec::scheduler::{fault_value, is_contained, restart_limit};
 use wizir::code::Reg;
 
 use super::tasks::{Domain, WaitReason};
@@ -20,16 +19,15 @@ impl Vm<'_> {
         policy: Option<Reg>,
         site: Site,
     ) -> Trap<()> {
+        if !self.dirty.is_empty() {
+            return Err(self.callback_parked(site));
+        }
         let drawn = self.drawn_domain();
         if drawn.is_some() {
             self.resume_plan(self.frames.len() - 1);
         }
-        if let Some(panic) = self.pending_failure(site) {
-            return Err(panic);
-        }
-        if let Some(scope) = self.awaited_failure_scope() {
-            self.retry();
-            return self.park(Some(WaitReason::Scope(scope)), site);
+        if !self.passes_checkpoint(site)? {
+            return Ok(());
         }
         match drawn {
             Some(scope) => self.settle_domain(scope, base, dst, site),
@@ -96,7 +94,6 @@ impl Vm<'_> {
             restarts: 0,
             thunk: (limit > 0).then_some(thunk),
             handle,
-            cleanup_failed: false,
         });
         self.retry();
         self.park(Some(WaitReason::Scope(scope)), site)

@@ -33,10 +33,10 @@ impl Lowerer<'_, '_, '_> {
         mut children: std::vec::Drain<'_, Built>,
     ) -> Result<Built, CompilerError> {
         let node = input.node.expect("a present node has a finish step");
-        let span = self.span(node)?;
+        let span = self.span_within(node, input.span)?;
         self.meter.nodes(1)?;
         Ok(match input.role {
-            Role::Expr => Built::Expr(self.finish_expr(node, children)?),
+            Role::Expr => Built::Expr(self.finish_expr(node, span, children)?),
             Role::Pat => Built::Pat(self.finish_pattern(node, span, children)?),
             Role::Block => Built::Block(self.finish_block(children)?),
             Role::Stmt { cut_short } => {
@@ -130,9 +130,9 @@ impl Lowerer<'_, '_, '_> {
     fn finish_expr(
         &mut self,
         node: NodeId,
+        span: Span,
         mut children: std::vec::Drain<'_, Built>,
     ) -> Result<ExprId, CompilerError> {
-        let span = self.span(node)?;
         let kind = match self.kind(node)? {
             N::NameExpr => self
                 .first_ident(node)?
@@ -321,6 +321,17 @@ impl Lowerer<'_, '_, '_> {
                     self.meter.work(1)?;
                     self.meter.nodes(1)?;
                     self.module.mark_cut_short(expr);
+                }
+                let span = self.span(node)?;
+                let wrapped = self.node_of(node, N::ParenExpr)?.is_some()
+                    || self.node_of(node, N::TupleExpr)?.is_some();
+                if wrapped && self.module.expr(expr).span != span {
+                    self.module.record_parenthesized(
+                        self.meter,
+                        &mut self.capacity.parenthesized,
+                        expr,
+                        span,
+                    )?;
                 }
                 Some(StmtKind::Expr(expr))
             }
@@ -587,6 +598,7 @@ impl Lowerer<'_, '_, '_> {
         };
         let target = children.next().expect("the callee or its receiver").expr();
         self.move_update_base_first(&mut args)?;
+        self.refuse_empty_type_args(node)?;
         let callee_node = self.expr_children(node)?.first().copied();
         Ok(match callee_node {
             Some(callee) if self.kind(callee)? == N::FieldExpr => {

@@ -507,7 +507,9 @@ impl<'input> Walk<'input> {
         self.next(move |checker, walk| {
             let ty = walk.take()?;
             let result = match &mut checker.shallow(&ty)? {
-                Ty::Fn(_, return_type, _) => {
+                Ty::Fn(_, return_type, _)
+                    if !matches!(checker.shallow(return_type)?, Ty::Error) =>
+                {
                     checker.require(
                         return_type,
                         Trait::Transfer,

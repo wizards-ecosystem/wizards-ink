@@ -66,14 +66,14 @@ impl Checker<'_> {
         for flow in std::mem::take(&mut self.flows) {
             self.publish_flow(flow)?;
         }
-        self.publish_holes()?;
+        self.publish_holes(0)?;
         let obligations = std::mem::take(&mut self.obligations);
         for phase in Phase::FINALIZATION {
             self.budget.work(1)?;
             let diagnostics = obligations.diagnostics(self.obligation_context(), 0, phase)?;
             self.extend_diagnostics(diagnostics)?;
         }
-        self.settle_hole_owed()?;
+        self.settle_hole_owed(0, 0)?;
 
         self.report_uninferred()?;
         self.publish_call_type_args()?;
@@ -90,8 +90,8 @@ impl Checker<'_> {
         Ok(self.tables.into_inner())
     }
 
-    fn publish_holes(&mut self) -> CheckResult<()> {
-        for index in 0..self.holes_found.len() {
+    pub(super) fn publish_holes(&mut self, from: usize) -> CheckResult<()> {
+        for index in from..self.holes_found.len() {
             self.budget.work(1)?;
             let expr = self.holes_found[index].0;
             let ty = self.copy_ty(&self.holes_found[index].1)?;
@@ -170,21 +170,23 @@ impl Checker<'_> {
         Ok(())
     }
 
-    fn settle_hole_owed(&mut self) -> CheckResult<()> {
+    pub(super) fn settle_hole_owed(&mut self, holes: usize, roots: usize) -> CheckResult<()> {
         let mut open = Vec::new();
         let mut capacity = 0;
-        if !self.holes_found.is_empty() || !self.hole_roots.is_empty() {
+        let found = self.holes_found.len() - holes;
+        let count = found + self.hole_roots.len() - roots;
+        if count > 0 {
             for index in 0..self.expr_tys.len() {
                 self.budget.work(1)?;
                 if matches!(self.shallow(&self.expr_tys[index].1)?, Ty::Var(_)) {
                     push(self.budget, &mut open, &mut capacity, index)?;
                 }
             }
-            for index in 0..self.holes_found.len() + self.hole_roots.len() {
+            for index in 0..count {
                 self.budget.work(1)?;
-                let ty = match index.checked_sub(self.holes_found.len()) {
-                    None => self.copy_ty(&self.holes_found[index].1)?,
-                    Some(root) => self.copy_ty(&self.hole_roots[root])?,
+                let ty = match index.checked_sub(found) {
+                    None => self.copy_ty(&self.holes_found[holes + index].1)?,
+                    Some(root) => self.copy_ty(&self.hole_roots[roots + root])?,
                 };
                 self.settle_uninhabited(&ty)?;
                 retire_ty(self.budget, &ty)?;

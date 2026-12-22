@@ -1,0 +1,38 @@
+// check-fail
+interface Describe {
+    fn describe(value: Self) -> String
+}
+
+struct Unwritten {
+    n: Int
+}
+
+fn describe(value: Unwritten) -> String {
+    "{value.n}"
+}
+
+fn show<T: Describe>(value: T) -> String {
+    value.describe()
+}
+
+enum Low {
+    Broken
+}
+
+enum High {
+    Failed
+}
+
+fn load() -> Result<Int, Low> {
+    Err(Broken)
+}
+
+fn run() -> Result<Int, High> {
+    let n = try load() //~ ERROR missing-conversion
+    Ok(n)
+}
+
+fn main() uses io {
+    print(show(Unwritten(n: 1))) //~ ERROR missing-bound
+    print("{run()}")
+}

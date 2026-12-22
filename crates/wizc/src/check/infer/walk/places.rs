@@ -53,6 +53,7 @@ impl<'input> Walk<'input> {
                     })?;
                     walk.place(base, need_mut)?;
                 }
+                ExprKind::Missing(_) => walk.infer(expr, None)?,
                 _ => {
                     checker.error(
                         "invalid-place",

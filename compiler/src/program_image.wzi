@@ -52,6 +52,7 @@ pub fn prepare(
         made,
         program.world,
         analysis.held,
+        analysis.residues,
         solved,
         units,
         bodies,

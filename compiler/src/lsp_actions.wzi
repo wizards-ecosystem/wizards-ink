@@ -48,10 +48,16 @@ pub fn at(
     }
     let source = snapshot.units[index]
     let range = tool_json.get(params, "range") ?? return Err("code action needs a range")
-    let start = try endpoint(source, range, "start")
-    let end = try endpoint(source, range, "end")
+    let start = try endpoint(source, try place(range, "start"), "start")
+    let last = try place(range, "end")
+    // LSP: a range holding a line's break ends at the next line's start, even past the last line.
+    let end = if last.column == 0 && last.line == source.starts.len() {
+        source.bytes.len()
+    } else {
+        try endpoint(source, last, "end")
+    }
     if start > end {
-        return Err("code action range ends before it starts")
+        return Err("range start must not follow range end")
     }
     var actions = List<json.Value>()
     for diagnostic in diagnostics.ordered(snapshot.analysis.issues[index]) {
@@ -89,7 +95,7 @@ fn accepts_quickfix(params: json.Value) -> Result<Bool, String> {
     Ok(kinds.contains("") || kinds.contains("quickfix"))
 }
 
-fn endpoint(source: Source, range: json.Value, edge: String) -> Result<Int, String> {
+fn place(range: json.Value, edge: String) -> Result<Position, String> {
     let value = tool_json.get(range, edge) ?? return Err("code action needs range.{edge}")
     let line =
         tool_json.integer(value, "line")
@@ -100,8 +106,16 @@ fn endpoint(source: Source, range: json.Value, edge: String) -> Result<Int, Stri
     if line > 2147483647 || column > 2147483647 {
         return Err("range.{edge} is outside the uinteger range")
     }
-    let offset = tool_locations.clamped_offset(source, Position(line, column))
-    Ok(offset ?? return Err("range.{edge} is outside the source"))
+    Ok(Position(line, column))
+}
+
+fn endpoint(source: Source, at: Position, edge: String) -> Result<Int, String> {
+    Ok(
+        tool_locations.clamped_offset(source, at)
+            ?? return Err(
+                "range.{edge} is outside the document or inside a UTF-16 surrogate pair",
+            ),
+    )
 }
 
 fn action(source: Source, uri: String, issue: Diagnostic, fix: FixIt) -> json.Value {

@@ -1,0 +1,43 @@
+// run
+resource Counter {
+    name: String
+    n: Int
+}
+
+fn close(c: Counter) uses io {
+    match c {
+        Counter(name: name, n: n) => print("closed {name} at {n}")
+    }
+}
+
+struct Pair {
+    first: Counter
+    second: Counter
+}
+
+fn bump(c: inout Counter, by: Int) uses io {
+    c.n += by
+}
+
+fn fail_on(n: Int) -> Int {
+    panic("an argument fails after reading {n}")
+}
+
+fn main() uses io {
+    let outcome = supervise {
+        var before = Counter(name: "before", n: 1)
+        var pair = Pair(
+            first: Counter(name: "first", n: 1),
+            second: Counter(name: "second", n: 1),
+        )
+        var after = Counter(name: "after", n: 1)
+        before.n += 1
+        after.n += 1
+        bump(&pair.first, fail_on(pair.first.n))
+        print("not reached")
+    }
+    match outcome {
+        Ok(_) => print("not reached")
+        Err(fault) => print("domain failed: {fault.message()}")
+    }
+}

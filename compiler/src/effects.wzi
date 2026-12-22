@@ -69,9 +69,9 @@ pub struct Analysis {
     test_sources: List<List<EffectSource>>
 }
 
-/// Where an effect enters a body.
+/// Where an effect, or for no id a suspension, enters a body.
 pub struct EffectSource {
-    id: Int
+    id: Int?
     kind: String
     name: String
     reason: String
@@ -312,7 +312,7 @@ fn program(
                     _ => retain(&reached, found, name)
                 }
             }
-            let row = node.index - body.first
+            let row = view.unwrapped(s, node).index - body.first
             p.defaults[(function, param)] = Default(
                 held: reached,
                 name: body.names.get(row) ?? None,
@@ -446,31 +446,35 @@ fn builtin_summary(found: World, builtin: Int) -> Summary {
     )
 }
 
-fn builtin_value_summary(found: World, builtin: Int) -> Summary {
+/// Whether calling the builtin may drop a value of its type parameters, whose effects a function
+/// type has no way to name.
+fn drops_generic(found: World, builtin: Int) -> Bool {
     let primitive = found.builtins[builtin]
-    var cleanup = primitive.cleanup
-    if let Some(first) = primitive.signature.params.get(0) {
-        if first.passing == world.Passing.Read {
-            var pending = [first.ty]
-            while let Some(ty) = pending.pop() {
-                match found.types.kind(ty) {
-                    Generic(index) => {
-                        if (primitive.generics.bounds[index] & world.copy) == 0 {
-                            cleanup.push(index)
-                        }
-                    }
-                    Tuple(parts) | Container(_, parts) | Nominal(_, parts) =>
-                        pending.extend(found.types.items(parts))
-                    Callable(parts, result, _) => {
-                        pending.extend(found.types.items(parts))
-                        pending.push(result)
-                    }
-                    _ => {}
+    if primitive.cleanup.len() > 0 {
+        return true
+    }
+    let first = primitive.signature.params.get(0) ?? return false
+    if first.passing != world.Passing.Read {
+        return false
+    }
+    var pending = [first.ty]
+    while let Some(ty) = pending.pop() {
+        match found.types.kind(ty) {
+            Generic(index) => {
+                if (primitive.generics.bounds[index] & world.copy) == 0 {
+                    return true
                 }
             }
+            Tuple(parts) | Container(_, parts) | Nominal(_, parts) =>
+                pending.extend(found.types.items(parts))
+            Callable(parts, result, _) => {
+                pending.extend(found.types.items(parts))
+                pending.push(result)
+            }
+            _ => {}
         }
     }
-    Summary(..builtin_summary(found, builtin), cleanup: set_of(cleanup))
+    false
 }
 
 fn with_origins(ids: List<Int>, provenance: String) -> Summary {
@@ -523,8 +527,10 @@ struct Site {
     frames: List<Int>
     captured: Map<Int, crossing.Refused>
     binding_values: Set<Int>
-    /// The ranges a `for` counts through, which build no value.
-    counted: Set<Int>
+    /// The ranges a `for` counts through and the tuples an assignment takes apart, never built.
+    unbuilt: Set<Int>
+    /// By each `spawn`, the last byte of the scope whose end waits for it.
+    waits: Map<Int, Int>
 }
 
 struct Reading {
@@ -555,15 +561,23 @@ struct Walk {
     joined: Int
 }
 
-/// What sources travel through: a frame, a slot of one, a row variable and a node's value.
+/// What sources travel through: a frame, the frame of a started task, a slot of a frame, a row
+/// variable and a node's value.
 enum Holder {
     InFrame(Int)
+    InTask(Int)
     InSlot(Int, Int)
     InRow(Int)
     InValue(Int)
 }
 
-fn site_of(p: Program, at: Int, block: NodeId, forwarded: List<Int>) -> Site {
+fn site_of(
+    p: Program,
+    at: Int,
+    block: NodeId,
+    forwarded: List<Int>,
+    meter: inout Meter,
+) -> Site {
     let body = p.bodies[at]
     let s = p.units[body.module - p.found.hosts].syntax
     var flags = body.slots.map(fn(_) { false })
@@ -581,20 +595,86 @@ fn site_of(p: Program, at: Int, block: NodeId, forwarded: List<Int>) -> Site {
         frames,
         captured: p.captured[at],
         binding_values: bound_values(s, body, block),
-        counted: counted_ranges(s, block),
+        waits: scope_ends(s, block, &meter),
+        unbuilt: unbuilt(s, block),
     )
 }
 
-fn counted_ranges(s: Syntax, block: NodeId) -> Set<Int> {
-    var counted = Set<Int>()
-    for index in block.index - s.tree.size[block.index] + 1..block.index {
-        if view.kind(s, NodeId(index)) == ForStmt {
-            if let Some(iterable) = view.children(s, NodeId(index)).get(1) {
-                counted.add(crossing.unwrapped(s, iterable).index)
+/// Children come before their parents, so going back each scope is met before what is in it.
+fn scope_ends(s: Syntax, block: NodeId, meter: inout Meter) -> Map<Int, Int> {
+    var waits = Map<Int, Int>()
+    if !meter.charge(s.tree.size[block.index], 0) {
+        return waits
+    }
+    var open = List<NodeId>()
+    for back in 0..s.tree.size[block.index] {
+        let node = NodeId(index: block.index - back)
+        while let Some(outer) = open.last() {
+            if outer.index - s.tree.size[outer.index] < node.index {
+                break
             }
+            let _ = open.pop()
+        }
+        match view.kind(s, node) {
+            ScopeExpr => open.push(node)
+            SpawnExpr => {
+                if let Some(outer) = open.last() {
+                    waits[node.index] = view.end(s, outer) - 1
+                }
+            }
+            _ => {}
         }
     }
-    counted
+    waits
+}
+
+fn unbuilt(s: Syntax, block: NodeId) -> Set<Int> {
+    var found = Set<Int>()
+    for index in block.index - s.tree.size[block.index] + 1..block.index {
+        let node = NodeId(index)
+        match view.kind(s, node) {
+            ForStmt => {
+                if let Some(iterable) = view.children(s, node).get(1) {
+                    let range = view.unwrapped(s, iterable)
+                    if view.kind(s, range) == RangeExpr {
+                        found.add(range.index)
+                    }
+                }
+            }
+            AssignStmt => {
+                let parts = view.children(s, node)
+                if parts.len() == 2 {
+                    take_apart(&found, s, parts[0], parts[1])
+                }
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
+fn take_apart(found: inout Set<Int>, s: Syntax, target: NodeId, value: NodeId) {
+    var pending = [(target, Some(value))]
+    while let Some((written, given)) = pending.pop() {
+        let tuple = view.unwrapped(s, written)
+        if view.kind(s, tuple) != TupleExpr {
+            continue
+        }
+        found.add(tuple.index)
+        let targets = view.children(s, tuple)
+        var values = targets.map(fn(_) -> NodeId? { None })
+        if let Some(given) = given {
+            let whole = view.unwrapped(s, given)
+            let parts = view.children(s, whole)
+            if view.kind(s, whole) == TupleExpr && parts.len() == targets.len() {
+                found.add(whole.index)
+                values = parts.map(fn(part) { Some(part) })
+            }
+        }
+        for at in 0..targets.len() {
+            pending.push((targets[at], values[at]))
+        }
+    }
 }
 
 /// Local bindings keep their actual function value facts. A return or argument flowing into a
@@ -655,13 +735,13 @@ fn assigned(s: Syntax, statement: NodeId) -> List<(NodeId, NodeId?)> {
     let first = parts.get(0) ?? return found
     var pending = [(first, parts.get(1))]
     while let Some((written, source)) = pending.pop() {
-        let target = crossing.unwrapped(s, written)
+        let target = view.unwrapped(s, written)
         if view.kind(s, target) != TupleExpr {
             found.push((target, source))
             continue
         }
         let targets = view.children(s, target)
-        let values = match source.map(fn(node) { crossing.unwrapped(s, node) }) {
+        let values = match source.map(fn(node) { view.unwrapped(s, node) }) {
             Some(value) if view.kind(s, value) == TupleExpr => view.children(s, value)
             _ => []
         }
@@ -690,6 +770,7 @@ fn walk(r: Reading, meter: inout Meter) -> Walk {
         closers: Map<Int, List<Int>>(),
         joined: 0,
     )
+    let refused = refused_rows(r.site.s, low, block.index)
     while w.again {
         w.again = false
         w.values = []
@@ -712,6 +793,9 @@ fn walk(r: Reading, meter: inout Meter) -> Walk {
             }
         }
         for index in low..block.index + 1 {
+            if refused.contains(index) {
+                continue
+            }
             visit(r, &w, NodeId(index))
             if !meter.charge(w.joined, 0) {
                 return w
@@ -720,6 +804,19 @@ fn walk(r: Reading, meter: inout Meter) -> Walk {
         }
     }
     w
+}
+
+/// The nodes inside a function refused where it stands, which the body around it never runs.
+fn refused_rows(s: Syntax, low: Int, high: Int) -> Set<Int> {
+    var inside = Set<Int>()
+    for at in low..high {
+        if s.tree.kinds[at] == RejectedFunction {
+            for within in at - s.tree.size[at] + 1..at {
+                inside.add(within)
+            }
+        }
+    }
+    inside
 }
 
 fn visit(r: Reading, w: inout Walk, node: NodeId) {
@@ -733,16 +830,24 @@ fn visit(r: Reading, w: inout Walk, node: NodeId) {
         ForStmt if walks_map(r, node) => absorb(&w, frame, allocation())
         _ => {}
     }
-    let counted = view.kind(s, node) == RangeExpr && r.site.counted.contains(node.index)
-    if !counted && builds_heap(r.p.found, s, body, node) {
+    if builds_heap(r.p.found, s, body, node) && !r.site.unbuilt.contains(node.index) {
         absorb(&w, frame, allocation())
     }
-    if view.kind(s, node) == SpawnExpr || view.kind(s, node) == SuperviseExpr {
+    let supervised = view.kind(s, node) == SuperviseExpr
+    if supervised || view.kind(s, node) == SpawnExpr {
         absorb(&w, frame, Summary(..nothing(), behavior: effect_rows.suspends))
+        let (kind, at) = if supervised {
+            ("supervise", Some(view.start(s, node)))
+        } else {
+            ("scope", r.site.waits[node.index])
+        }
+        if let Some(at) = at {
+            note(&w, frame, [None], (kind, "", "", ""), at)
+        }
     }
     if let Some(call) = body.calls[row] {
         called(r, &w, node, frame, call)
-    } else if matches_unknown(view.kind(s, node)) {
+    } else if body.broken[row] || matches_unknown(view.kind(s, node)) {
         absorb(&w, frame, incomplete())
     }
     let found = if body.closures[row].is_some() {
@@ -750,8 +855,9 @@ fn visit(r: Reading, w: inout Walk, node: NodeId) {
         if view.kind(s, node) == ClosureExpr {
             Some(Summary(..inner, capture: r.site.captured[row]))
         } else {
+            // The task suspends inside its body, not the function that started it.
             absorb(&w, frame, inner)
-            lead(&w, InFrame(frame), InFrame(row))
+            lead(&w, InFrame(frame), InTask(row))
             None
         }
     } else {
@@ -788,7 +894,8 @@ fn visit(r: Reading, w: inout Walk, node: NodeId) {
                     for branch in branches {
                         if let Some(held) = valued(r, w, Some(branch)) {
                             let at = view.start(s, branch)
-                            note(&w, frame, held.ground, ("retained", "", "", ""), at)
+                            let what = ("retained", "", "", "")
+                            note(&w, frame, held.ground.map(Some), what, at)
                         }
                     }
                 }
@@ -823,7 +930,9 @@ fn builds_heap(found: World, s: Syntax, body: Body, node: NodeId) -> Bool {
     let row = node.index - body.first
     match view.kind(s, node) {
         ClosureExpr | RangeExpr | SpawnExpr | SuperviseExpr | MapExpr => true
-        ListExpr | TupleExpr => view.children(s, node).len() > 0
+        ListExpr => view.children(s, node).len() > 0
+        // A refused `(e,)` is `e`.
+        TupleExpr => view.children(s, node).len() > 1
         StringExpr => view.child(s, node, StringHole).is_some()
         IndexExpr => body.indexes[row] == Some(typed.IndexKind.MapKey)
         UnaryExpr | BinaryExpr => match body
@@ -831,7 +940,9 @@ fn builds_heap(found: World, s: Syntax, body: Body, node: NodeId) -> Bool {
             .map(fn(ty) { found.types.kind(ty) }) {
             Some(Never) => false
             Some(Scalar(name)) => !found.built_in_types.foreign.contains_key(name)
-            _ => true
+            Some(_) => true
+            // The inner comparison of `a < b < c`, which is one expression over three operands.
+            None => false
         }
         CallExpr => match body.calls[row].map(fn(call) { call.callee }) {
             Some(Constructs(_)) | Some(Updates(_)) => true
@@ -898,7 +1009,7 @@ fn named(
 ) -> Summary {
     match found {
         FunctionRef(callee) => direct(r.summaries[callee])
-        BuiltinRef(builtin) => builtin_value_summary(r.p.found, builtin)
+        BuiltinRef(builtin) => builtin_summary(r.p.found, builtin)
         ConstantRef(id) =>
             join(
                 structural(r.p.found, ty, w.rows) ?? nothing(),
@@ -978,12 +1089,21 @@ fn absorb(w: inout Walk, frame: Int, found: Summary) {
     w.frames[frame] = join(held, Summary(..found, capture: None, unplaced: []))
 }
 
+/// Each effect of `ground`, and a suspension if `found` may suspend.
+fn entered(found: Summary, ground: List<Int>) -> List<Int?> {
+    var entered: List<Int?> = ground.map(Some)
+    if found.behavior & effect_rows.suspends != 0 {
+        entered.push(None)
+    }
+    entered
+}
+
 /// Each of `effects` enters the frame at `at` as `what`: a kind, a name, a reason and the call a
 /// handoff goes through.
 fn note(
     w: inout Walk,
     frame: Int,
-    effects: List<Int>,
+    effects: List<Int?>,
     what: (String, String, String, String),
     at: Int,
 ) {
@@ -997,7 +1117,7 @@ fn note(
 }
 
 fn entering(
-    effects: List<Int>,
+    effects: List<Int?>,
     (kind, name, reason, via): (String, String, String, String),
     at: Int,
 ) -> List<EffectSource> {
@@ -1012,17 +1132,18 @@ fn lead(w: inout Walk, into: Holder, from: Holder) {
 }
 
 /// The sources of a settled walk's own frame: those written in it and in every closure whose value
-/// it used.
+/// it used. What a task waits for suspends the task alone.
 fn gathered(r: Reading, w: Walk, meter: inout Meter) -> List<EffectSource> {
     var found = Set<EffectSource>()
-    var seen = Set<Holder>()
-    var pending = [InFrame(-1)]
-    while let Some(holder) = pending.pop() {
-        if seen.contains(holder) {
+    var seen = Set<(Holder, Bool)>()
+    var pending = [(InFrame(-1), false)]
+    while let Some((holder, inside)) = pending.pop() {
+        if seen.contains((holder, inside)) {
             continue
         }
-        seen.add(holder)
+        seen.add((holder, inside))
         let next = match holder {
+            InTask(row) => [InFrame(row)]
             InValue(row) => value_leads(r, row)
             InSlot(frame, slot) =>
                 w.leads[holder] ?? row_leads(r, slot_type(r.site, (frame, slot)))
@@ -1035,9 +1156,15 @@ fn gathered(r: Reading, w: Walk, meter: inout Meter) -> List<EffectSource> {
         if !meter.charge(1 + next.len() + 8 * entered.len(), 64 * entered.len()) {
             return []
         }
-        pending.extend(next)
+        let task = match holder {
+            InTask(_) => true
+            _ => inside
+        }
+        pending.extend(next.map(fn(from) { (from, task) }))
         for source in entered {
-            found.add(source)
+            if source.id.is_some() || !task {
+                found.add(source)
+            }
         }
     }
     found.to_list()
@@ -1184,7 +1311,7 @@ fn receiver_of(s: Syntax, node: NodeId) -> NodeId? {
     if view.kind(s, node) != CallExpr {
         return None
     }
-    let callee = view.children(s, node).get(0) ?? return None
+    let callee = view.callee(s, node) ?? return None
     if view.kind(s, callee) != FieldExpr {
         return None
     }
@@ -1204,7 +1331,7 @@ fn called(r: Reading, w: inout Walk, node: NodeId, frame: Int, call: typed.Call)
             let reached = r.summaries[callee]
             let name = r.p.found.fns[callee].name
             absorb(&w, frame, direct(reached))
-            note(&w, frame, reached.ground, ("call", name, "", ""), at)
+            note(&w, frame, entered(reached, reached.ground), ("call", name, "", ""), at)
             for param in 0..call.sources.len() {
                 if let Defaulted(_, _) = call.sources[param] {
                     if let Some(written) = r.p.defaults[(callee, param)] {
@@ -1247,14 +1374,20 @@ fn called(r: Reading, w: inout Walk, node: NodeId, frame: Int, call: typed.Call)
                     None => default_value(r, callee, param)
                 }
                 absorb(&w, frame, found)
-                note(&w, frame, found.unplaced, ("argument", name, "", ""), at)
+                note(
+                    &w,
+                    frame,
+                    entered(found, found.unplaced),
+                    ("argument", name, "", ""),
+                    at,
+                )
             }
         }
         CallsBuiltin(builtin) => {
             let name = r.p.found.builtins[builtin].name
             let summary = builtin_summary(r.p.found, builtin)
             absorb(&w, frame, summary)
-            note(&w, frame, summary.ground, ("call", name, "", ""), at)
+            note(&w, frame, entered(summary, summary.ground), ("call", name, "", ""), at)
             for ty in cleanup_arguments(r.p.found, call) {
                 abandon(r, &w, frame, ty, ("handoff", name, at))
             }
@@ -1265,17 +1398,23 @@ fn called(r: Reading, w: inout Walk, node: NodeId, frame: Int, call: typed.Call)
             let name = written_name(s, &w, node)
             let row = supplied(signature.effects)
             absorb(&w, frame, Summary(..row, ambient: row.ground))
-            note(&w, frame, row.ground, ("call", name, "", ""), at)
+            note(&w, frame, entered(row, row.ground), ("call", name, "", ""), at)
             for param in forwarded_params(r.p.found, signature) {
                 let given = argument(call.sources.get(param), args, receiver) ?? continue
                 let found = used(r, &w, frame, given)
                 absorb(&w, frame, found)
-                note(&w, frame, found.unplaced, ("argument", name, "", ""), at)
+                note(
+                    &w,
+                    frame,
+                    entered(found, found.unplaced),
+                    ("argument", name, "", ""),
+                    at,
+                )
             }
         }
         CallsValue(ty) => {
             absorb(&w, frame, allocation())
-            let callee = view.children(s, node).get(0) ?? return
+            let callee = view.callee(s, node) ?? return
             let value = valued(r, w, Some(callee))
             let row = structural(r.p.found, Some(ty), w.rows) ?? nothing()
             absorb(&w, frame, value ?? row)
@@ -1298,7 +1437,7 @@ fn called(r: Reading, w: inout Walk, node: NodeId, frame: Int, call: typed.Call)
                 note(
                     &w,
                     frame,
-                    held.unplaced,
+                    entered(held, held.unplaced),
                     ("call", name, "", ""),
                     view.start(s, branch),
                 )
@@ -1335,7 +1474,7 @@ fn default_value(r: Reading, callee: Int, param: Int) -> Summary {
     let written = r.p.defaults[(callee, param)] ?? return nothing()
     match written.name {
         Some(FunctionRef(function)) => direct(r.summaries[function])
-        Some(BuiltinRef(builtin)) => builtin_value_summary(r.p.found, builtin)
+        Some(BuiltinRef(builtin)) => builtin_summary(r.p.found, builtin)
         _ => structural(r.p.found, written.ty, Map<Int, Summary>()) ?? nothing()
     }
 }
@@ -1343,10 +1482,7 @@ fn default_value(r: Reading, callee: Int, param: Int) -> Summary {
 /// A slot lent to an `inout` parameter may hold whatever its row admits when the call writes it
 /// back.
 fn lend(r: Reading, w: inout Walk, frame: Int, arg: NodeId, ty: TypeId) {
-    var place = arg
-    while view.kind(r.site.s, place) == ParenExpr {
-        place = view.children(r.site.s, place).get(0) ?? return
-    }
+    let place = view.unwrapped(r.site.s, arg)
     let row = place.index - r.site.body.first
     let target = place_of(r.site, frame, r.site.body.names[row]) ?? return
     if let Some(found) = structural(r.p.found, Some(ty), w.rows) {
@@ -1393,7 +1529,8 @@ fn walked(
     at: Int,
     meter: inout Meter,
 ) -> (Summary, List<EffectSource>) {
-    let site = site_of(p, at, block, forwarded_params(p.found, declared.signature))
+    let forwarded = forwarded_params(p.found, declared.signature)
+    let site = site_of(p, at, block, forwarded, &meter)
     let reading = Reading(p, site, summaries)
     let read = walk(reading, &meter)
     var found = read.frames[-1] ?? nothing()
@@ -1478,7 +1615,8 @@ fn wrapper_summary(
         unplaced: [],
         evidence: [(class, declared.module, item, (slot, method), via)],
     )
-    (summary, entering(row.ground, ("contract", "", "", ""), declared.name_start))
+    let ground = row.ground.map(Some)
+    (summary, entering(ground, ("contract", "", "", ""), declared.name_start))
 }
 
 fn foreign_row(found: World, s: Syntax, module: Int, written: NodeId?) -> List<Int> {
@@ -1503,7 +1641,7 @@ fn summarize_test(
     let at = p.tests[index] ?? return (incomplete(), [])
     let s = p.units[declared.module - p.found.hosts].syntax
     let block = view.child(s, declared.node, Block) ?? return (nothing(), [])
-    let reading = Reading(p, site: site_of(p, at, block, []), summaries)
+    let reading = Reading(p, site: site_of(p, at, block, [], &meter), summaries)
     let read = walk(reading, &meter)
     (read.frames[-1] ?? nothing(), gathered(reading, read, &meter))
 }
@@ -1824,7 +1962,7 @@ fn abandon(
         }
         absorb(&w, frame, summary)
         let what = ("close", found.defs[def].name, reason, via)
-        note(&w, frame, summary.ground, what, at)
+        note(&w, frame, entered(summary, summary.ground), what, at)
     }
 }
 
@@ -1929,7 +2067,8 @@ fn clauses(
         let checked = if declared.public {
             public_clause(p.found, declared, found.ground, at)
         } else {
-            private_clause(p.found, declared, found.ground, carried, erased, at)
+            let hidden = erased || found.incomplete
+            private_clause(p.found, declared, found.ground, carried, hidden, at)
         }
         if let Some(diagnostic) = checked {
             let issue = if diagnostic.code == "missing-effect" {
@@ -2220,7 +2359,7 @@ fn stored_values(
             OfFunction(index) => forwarded_params(p.found, p.found.fns[index].signature)
             _ => []
         }
-        let site = site_of(p, index, body.root, forwarded)
+        let site = site_of(p, index, body.root, forwarded, &meter)
         let reading = Reading(p, site, summaries: analysis.functions)
         let found = walk(reading, &meter)
         dirty_callbacks(reading, found, callbacks, &diagnostics)
@@ -2435,7 +2574,7 @@ fn polymorphic_values(
                     "`{p.found.fns[function].name}` forwards parameter-dependent effects, so it cannot be used as a value: call it directly, or wrap it in a closure"
                 }
                 Some(BuiltinRef(builtin)) => {
-                    if builtin_value_summary(p.found, builtin).cleanup.len() == 0 {
+                    if !drops_generic(p.found, builtin) {
                         continue
                     }
                     "`{p.found.builtins[builtin].name}` forwards parameter-dependent cleanup effects, so it cannot be used as a value: call it here, or wrap it in a closure"

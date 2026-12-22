@@ -185,9 +185,56 @@ pub fn arguments(s: Syntax, call: NodeId) -> List<Written> {
     found
 }
 
+/// An expression without the parentheses around it.
+pub fn unwrapped(s: Syntax, node: NodeId) -> NodeId {
+    var found = node
+    while kind(s, found) == ParenExpr {
+        found = children(s, found).get(0) ?? break
+    }
+    found
+}
+
+/// Where a node is, or for one that wrote nothing what holds it, or the end of the item whose body is missing.
+pub fn place(s: Syntax, node: NodeId) -> (Int, Int) {
+    var at = node.index
+    while s.spans.starts[at] == s.spans.ends[at] {
+        let empty = at
+        at += 1
+        while at < s.tree.size.len() && at - s.tree.size[at] >= empty {
+            at += 1
+        }
+        if at == s.tree.size.len() {
+            return (0, 0)
+        }
+    }
+    let end = s.spans.ends[at]
+    match (kind(s, node), kind(s, NodeId(index: at))) {
+        (Block, FnItem | TestItem) if at != node.index => (end, end)
+        _ => (s.spans.starts[at], end)
+    }
+}
+
+/// What a call calls, through parentheses, except that a parenthesized field is a value, not a method.
+pub fn callee(s: Syntax, call: NodeId) -> NodeId? {
+    let written = children(s, call).get(0) ?? return None
+    let inner = unwrapped(s, written)
+    Some(if kind(s, inner) == FieldExpr { written } else { inner })
+}
+
+/// A parameter's type; what stands before the `:` is no type, though a missing name there is an error tree.
+pub fn param_type(s: Syntax, param: NodeId) -> NodeId? {
+    let after = token_of(s, param, Colon).map(fn(token) { word_at(s, token).end }) ?? 0
+    for part in children(s, param) {
+        if is_type(kind(s, part)) && start(s, part) >= after {
+            return Some(part)
+        }
+    }
+    None
+}
+
 /// What a dot call is made on: the expression before its `.`.
 pub fn receiver(s: Syntax, call: NodeId) -> NodeId? {
-    let callee = children(s, call).get(0) ?? return None
+    let callee = callee(s, call) ?? return None
     if kind(s, callee) != FieldExpr {
         return None
     }
@@ -261,4 +308,81 @@ pub fn is_pattern(kind: NodeKind) -> Bool {
         PathPat | TuplePat | LiteralPat | RangePat | OrPat | ErrorTree => true
         _ => false
     }
+}
+
+pub fn lacks_expression(s: Syntax, node: NodeId) -> Bool {
+    let count = expressions(s, node).len()
+    match kind(s, node) {
+        LetStmt | ConstItem => value_after(s, node, Eq).is_none()
+        MatchArm => value_after(s, node, FatArrow).is_none()
+        ForStmt => count < 2 || value_after(s, node, In).is_none()
+        WhileStmt if child(s, node, LetCondition).is_none() => count < 2
+        ParenExpr |
+            ExprStmt |
+            AssertStmt |
+            StringHole |
+            RejectedStringHole |
+            RefExpr |
+            LoopStmt |
+            WhileStmt |
+            FnItem |
+            TestItem |
+            RejectedFunction => count == 0
+        Arg => count == 0 && child(s, node, RefExpr).is_none()
+        AssignStmt | MapEntry => count < 2
+        _ => false
+    }
+}
+
+pub fn lacks_pattern(s: Syntax, node: NodeId) -> Bool {
+    match kind(s, node) {
+        LetStmt | ForStmt | MatchArm | LetCondition | PatArg | Param =>
+            patterns(s, node).len() == 0
+        _ => false
+    }
+}
+
+/// A node's child expressions.
+pub fn expressions(s: Syntax, node: NodeId) -> List<NodeId> {
+    children(s, node).filter(fn(child) { is_expression(kind(s, child)) })
+}
+
+/// A node's child patterns.
+pub fn patterns(s: Syntax, node: NodeId) -> List<NodeId> {
+    children(s, node).filter(fn(child) { is_pattern(kind(s, child)) })
+}
+
+pub fn value_after(s: Syntax, node: NodeId, marker: TokenKind) -> NodeId? {
+    let from = token_of(s, node, marker).map(fn(at) { s.tokens.starts[at + 1] }) ?? 0
+    for child in expressions(s, node) {
+        if start(s, child) >= from {
+            return Some(child)
+        }
+    }
+    None
+}
+
+/// Whether a node leaves out an expression or a pattern its form needs.
+pub fn lacks_part(s: Syntax, node: NodeId) -> Bool {
+    let written = fn(part) { start(s, part) < end(s, part) }
+    let count = expressions(s, node).filter(written).len()
+    lacks_expression(s, node) || lacks_pattern(s, node)
+        || match kind(s, node) {
+            UnaryExpr |
+                FieldExpr |
+                TryExpr |
+                SpawnExpr |
+                ScopeExpr |
+                CallExpr |
+                MatchExpr |
+                LetCondition |
+                ParenExpr |
+                ExprStmt |
+                LoopStmt => count == 0
+            PatArg => !patterns(s, node).any(written)
+            BinaryExpr | IndexExpr | RangeExpr => count < 2
+            IfExpr => count < if child(s, node, LetCondition).is_some() { 1 } else { 2 }
+            ClosureExpr => child(s, node, Block).is_none()
+            _ => false
+        }
 }

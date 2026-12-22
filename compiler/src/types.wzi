@@ -132,6 +132,13 @@ pub fn kind(types: Types, ty: TypeId) -> Type {
     types.kinds[ty.index]
 }
 
+pub fn callable(types: Types, ty: TypeId) -> Bool {
+    match types.kind(ty) {
+        Callable(_, _, _) => true
+        _ => false
+    }
+}
+
 pub fn items(types: Types, parts: Run) -> List<TypeId> {
     var found = List<TypeId>()
     for at in parts.start..parts.start + parts.count {

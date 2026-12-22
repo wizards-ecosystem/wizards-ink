@@ -1,0 +1,75 @@
+// run
+// rules: R-SCOPE
+resource Ledger {
+    name: String
+}
+
+fn close(l: Ledger) uses io {
+    match l {
+        Ledger(name: name) => print("closed {name}")
+    }
+}
+
+fn make(name: String) -> Ledger {
+    Ledger(name: name)
+}
+
+fn by_return() uses io {
+    let older = Ledger(name: "return older")
+    scope {
+        let body = Ledger(name: "return body")
+        let _ = spawn make("return child")
+        return
+    }
+}
+
+fn by_break() uses io {
+    let older = Ledger(name: "break older")
+    loop {
+        let round = Ledger(name: "break round")
+        scope {
+            let body = Ledger(name: "break body")
+            let _ = spawn make("break child")
+            break
+        }
+    }
+    print("after the loop")
+}
+
+fn by_continue() uses io {
+    let older = Ledger(name: "continue older")
+    for i in 0..2 {
+        let round = Ledger(name: "continue round {i}")
+        scope {
+            let body = Ledger(name: "continue body {i}")
+            let _ = spawn make("continue child {i}")
+            continue
+        }
+    }
+    print("after the rounds")
+}
+
+fn refuse() -> Result<Int, String> {
+    Err("refused")
+}
+
+fn by_try() -> Result<Int, String> uses io {
+    let older = Ledger(name: "try older")
+    scope {
+        let body = Ledger(name: "try body")
+        let _ = spawn make("try child")
+        let n = try refuse()
+        print("not reached {n}")
+    }
+    Ok(0)
+}
+
+fn main() uses io {
+    by_return()
+    by_break()
+    by_continue()
+    match by_try() {
+        Ok(_) => print("not reached")
+        Err(why) => print(why)
+    }
+}

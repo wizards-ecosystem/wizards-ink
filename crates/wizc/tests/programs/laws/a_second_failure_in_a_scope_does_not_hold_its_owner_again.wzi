@@ -1,0 +1,89 @@
+// run
+// rules: R-CANCEL, R-CANCEL-TASK, R-CHILD-FAIL, R-SCHEDULE
+import std.time
+
+resource Outer {
+    never: Channel<Int>
+    go: Channel<Int>
+}
+
+resource Noisy {
+    name: String
+}
+
+fn close(n: Noisy) uses io {
+    match n {
+        Noisy(name: name) => print("closed {name}")
+    }
+}
+
+fn parked(never: Channel<Int>) uses io {
+    let held = Noisy(name: "the parked child's")
+    let _: Int? = never.receive()
+    let _ = held
+}
+
+resource Faulty {
+    name: String
+}
+
+fn close(f: Faulty) {
+    match f {
+        Faulty(name: name) => panic("closing {name} fails")
+    }
+}
+
+fn hold_faulty(never: Channel<Int>) uses io {
+    let held = Faulty(name: "the first child's")
+    let _: Int? = never.receive()
+    print("not reached")
+    let _ = held
+}
+
+fn fails(go: Channel<Int>) {
+    let _: Int? = go.receive()
+    panic("a child of the close fails")
+}
+
+fn close(o: Outer) uses io, time {
+    match o {
+        Outer(never: never, go: go) => {
+            let held = Noisy(name: "the close's own")
+            scope {
+                let _ = spawn hold_faulty(never)
+                let _ = spawn parked(never)
+                let _ = spawn fails(go)
+                time.sleep_ms(1000)
+                print("not reached")
+            }
+            let _ = held
+        }
+    }
+}
+
+fn closes(never: Channel<Int>, go: Channel<Int>) uses io, time {
+    let _ = Outer(never: never, go: go)
+    print("not reached")
+}
+
+fn waits(wake: Channel<Int>) uses io {
+    let _: Int? = wake.receive()
+    print("woken")
+}
+
+fn main() uses io, time {
+    let never: Channel<Int> = channel(0)
+    let go: Channel<Int> = channel(0)
+    let wake: Channel<Int> = channel(0)
+    let turn: Channel<Int> = channel(0)
+    scope {
+        let closing = spawn closes(never, go)
+        let _ = spawn waits(wake)
+        time.sleep_ms(1)
+        let _ = spawn turn.send(1)
+        go.send(1)
+        let _ = turn.receive()
+        closing.cancel()
+        wake.send(1)
+    }
+}

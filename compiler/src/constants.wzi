@@ -139,18 +139,18 @@ fn read_by(
                 }
             }
             ParenExpr | TupleExpr | ListExpr | RangeExpr | BinaryExpr => {
-                pending.extend(expressions(s, node).reversed())
+                pending.extend(view.expressions(s, node).reversed())
             }
             UnaryExpr => {
                 if view.has_token(s, node, Bang) || view.has_token(s, node, Tilde)
                     || view.has_token(s, node, Minus) {
-                    pending.extend(expressions(s, node).reversed())
+                    pending.extend(view.expressions(s, node).reversed())
                 }
             }
             MapExpr => {
                 var parts = List<NodeId>()
                 for entry in view.children_of(s, node, MapEntry) {
-                    parts.extend(expressions(s, entry))
+                    parts.extend(view.expressions(s, entry))
                 }
                 pending.extend(parts.reversed())
             }
@@ -159,7 +159,7 @@ fn read_by(
                 for hole in view.children(s, node) {
                     let kind = view.kind(s, hole)
                     if kind == StringHole || kind == RejectedStringHole {
-                        if let Some(inside) = expressions(s, hole).get(0) {
+                        if let Some(inside) = view.expressions(s, hole).get(0) {
                             holes.push(inside)
                         }
                     }
@@ -167,13 +167,13 @@ fn read_by(
                 pending.extend(holes.reversed())
             }
             CallExpr => {
-                let callee = expressions(s, node).get(0) ?? continue
+                let callee = view.callee(s, node) ?? continue
                 var head: NodeId? = Some(callee)
                 if view.kind(s, callee) == FieldExpr {
                     if view.words(s, callee).len() == 0 {
                         continue
                     }
-                    head = expressions(s, callee).get(0)
+                    head = view.expressions(s, callee).get(0)
                 }
                 pending.extend(arguments(s, node).reversed())
                 if let Some(first) = head {
@@ -182,7 +182,7 @@ fn read_by(
             }
             FieldExpr => {
                 let member = view.words(s, node).get(0) ?? continue
-                let base = expressions(s, node).get(0) ?? continue
+                let base = view.expressions(s, node).get(0) ?? continue
                 match imported(found, ids, s, module, base, member.text) {
                     Some(id) if !view.has_token(s, node, QuestionDot) => reads.push(id)
                     _ => pending.push(base)
@@ -192,10 +192,6 @@ fn read_by(
         }
     }
     reads
-}
-
-fn expressions(s: Syntax, node: NodeId) -> List<NodeId> {
-    view.children(s, node).filter(fn(child) { view.is_expression(view.kind(s, child)) })
 }
 
 /// A call's argument values in the order they are evaluated: a struct update's base first.
@@ -220,7 +216,7 @@ fn arguments(s: Syntax, call: NodeId) -> List<NodeId> {
     var values = List<NodeId>()
     for at in order {
         let holder = view.child(s, args[at], RefExpr) ?? args[at]
-        if let Some(value) = expressions(s, holder).get(0) {
+        if let Some(value) = view.expressions(s, holder).get(0) {
             values.push(value)
         }
     }

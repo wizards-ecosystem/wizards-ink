@@ -1,0 +1,41 @@
+// run
+// rules: R-SCOPE, R-DOMAIN-FAIL, R-CANCEL, R-CANCEL-TASK
+resource Faulty {
+    never: Channel<Int>
+}
+
+fn close(f: Faulty) {
+    match f {
+        Faulty(never: _) => panic("closing fails")
+    }
+}
+
+fn boom() {
+    panic("boom")
+}
+
+fn hold(never: Channel<Int>) uses io {
+    let held = Faulty(never: never)
+    let _: Int? = never.receive()
+    print("not reached")
+    let _ = held
+}
+
+fn main() uses io {
+    let ready: Channel<Int> = channel(0)
+    let never: Channel<Int> = channel(0)
+    scope {
+        let supervisor = spawn supervise { boom() }
+        let _ = spawn ready.send(1)
+        let _ = ready.receive()
+        supervisor.cancel()
+    }
+    print("the contained panic is dropped")
+    scope {
+        let supervisor = spawn supervise { hold(never) }
+        let _ = spawn ready.send(1)
+        let _ = ready.receive()
+        supervisor.cancel()
+    }
+    print("not reached")
+}

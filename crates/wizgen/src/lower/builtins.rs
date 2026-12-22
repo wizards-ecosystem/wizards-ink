@@ -79,7 +79,7 @@ runtime! {
     stack_exhausted: wizzy_stack_exhausted(I64, I32) -> I32;
     memory: wizzy_memory_exceeded(I64, I64, I32) -> I32;
     depth: wizzy_depth_exceeded(I64, I32) -> I32;
-    checkpoint: wizzy_checkpoint(I64, I32) -> I32;
+    checkpoint: wizzy_checkpoint(I64, I32, I32) -> I32;
     trace: wizzy_trace(I64, I32);
     root: wizzy_root(I64, I32) -> I64;
     outcome: wizzy_outcome(I64, I64) -> I32;

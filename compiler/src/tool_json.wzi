@@ -108,6 +108,21 @@ pub fn texts(values: List<json.Value>) -> List<String>? {
     Some(found)
 }
 
+/// Every object with its keys in order, as stage 0 writes a report it gathers.
+pub fn ordered(value: json.Value) -> json.Value {
+    match value {
+        json.Value.Array(items) => json.Value.Array(items.map(ordered))
+        json.Value.Object(fields) => {
+            var members = fields.map(
+                fn(field) { member(field.key, ordered(field.value)) },
+            )
+            members.sort_by_key(fn(member) { member.key })
+            json.Value.Object(members)
+        }
+        _ => value
+    }
+}
+
 /// Indent the compact encoding between tokens, preserving quoted text and empty collections.
 pub fn pretty<T: json.Json>(value: T) -> String {
     let document = json.write(value)

@@ -1,7 +1,7 @@
 # ADR-0140: Teardown retires through bounded synthetic turns
 
 - Status: accepted
-- Amended by: [ADR-0209](0209-observable-cleanup-is-lexical.md) (a value that reaches a channel is drained where it is released, so `unbudgeted_drained` can be nonzero in a program that uses channels; while a channel is live, a release that leaves more than 1024 values walks the rest outside the per-turn bound to find those values, as ADR-0209's note of 2026-11-21 says)
+- Amended by: [ADR-0209](0209-observable-cleanup-is-lexical.md) (a value that reaches a channel is drained where it is released, so `unbudgeted_drained` can be nonzero in a program that uses channels; while a channel is live, a release that leaves more than 1024 values walks the rest outside the per-turn bound to find those values, as ADR-0209's note of 2026-11-21 says), and by the note of 2026-12-22 at the end (the per-turn bound is the VM's)
 - Extended by: [ADR-0146](0146-a-literal-string-is-rooted-for-the-life-of-the-process.md)
   (a rooted literal node is owned by the process root, so machine teardown has nothing of it to retire),
   and by [ADR-0206](0206-a-graph-domain-is-a-tagged-value-whose-handles-are-checked-positions.md) (a domain's slots drain by cursor under the per-turn bound)
@@ -176,3 +176,9 @@ shutdown are the stress case.
 > - A runtime target arrives where synthetic turns cannot run after the scheduler is gone.
 > - Graph domains ([ADR-0131](0131-identity-lives-in-an-owned-graph-domain.md)) are built and
 >   a domain's payloads cannot be reclaimed in per-turn batches of retired nodes.
+
+**Amended 2026-12-22.** The per-turn bound is the VM's. Native code has no deferred queue: its drain
+([`object.rs`](../../crates/wizexec/src/compiled/object.rs)) frees a value of any size in one step, so
+native teardown is not the VM's, against what Interactions says. This is accepted: the operating system
+preempts native code, so the machine does not stall, and the program's other tasks wait for that one
+drop.

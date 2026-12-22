@@ -1,0 +1,14 @@
+// run
+fn probe(name: String, value: Int) -> Int uses io {
+    print(name)
+    value
+}
+
+fn main() uses io {
+    let rising = probe("a", 1) < probe("b", 2) <= probe("c", 2)
+    print("{rising}")
+    let stopped = probe("d", 3) < probe("e", 1) < probe("f", 5)
+    print("{stopped}")
+    let falling = probe("g", 9) >= probe("h", 4) > probe("i", 1)
+    print("{falling}")
+}

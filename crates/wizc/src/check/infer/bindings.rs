@@ -202,22 +202,11 @@ impl Checker<'_> {
         ty: &Ty,
         message: impl FnOnce(&dyn Budget, &str) -> CheckResult<String>,
     ) -> CheckResult<Ty> {
-        let shown = self.show_resolved(ty)?;
+        let shown = self.show(ty)?;
         shown.retire_in(self.budget, |shown| {
             self.error(code, span, message(self.budget, shown)?)
         })?;
         materialize::error_type(self.budget)
-    }
-
-    pub(super) fn show_resolved(&self, ty: &Ty) -> CheckResult<PrepaidText> {
-        display_prepaid_in(
-            &self.resolve(ty)?,
-            &crate::check::types::WithParams {
-                names: self.world,
-                params: &self.generic_names,
-            },
-            self.budget,
-        )
     }
 
     pub(super) fn show(&self, ty: &Ty) -> CheckResult<PrepaidText> {
@@ -246,7 +235,7 @@ impl Checker<'_> {
         return_type: &Ty,
     ) -> CheckResult<()> {
         self.budget.work(1)?;
-        if return_type.is_unit() {
+        if self.shallow(return_type)?.is_unit() {
             let tail = match &self.ast.expr(body).kind {
                 ExprKind::Block(block) => block.tail,
                 _ => None,
@@ -256,7 +245,10 @@ impl Checker<'_> {
             {
                 return Ok(());
             }
-            let span = tail.map_or(self.ast.expr(body).span, |tail| self.ast.expr(tail).span);
+            let span = match tail {
+                Some(tail) => self.ast.statement_span_in(self.budget, tail)?,
+                None => self.ast.expr(body).span,
+            };
             self.push_discarded_obligation(self.copy_ty(body_ty)?, span)
         } else {
             self.flow_into(
@@ -881,7 +873,8 @@ impl Checker<'_> {
                 break;
             }
         }
-        if all_used || self.holds_a_mark(self.ast.expr(body.key).span)? {
+        let span = self.ast.expr(body.key).span;
+        if all_used || self.holds_a_mark(span)? || self.ast.cut_short_within(self.budget, span)? {
             return Ok(());
         }
         for local in &body.locals {

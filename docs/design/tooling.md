@@ -165,7 +165,7 @@ meanings.
 | `behavior` | Derived facts such as `state`, `suspend` and `terminate`, separate from authority |
 | `unknown` | The summary is incomplete; reported inference and behavior are known lower bounds |
 | `origins` | Nominal authority origins and their capture provenance |
-| `sources` | Where each effect enters the callable's own text, each `{effect, kind, name, reason, via, line}`: a `call` of `name`, an `argument` passed to `name`, which calls it, the `close` of resource `name` because the callable `owned` it, `borrowed` it `inout` and would close it on a panic, or made a `handoff` to the call `via`, the `contract` of the `binding` or `component` member it wraps, or a `retained` function value it returns, stores or passes on; one entry per distinct source at its first line, with the effect as it entered, where `inferred` is canonical (`fs` covers `fs.read`); `ambient` is a declaration and has no source, and a callable of another package has no `sources` ([ADR-0243](../decisions/0243-wzi-effects-says-where-each-effect-enters-a-function.md)) |
+| `sources` | Where each effect enters the callable's own text, each `{effect, kind, name, reason, via, line}`: a `call` of `name`, an `argument` passed to `name`, which calls it, the `close` of resource `name` because the callable `owned` it, `borrowed` it `inout` and would close it on a panic, or made a `handoff` to the call `via`, the `contract` of the `binding` or `component` member it wraps, the end of a `scope` that started a task, a `supervise` that waits for its body, or a `retained` function value it returns, stores or passes on; a source of possible suspension has `behavior: "suspend"` in place of `effect`; one entry per distinct source at its first line, with the effect as it entered, where `inferred` is canonical (`fs` covers `fs.read`); `ambient` is a declaration and has no source, and a callable of another package has no `sources` ([ADR-0243](../decisions/0243-wzi-effects-says-where-each-effect-enters-a-function.md)) |
 | `forwards` | Parameters whose authority the callable forwards |
 | `cleanup_forwards` | Type parameters whose structural cleanup the callable may run |
 | `evidence` | The foreign reaches of the callable, each `{class, via}`: the set of [ADR-0197](../decisions/0197-evidence-is-a-set-a-wrapper-cannot-shrink.md), joined through calls; an empty array means `checked` |
@@ -813,7 +813,10 @@ CLI surface), and fuzzing.
    runs syntax and semantic fixes to a fixed point, formats parseable outputs, and rechecks
    before staging any file: a fixed root module that shows an error the original did not
    show on the same token refuses the whole commit (`fix-left-an-error`), and a name another
-   package declares is reported for that package, not renamed. It verifies the backed-up originals still match the analyzed
+   package declares is reported for that package, not renamed. A name the program's errors
+   leave with no meaning could be a use the rename misses or a clash with the new name, so
+   `wzi fix` leaves out a rename from or to it and an explicit rename is refused
+   (`not-renamable`). It verifies the backed-up originals still match the analyzed
    revisions, then installs every staged output or restores every original. `--check`
    executes the identical virtual transaction without touching the filesystem.
 

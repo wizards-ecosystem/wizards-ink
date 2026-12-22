@@ -191,8 +191,20 @@ impl<'meter, 'db> Dependencies<'meter, 'db> {
 }
 
 impl Lowerer<'_, '_, '_> {
-    pub(super) fn walk_node(&mut self, role: Role, node: NodeId) -> Result<Built, CompilerError> {
-        self.walk(Input::new(self.meter, role, Some(node), self.span(node)?)?)
+    /// A node's span, or `around` for a node that holds no token: what could not be read there is still found inside what holds it.
+    pub(super) fn span_within(&self, node: NodeId, around: Span) -> Result<Span, CompilerError> {
+        let span = self.span(node)?;
+        Ok(if span.is_empty() { around } else { span })
+    }
+
+    pub(super) fn walk_node(
+        &mut self,
+        role: Role,
+        node: NodeId,
+        around: Span,
+    ) -> Result<Built, CompilerError> {
+        let span = self.span_within(node, around)?;
+        self.walk(Input::new(self.meter, role, Some(node), span)?)
     }
 
     pub(super) fn finish_completed(
@@ -329,15 +341,17 @@ impl Lowerer<'_, '_, '_> {
     }
 
     fn dependencies(&self, input: Input, node: NodeId) -> Result<Vec<Input>, CompilerError> {
-        let mut inputs = Dependencies::new(self.meter, self.span(node)?);
+        let mut inputs = Dependencies::new(self.meter, self.span_within(node, input.span)?);
         match input.role {
-            Role::Expr => return self.expr_dependencies(node),
+            Role::Expr => return self.expr_dependencies(node, inputs.span),
             Role::Pat => match self.kind(node)? {
                 N::PathPat => {
                     if let Some(list) = self.node_of(node, N::PatArgList)? {
+                        let around = self.span_within(list, inputs.span)?;
                         for arg in self.nodes(list, |kind| kind == N::PatArg)? {
                             self.meter.work(1)?;
-                            inputs.add_at(Role::Pat, self.pat_child(arg)?, self.span(arg)?)?;
+                            let span = self.span_within(arg, around)?;
+                            inputs.add_at(Role::Pat, self.pat_child(arg)?, span)?;
                         }
                     }
                 }
@@ -357,10 +371,11 @@ impl Lowerer<'_, '_, '_> {
                         Some(&next) => self.kind(next)? == N::ErrorTree,
                         None => false,
                     };
-                    inputs.add_at(Role::Stmt { cut_short }, Some(child), self.span(child)?)?;
+                    let span = self.span_within(child, inputs.span)?;
+                    inputs.add_at(Role::Stmt { cut_short }, Some(child), span)?;
                 }
             }
-            Role::Stmt { .. } => return self.statement_dependencies(node),
+            Role::Stmt { .. } => return self.statement_dependencies(node, inputs.span),
             Role::Args => {
                 inputs.add_each(Role::Arg, self.nodes(node, |kind| kind == N::Arg)?)?;
             }
@@ -369,7 +384,7 @@ impl Lowerer<'_, '_, '_> {
                 inputs.add_at(
                     Role::Expr,
                     self.expr_children(target)?.first().copied(),
-                    self.span(target)?,
+                    self.span_within(target, inputs.span)?,
                 )?;
             }
             Role::ClosureParams => {
@@ -391,7 +406,9 @@ impl Lowerer<'_, '_, '_> {
             Role::FunctionParam => {
                 inputs.add(Role::Pat, self.pat_child(node)?)?;
                 inputs.add(Role::Type, self.type_child(node)?)?;
-                inputs.add_present(Role::Expr, self.expr_children(node)?.first().copied())?;
+                if self.has(node, T::Eq)? {
+                    inputs.add_present(Role::Expr, self.expr_after(node, T::Eq)?)?;
+                }
             }
             Role::StringParts => {
                 inputs.add_each(
@@ -418,8 +435,8 @@ impl Lowerer<'_, '_, '_> {
         Ok(inputs.values)
     }
 
-    fn expr_dependencies(&self, node: NodeId) -> Result<Vec<Input>, CompilerError> {
-        let mut inputs = Dependencies::new(self.meter, self.span(node)?);
+    fn expr_dependencies(&self, node: NodeId, span: Span) -> Result<Vec<Input>, CompilerError> {
+        let mut inputs = Dependencies::new(self.meter, span);
         match self.kind(node)? {
             N::StringExpr | N::RejectedStringExpr => {
                 inputs.add(Role::StringParts, Some(node))?;
@@ -441,8 +458,9 @@ impl Lowerer<'_, '_, '_> {
                 for entry in self.nodes(node, |kind| kind == N::MapEntry)? {
                     self.meter.work(1)?;
                     let nodes = self.expr_children(entry)?;
-                    inputs.add_at(Role::Expr, nodes.first().copied(), self.span(entry)?)?;
-                    inputs.add_at(Role::Expr, nodes.get(1).copied(), self.span(entry)?)?;
+                    let span = self.span_within(entry, inputs.span)?;
+                    inputs.add_at(Role::Expr, nodes.first().copied(), span)?;
+                    inputs.add_at(Role::Expr, nodes.get(1).copied(), span)?;
                 }
             }
             N::BinaryExpr if let Some(chain) = self.comparison_chain(node)? => {
@@ -505,8 +523,12 @@ impl Lowerer<'_, '_, '_> {
         Ok(inputs.values)
     }
 
-    fn statement_dependencies(&self, node: NodeId) -> Result<Vec<Input>, CompilerError> {
-        let mut inputs = Dependencies::new(self.meter, self.span(node)?);
+    fn statement_dependencies(
+        &self,
+        node: NodeId,
+        span: Span,
+    ) -> Result<Vec<Input>, CompilerError> {
+        let mut inputs = Dependencies::new(self.meter, span);
         match self.kind(node)? {
             N::LetStmt => {
                 inputs.add(Role::Pat, self.pat_child(node)?)?;
@@ -528,7 +550,8 @@ impl Lowerer<'_, '_, '_> {
                 inputs.add(Role::Expr, expressions.first().copied())?;
             }
             N::ForStmt => {
-                inputs.add(Role::Expr, self.node_of(node, N::Block)?)?;
+                let blocks = self.nodes(node, |kind| kind == N::Block)?;
+                inputs.add(Role::Expr, blocks.last().copied())?;
                 inputs.add(Role::Pat, self.pat_child(node)?)?;
                 inputs.add(Role::Expr, self.expr_after(node, T::In)?)?;
             }

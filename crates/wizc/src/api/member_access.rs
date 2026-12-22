@@ -414,20 +414,14 @@ impl ProgramView<'_> {
         } else {
             ReceiverUse::Read
         };
-        let caller_bounds = match projection.fn_at(index, offset)? {
-            Some(id) => {
-                request.work(1)?;
-                self.checked.world.fn_info(id).bounds.as_slice()
-            }
-            None => &[],
-        };
+        let caller = projection.fn_at(index, offset)?;
         projection.append_ufcs_candidates(
             module_id(index),
             projection::DotReceiver {
                 ty: &ty,
                 usage: receiver_use,
             },
-            caller_bounds,
+            caller,
             &mut symbols,
             &mut capacity,
         )?;
@@ -442,7 +436,7 @@ impl ProgramView<'_> {
                     ty: &place.ty,
                     usage: ReceiverUse::Inout,
                 },
-                caller_bounds,
+                caller,
                 &mut symbols,
                 &mut capacity,
             )?;

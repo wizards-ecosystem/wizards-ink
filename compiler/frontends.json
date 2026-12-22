@@ -30,6 +30,13 @@
   "tree": true
 },
 {
+  "name": "fix leaves out a rename that an error may hide a use from",
+  "args": ["fix", "--json"],
+  "files": {"wzi.toml": "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\n", "src/terms.wzi": "pub fn answer(myReady: Int) -> Int { myReady }\n", "src/main.wzi": "import terms\n\ninterface Shape {\n    fn area(my_shape: Self, my_scale: Int) -> Int\n}\n\nfn main() {}\n\nfn part() -> Int {\n    let myValue = 1\n    foo(myValue) = 3\n    let myOther = 2;\n    myOther\n}\n\nstruct Hook {\n    myRun: fn() -> Int\n}\n\nfn go(hook: Hook) -> Int { hook.myRun() }\n\nfn sized<S: Shape>(shape: S) -> Int {\n    let myShape = 1\n    let myScale = 2\n    let _ = 3 terms.answer(myReady: myScale)\n    shape.area(my_scale: myShape)\n}\n"},
+  "cwd": "{dir}",
+  "tree": true
+},
+{
   "name": "merge combines independent private effects",
   "args": ["merge", "{dir}/base", "{dir}/ours", "{dir}/theirs"],
   "files": {"base": "fn greet() {}\n", "ours": "fn greet() uses io {}\n", "theirs": "fn greet() uses env {}\n"},
@@ -51,6 +58,11 @@
   }
 },
 {
+  "name": "run lends a closure to a requirement and takes a loop's list from a block",
+  "args": ["run", "{dir}/main.wzi", "--allow", "io"],
+  "files": {"main.wzi": "interface Visits {\n    fn visit(self: Self, each: fn(Int) -> ())\n}\n\nstruct Pair {\n    left: Int\n    right: Int\n}\n\nconform Pair to Visits {\n    fn visit(self: Pair, each: fn(Int) -> ()) {\n        each(self.left)\n        (each)(self.right)\n    }\n}\n\nresource Token {\n    id: Int\n}\n\nfn close(token: Token) uses io {\n    let Token(id) = token\n    print(\"closed {id}\")\n}\n\nfn moved(token: Token) -> Int uses io {\n    close(token)\n    1\n}\n\nfn total<T: Visits>(from: T) -> Int {\n    var sum = 0\n    visit(from, fn(n) { sum += n })\n    sum\n}\n\nfn main() uses io {\n    let pair = (Pair)(left: 1, right: 2)\n    let idle: fn() uses io = fn() {}\n    idle()\n    for name in { [\"ink\", \"quill\"] } {\n        print(name)\n    }\n    print(\"{total(pair)} {moved(Token(id: 3))}\")\n}\n"}
+},
+{
   "name": "run preserves guest input and literal arguments",
   "args": ["run", "{dir}/main.wzi", "--allow", "io", "--allow", "env", "--", "--literal"],
   "files": {"main.wzi": "import std.env\nimport std.io\n\nfn main() uses env, io {\n    let line = io.read_line().unwrap().unwrap()\n    print(\"{env.args()[1]} {line}\")\n}\n"},
@@ -61,10 +73,12 @@
   "args": ["lsp"],
   "steps": [
     {"send": {"method": "initialize", "params": {"capabilities": {"general": {"positionEncodings": ["utf-8"]}}}, "id": "utf-8 only", "jsonrpc": "2.0"}},
-    {"send": {"method": "initialize", "params": {}, "id": "init", "jsonrpc": "2.0"}},
+    {
+      "raw": "Content-Length: 70\r\n\r\n{\"method\": \"initialize\", \"params\": {}, \"id\": \"init\", \"jsonrpc\": \"2.0\"}Content-Length: 73\r\n\r\n{\"method\": \"$/cancelRequest\", \"params\": {\"id\": \"init\"}, \"jsonrpc\": \"2.0\"}",
+      "expect": {"id": "init", "jsonrpc": "2.0", "error": {"code": -32800, "message": "the request was cancelled"}}
+    },
     {"send": {"method": "initialize", "params": {}, "id": "again", "jsonrpc": "2.0"}},
     {"send": {"method": "initialized", "params": {}, "jsonrpc": "2.0"}},
-    {"send": {"method": "$/cancelRequest", "params": {"id": "init"}, "jsonrpc": "2.0"}},
     {"send": {"method": "textDocument/documentSymbol", "params": {"textDocument": {"uri": "untitled:x"}}, "id": "unknown", "jsonrpc": "2.0"}},
     {"send": {"method": "textDocument/hover", "params": {"textDocument": {"uri": "untitled:missing"}, "position": {"line": 0, "character": 0}}, "id": "not open", "jsonrpc": "2.0"}},
     {"send": {"method": "textDocument/hover", "params": {"textDocument": {"uri": "file:///etc/passwd"}, "position": {"line": 0, "character": 0}}, "id": "outside", "jsonrpc": "2.0"}},
@@ -174,6 +188,7 @@
   },
   "args": ["def-hash", "{dir}/work/src/main.wzi", "--json"]
 },
+{"name": "def-hash of a program with errors", "files": {"flawed.wzi": "fn main() { let _: Int = true }\n"}, "args": ["def-hash", "{dir}/flawed.wzi"]},
 {
   "name": "authority serve",
   "args": ["serve"],
@@ -247,7 +262,7 @@
   "name": "effects reach",
   "files": {
     "authority.wzi": "fn invoke(work: fn() -> Int) -> Int { work() }\n\nfn answer() -> Int { 42 }\n\nfn defaulted(items: List<Int> = [1]) -> Int { items.len() }\n\nfn with_default() -> Int { defaulted() }\n\npub fn emit() uses io { print(\"hello\") }\n\nfn main() uses io {\n    let _ = invoke(work: answer)\n    emit()\n}\n\ntest \"effect\" { print(\"test\") }\n",
-    "reach.wzi": "pub enum ClockError {\n    Failed(Int64)\n}\n\npub fn from_code(code: Int64) -> ClockError { ClockError.Failed(code) }\n\nbinding clock from \"libclock\" {\n    abi c\n    trust trusted-native\n    affinity any\n    twin none\n    error ClockError\n\n    fn ticks() -> Int64\n        symbol \"clock_ticks\"\n        returns value\n        callbacks none\n        reentrancy none\n}\n\nfn read_clock() -> Int64 { clock.ticks() }\nlet held = read_clock\nlet fetch = held\n\nfn indirect() -> Int64 { fetch() }\n\nfn unpack() -> Int64 {\n    let (f, _) = (read_clock, 1)\n    f()\n}\n\nfn invoke(work: fn() -> Int64 = fetch) -> Int64 { work() }\nfn answer() -> Int64 { 42 }\nfn explicit() -> Int64 { invoke(answer) }\nfn omitted() -> Int64 { invoke() }\n\nfn main() {\n    let _ = indirect()\n    let _ = unpack()\n    let _ = explicit()\n    let _ = omitted()\n}\n",
+    "reach.wzi": "pub enum ClockError {\n    Failed(Int64)\n}\n\npub fn from_code(code: Int64) -> ClockError { ClockError.Failed(code) }\n\nbinding clock from \"libclock\" {\n    abi c\n    trust trusted-native\n    affinity any\n    twin none\n    error ClockError\n\n    fn ticks() -> Int64\n        symbol \"clock_ticks\"\n        returns value\n        callbacks none\n        reentrancy none\n}\n\nfn read_clock() -> Int64 { clock.ticks() }\nlet held = read_clock\nlet fetch = held\n\nfn indirect() -> Int64 { fetch() }\n\nfn unpack() -> Int64 {\n    let (f, _) = (read_clock, 1)\n    f()\n}\n\nfn invoke(work: fn() -> Int64 = fetch) -> Int64 { work() }\nfn answer() -> Int64 { 42 }\nfn explicit() -> Int64 { invoke(answer) }\nfn omitted() -> Int64 { invoke() }\n\nfn main() {\n    let _ = indirect()\n    let _ = unpack()\n    let _ = explicit()\n    let _ = omitted()\n}\n\nfn tally(low: inout Int, high: inout Int) -> Bool {\n    (low, high) = (high, low)\n    for step in low..high {\n        low += step\n    }\n    low < high < 9\n}\n\nfn note(marks: inout Map<Int, Bool>) {\n    marks[1] = true\n}\n",
     "transition.wzi": "pub fn chosen() uses io {}\n",
     "transition.txt": "pub fn chosen() uses io { print(\"new\") }\n",
     "packaged/wzi.toml": "[package]\nname = \"capabilities_fixture\"\nversion = \"1.0.0\"\ntoolchain = \"0.3.0\"\n",
@@ -257,7 +272,7 @@
 },
 {
   "name": "effects sources",
-  "files": {"sources.wzi": "resource Pass {\n    holder: String\n}\n\nfn close(pass: Pass) uses io {\n    match pass {\n        Pass(holder) => print(\"{holder} hands back the pass\")\n    }\n}\n\nfn twice(step: fn(Int)) {\n    step(1)\n    step(2)\n}\n\nfn loud() -> fn(Int) uses io {\n    fn(n) { print(\"step {n}\") }\n}\n\nfn stamp(pass: inout Pass) uses io {\n    pass.holder = \"{pass.holder}!\"\n}\n\nfn hand(desk: Channel<Pass>, holder: String) uses io {\n    desk.send(Pass(holder))\n}\n\npub enum ClockError {\n    Failed(Int64)\n}\n\npub fn from_code(code: Int64) -> ClockError { ClockError.Failed(code) }\n\nbinding clock from \"libclock\" {\n    abi c\n    trust trusted-native\n    affinity any\n    twin none\n    error ClockError\n\n    fn ticks() -> Int64 uses io\n        symbol \"clock_ticks\"\n        returns value\n        callbacks none\n        reentrancy none\n}\n\nstruct Hook {\n    run: fn() uses io\n}\n\nfn hush() {}\n\nfn shout() uses io { print(\"shout\") }\n\nfn choose(c: Bool, hook: Hook) uses io {\n    (hook.run)()\n    (if c { shout } else { hush })()\n}\n\nfn rotate(step: fn() uses io) uses io {\n    var current = step\n    for _ in 0..2 {\n        current()\n        current = fn() { print(\"turn\") }\n    }\n}\n\nfn joined(c: Bool, step: fn() uses io) uses io {\n    twice(if c { fn(n) { print(\"one {n}\") } } else { loud() })\n    let f = if c { fn() { print(\"two\") } } else { step }\n    f()\n}\n\nfn total(n: Int) -> Int {\n    var sum = 0\n    for i in 0..n { sum += i }\n    sum\n}\n\nfn main() uses io {\n    twice(loud())\n    var pass = Pass(holder: \"ana\")\n    stamp(&pass)\n    let desk: Channel<Pass> = channel(1)\n    hand(desk, \"bo\")\n    choose(true, Hook(run: shout))\n    rotate(shout)\n    joined(false, shout)\n    let _ = clock.ticks()\n}\n"},
+  "files": {"sources.wzi": "resource Pass {\n    holder: String\n}\n\nfn close(pass: Pass) uses io {\n    match pass {\n        Pass(holder) => print(\"{holder} hands back the pass\")\n    }\n}\n\nfn twice(step: fn(Int)) {\n    step(1)\n    step(2)\n}\n\nfn loud() -> fn(Int) uses io {\n    fn(n) { print(\"step {n}\") }\n}\n\nfn stamp(pass: inout Pass) uses io {\n    pass.holder = \"{pass.holder}!\"\n}\n\nfn hand(desk: Channel<Pass>, holder: String) uses io {\n    desk.send(Pass(holder))\n}\n\npub enum ClockError {\n    Failed(Int64)\n}\n\npub fn from_code(code: Int64) -> ClockError { ClockError.Failed(code) }\n\nbinding clock from \"libclock\" {\n    abi c\n    trust trusted-native\n    affinity any\n    twin none\n    error ClockError\n\n    fn ticks() -> Int64 uses io\n        symbol \"clock_ticks\"\n        returns value\n        callbacks none\n        reentrancy none\n}\n\nstruct Hook {\n    run: fn() uses io\n}\n\nfn hush() {}\n\nfn shout() uses io { print(\"shout\") }\n\nfn choose(c: Bool, hook: Hook) uses io {\n    (hook.run)()\n    (if c { shout } else { hush })()\n}\n\nfn rotate(step: fn() uses io) uses io {\n    var current = step\n    for _ in 0..2 {\n        current()\n        current = fn() { print(\"turn\") }\n    }\n}\n\nfn joined(c: Bool, step: fn() uses io) uses io {\n    twice(if c { fn(n) { print(\"one {n}\") } } else { loud() })\n    let f = if c { fn() { print(\"two\") } } else { step }\n    f()\n}\n\nfn queue(desk: Channel<Int>, n: Int) {\n    desk.send(n)\n}\n\nfn crew(desk: Channel<Int>) {\n    let more = fn(n: Int) { desk.send(n) }\n    scope {\n        let _ = spawn queue(desk, 1)\n        scope {}\n        let _ = spawn more(2)\n    }\n    let _ = supervise { desk.receive() }\n    more(3)\n}\n\nfn total(n: Int) -> Int {\n    var sum = 0\n    for i in 0..n { sum += i }\n    sum\n}\n\nfn quiet() {\n    let idle: fn() uses io = hush\n    idle()\n    let still: fn() uses io = fn() {}\n    still()\n}\n\nfn main() uses io {\n    twice(loud())\n    quiet()\n    var pass = Pass(holder: \"ana\")\n    stamp(&pass)\n    let desk: Channel<Pass> = channel(1)\n    hand(desk, \"bo\")\n    choose(true, Hook(run: shout))\n    rotate(shout)\n    joined(false, shout)\n    let _ = clock.ticks()\n}\n"},
   "args": ["effects", "{dir}/sources.wzi"]
 },
 {
@@ -461,7 +476,7 @@
   "args": ["serve"],
   "files": {
     "src/main.wzi": "import terms\n\nfn main() {\n    let value = terms.answer(ready: 1)\n    let _ = value\n}\n",
-    "src/terms.wzi": "pub fn answer(ready: Int) -> Int { ready }\n\npub fn limit() -> Int { 0 }\n\nstruct Record {\n    label: Int\n}\n\nfn record() -> Int {\n    let label = 1\n    let made = Record(label)\n    {\n        let Record(label) = made\n        label\n    }\n}\n\nfn capture() -> Int {\n    let outside = 1\n    {\n        let candidate = 2\n        outside + candidate\n    }\n}\n\npub effect cache.read\npub effect cache.write\n\npub fn shout() uses io { print(\"shout\") }\n",
+    "src/terms.wzi": "pub fn answer(ready: Int) -> Int { ready }\n\npub fn limit() -> Int { 0 }\n\nstruct Record {\n    label: Int\n}\n\nfn record() -> Int {\n    let label = 1\n    let made = Record(label)\n    {\n        let Record(label) = made\n        label\n    }\n}\n\nfn capture() -> Int {\n    let outside = 1\n    {\n        let candidate = 2\n        outside + candidate\n    }\n}\n\npub effect cache.read\npub effect cache.write\n\npub fn shout() uses io { print(\"shout\") }\n\nfn main() {}\n",
     "src/mirror.wzi": "pub fn answer(ready: Int) -> Int { ready }\n\npub fn limit() -> Int { 0 }\n\nstruct Record {\n    label: Int\n}\n\nfn record() -> Int {\n    let label = 1\n    let made = Record(label)\n    {\n        let Record(label) = made\n        label\n    }\n}\n\nfn capture() -> Int {\n    let outside = 1\n    {\n        let candidate = 2\n        outside + candidate\n    }\n}\n\npub effect cache.read\npub effect cache.write\n"
   },
   "tree": true,
@@ -481,6 +496,24 @@
     {"send": {"method": "rename", "params": {"file": "{dir}/src/main.wzi", "line": 3, "column": 23, "new_name": "CamelCase"}, "id": "invalid"}},
     {"send": {"method": "edit", "params": {"file": "{dir}/src/main.wzi", "source": "/// Revising 🌿\nimport terms\n\nfn main() {\n    let value = terms.answer(ready: 1)\n    let _ = value\n}\n"}, "id": "edit"}},
     {"send": {"method": "rename", "params": {"file": "{dir}/src/main.wzi", "line": 4, "column": 23, "new_name": "fetch"}, "id": "unsaved"}},
+    {"send": {"method": "edit", "params": {"file": "{dir}/src/main.wzi", "source": "import terms\n\nfn main() {\n    let value: String = terms.answer(ready: 1)\n    value.\n    let _ = value\n}\n"}, "id": "break"}},
+    {"send": {"method": "rename", "params": {"file": "{dir}/src/main.wzi", "line": 3, "column": 32, "new_name": "fetch"}, "id": "in errors"}},
+    {"send": {"method": "contextFor", "params": {"file": "{dir}/src/main.wzi", "line": 2, "column": 8}, "id": "signature"}},
+    {"send": {"method": "rename", "params": {"file": "{dir}/src/terms.wzi", "line": 28, "column": 3, "new_name": "start"}, "id": "not the entry"}},
+    {"send": {"method": "edit", "params": {"file": "{dir}/src/main.wzi", "source": "pub effect ledger\n\nbinding clock from \"libclock\" {\n    abi c\n    trust trusted-native\n    affinity any\n    twin none\n\n    fn tick(step: Int) -> Int uses ledger\n        symbol \"clock_tick\"\n        returns value\n        callbacks none\n        reentrancy none\n}\n\nfn first(items: List<Int>) -> Int uses ledger {\n    match items.get(0) {\n        Some(item) => clock.tick(step: item)\n        None => 0\n    }\n}\n"}, "id": "bind"}},
+    {"send": {"method": "rename", "params": {"file": "{dir}/src/main.wzi", "line": 8, "column": 35, "new_name": "journal"}, "id": "row"}},
+    {"send": {"method": "rename", "params": {"file": "{dir}/src/main.wzi", "line": 2, "column": 8, "new_name": "watch"}, "id": "binding"}},
+    {"send": {"method": "rename", "params": {"file": "{dir}/src/main.wzi", "line": 8, "column": 7, "new_name": "pulse"}, "id": "member"}},
+    {"send": {"method": "rename", "params": {"file": "{dir}/src/main.wzi", "line": 17, "column": 8, "new_name": "Present"}, "id": "built in"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/src/main.wzi", "line": 17, "column": 8}, "id": "built in docs"}},
+    {"send": {"method": "edit", "params": {"file": "{dir}/src/main.wzi", "source": "interface Shape {\n    fn area(value: Self) -> Int\n    fn area(value: Self) -> Int\n    fn side(value: Self) -> Int\n}\n\nstruct Pair {\n    first: Int\n    first: Int\n    last: Int\n}\n\nfn ends(pair: Pair) -> Int { pair.last }\n\nfn outer() {\n    fn inner() {\n        let other = 2\n    }\n    let total = 1\n    let _ = total\n    let count = 2\n    let copy = 3 count\n}\n"}, "id": "refused parts"}},
+    {"send": {"method": "rename", "params": {"file": "{dir}/src/main.wzi", "line": 18, "column": 8, "new_name": "sum"}, "id": "outer binding"}},
+    {"send": {"method": "rename", "params": {"file": "{dir}/src/main.wzi", "line": 16, "column": 12, "new_name": "sum"}, "id": "nested binding"}},
+    {"send": {"method": "rename", "params": {"file": "{dir}/src/main.wzi", "line": 3, "column": 7, "new_name": "edge"}, "id": "requirement after a repeated one"}},
+    {"send": {"method": "rename", "params": {"file": "{dir}/src/main.wzi", "line": 9, "column": 4, "new_name": "end"}, "id": "field after a repeated one"}},
+    {"send": {"method": "rename", "params": {"file": "{dir}/src/main.wzi", "line": 20, "column": 8, "new_name": "number"}, "id": "unread use"}},
+    {"send": {"method": "rename", "params": {"file": "{dir}/src/main.wzi", "line": 20, "column": 8, "new_name": "number"}, "id": "unread use refused"}, "expect": {"ok": false, "error": "not-renamable: the program's errors leave what `count` means at {dir}/src/main.wzi:22:18 unknown, so the rename could miss it or change it: fix them first"}},
+    {"send": {"method": "rename", "params": {"file": "{dir}/src/main.wzi", "line": 18, "column": 8, "new_name": "count"}, "id": "unread use of the new name"}, "expect": {"ok": false, "error": "not-renamable: the program's errors leave what `count` means at {dir}/src/main.wzi:22:18 unknown, so the rename could miss it or change it: fix them first"}},
     {"send": {"method": "shutdown", "id": "shutdown"}}
   ]
 },
@@ -526,6 +559,7 @@
 {"name": "check clean file", "files": {"clean.wzi": "fn main() {}\n"}, "args": ["check", "{dir}/clean.wzi"]},
 {"name": "check error and warning", "files": {"flawed.wzi": "fn main() {\n    let _: Int = true\n}\n\nfn later() -> Int { ??? }\n"}, "args": ["check", "{dir}/flawed.wzi"]},
 {"name": "check error and warning json", "files": {"flawed.wzi": "fn main() {\n    let _: Int = true\n}\n\nfn later() -> Int { ??? }\n"}, "args": ["check", "{dir}/flawed.wzi", "--format", "json"]},
+{"name": "check refuses misread names, literals and values", "files": {"refused.wzi": "fn long(work: fn() uses (fs.read, fs.write)) {}\n\nenum Ink {\n    Wet\n    Dry\n}\n\nenum Page {\n    Dry\n    Torn(Int)\n}\n\nresource Token {\n    id: Int\n}\n\nfn read(ink: Ink) -> Int {\n    match ink {\n        Dry => 1\n        Ink => 2\n    }\n}\n\nfn numbers() -> Uint8 {\n    let small: Int8 = -129\n    300\n}\n\nfn passed(value: Int) -> Int {\n    let kept = (value)\n    if (value) { 1 } else { 2 }\n}\n\ntest \"count\" {\n    1\n}\n"}, "args": ["check", "{dir}/refused.wzi", "--format", "json"]},
 {"name": "check project denying warnings", "files": {"proj/wzi.toml": "[package]\nname = \"proj\"\nversion = \"0.1.0\"\nlevel = \"2026\"\n", "proj/src/main.wzi": "import helper\n\nfn main() {\n    let _ = helper.number()\n}\n", "proj/src/helper.wzi": "pub fn number() -> Int { ??? }\n"}, "args": ["check", "{dir}/proj", "--deny-warnings", "--format=json"]},
 {"name": "check sibling dependency", "files": {"app/wzi.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nhelper = { path = \"../helper\" }\n", "app/src/main.wzi": "import helper.tools\n\nfn main() {\n    assert tools.answer() == 42\n}\n", "helper/wzi.toml": "[package]\nname = \"helper\"\nversion = \"0.1.0\"\n", "helper/src/tools.wzi": "pub fn answer() -> Int { 42 }\n"}, "cwd": "{dir}", "args": ["check", "app"]},
 {"name": "check project", "files": {"proj/wzi.toml": "[package]\nname = \"proj\"\nversion = \"0.1.0\"\nlevel = \"2026\"\n", "proj/src/main.wzi": "import helper\n\nfn main() {\n    let _ = helper.number()\n}\n", "proj/src/helper.wzi": "pub fn number() -> Int { ??? }\n"}, "cwd": "{dir}/proj", "args": ["check"]},
@@ -753,6 +787,17 @@
   ]
 },
 {
+  "name": "rename charges its candidate no answer limit",
+  "args": ["serve", "--compiler-limits", "{\"diagnostics\":0}"],
+  "files": {"src/main.wzi": "fn one() {}\n\nfn two() {}\n\nfn main() {\n    one()\n    two()\n}\n"},
+  "steps": [
+    {"send": {"method": "open", "params": {"root": "{dir}"}, "id": 1}},
+    {"send": {"method": "rename", "params": {"file": "{dir}/src/main.wzi", "line": 0, "column": 3, "new_name": "two"}, "id": 2}},
+    {"send": {"method": "rename", "params": {"file": "{dir}/src/main.wzi", "line": 0, "column": 3, "new_name": "three"}, "id": 3}},
+    {"send": {"method": "shutdown", "id": 4}}
+  ]
+},
+{
   "name": "rename source changed",
   "args": ["serve"],
   "files": {
@@ -861,6 +906,53 @@
     {"send": {"method": "edit", "params": {"file": "{dir}/shared/tests/terms.wzi", "source": "fn duplicate() {}\n"}, "id": "refuse-duplicate"}},
     {"send": {"method": "open", "params": {"file": "{dir}/shared/src/terms.wzi"}, "id": "from-project"}},
     {"send": {"method": "shutdown", "id": 10}}
+  ]
+},
+{
+  "name": "hover says who closes a resource",
+  "args": ["serve"],
+  "files": {"lease.wzi": "/// A lease on a room.\nresource Lease {\n    holder: String\n}\n\nstruct Pair {\n    left: Lease\n    right: Lease\n}\n\nstruct Desk {\n    clerk: Task<Lease>\n}\n\nfn close(lease: Lease) uses io {\n    let Lease(holder) = lease\n    print(\"released {holder}\")\n}\n\nfn holders(leases: read List<Lease>) -> Int { leases.len() }\n\nfn rename(lease: inout Lease) uses io {\n    lease.holder = \"bo\"\n}\n\nfn store(leases: List<Lease>) -> Int uses io { leases.len() }\n\nfn ignore(_: Int, lease: Lease) uses io {\n    print(lease.holder)\n}\n\nfn keep<resource T, U>(kept: T, plain: U) -> T {\n    let _ = plain\n    kept\n}\n\nfn find(holder: String) -> Result<Lease, String> { Ok(Lease(holder)) }\n\nfn main() uses io {\n    let one = Lease(holder: \"ana\")\n    let many = [Lease(holder: \"cy\"), Lease(holder: \"di\")]\n    let count = holders(many)\n    let _ = count\n    let _ = one\n    let Pair(left, right) = Pair(left: Lease(holder: \"l\"), right: Lease(holder: \"r\"))\n    let (spare, number) = (Lease(holder: \"s\"), 4)\n    if let Ok(held) = find(\"ed\") {\n        print(held.holder)\n    }\n    match find(\"fay\") {\n        Ok(_) => print(\"found\")\n        Err(why) => print(why)\n    }\n    scope {\n        let task = spawn find(\"gil\")\n        let desk = Desk(clerk: spawn Lease(holder: \"hal\"))\n        let _ = spawn find(\"ivy\")\n        let _ = desk\n    }\n    let show = fn(n: Int) {\n        let inner = Lease(holder: \"{n}\")\n        print(inner.holder)\n    }\n    show(number)\n    let _ = supervise {\n        let guarded = Lease(holder: \"jo\")\n        print(guarded.holder)\n    }\n    print(\"{left.holder} {right.holder} {spare.holder}\")\n}\n\nfn allowance(lease: read Lease) -> Int { lease.holder.len() }\n\nfn work(lease: read Lease) {\n    let _ = supervise restart(limit: allowance(lease)) { 1 }\n}\n", "nested.wzi": "resource Lease {\n    holder: String\n}\n\nfn close(lease: Lease) uses io {\n    let Lease(holder) = lease\n    print(holder)\n}\n\nfn outer(kept: read Lease) {\n    fn inner(mine: Lease) {\n        let _ = mine\n    }\n}\n"},
+  "steps": [
+    {"send": {"method": "open", "params": {"file": "{dir}/lease.wzi"}, "id": "open"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/lease.wzi", "line": 14, "column": 9}, "id": "own close, declared"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/lease.wzi", "line": 15, "column": 24}, "id": "own close, used"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/lease.wzi", "line": 15, "column": 8}, "id": "resource constructor"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/lease.wzi", "line": 15, "column": 14}, "id": "plain field"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/lease.wzi", "line": 19, "column": 11}, "id": "read, declared"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/lease.wzi", "line": 19, "column": 46}, "id": "read, used"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/lease.wzi", "line": 21, "column": 10}, "id": "inout, declared"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/lease.wzi", "line": 22, "column": 4}, "id": "inout, used"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/lease.wzi", "line": 25, "column": 9}, "id": "by value list, declared"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/lease.wzi", "line": 25, "column": 47}, "id": "by value list, used"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/lease.wzi", "line": 27, "column": 10}, "id": "parameter not taken"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/lease.wzi", "line": 27, "column": 18}, "id": "by value, declared"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/lease.wzi", "line": 28, "column": 10}, "id": "by value, used"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/lease.wzi", "line": 31, "column": 23}, "id": "resource type parameter, declared"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/lease.wzi", "line": 33, "column": 4}, "id": "resource type parameter, used"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/lease.wzi", "line": 39, "column": 8}, "id": "binding"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/lease.wzi", "line": 40, "column": 8}, "id": "list"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/lease.wzi", "line": 41, "column": 24}, "id": "list, lent"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/lease.wzi", "line": 42, "column": 8}, "id": "copied discard"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/lease.wzi", "line": 43, "column": 8}, "id": "discard"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/lease.wzi", "line": 43, "column": 12}, "id": "moved"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/lease.wzi", "line": 44, "column": 8}, "id": "struct constructor"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/lease.wzi", "line": 44, "column": 13}, "id": "taken from a struct"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/lease.wzi", "line": 45, "column": 8}, "id": "tuple pattern"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/lease.wzi", "line": 45, "column": 9}, "id": "taken from a tuple"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/lease.wzi", "line": 46, "column": 11}, "id": "variant"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/lease.wzi", "line": 46, "column": 14}, "id": "taken from a variant"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/lease.wzi", "line": 50, "column": 11}, "id": "discarded payload"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/lease.wzi", "line": 54, "column": 12}, "id": "task"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/lease.wzi", "line": 55, "column": 12}, "id": "struct holding a task"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/lease.wzi", "line": 56, "column": 12}, "id": "task not kept"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/lease.wzi", "line": 57, "column": 12}, "id": "discarded struct holding a task"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/lease.wzi", "line": 60, "column": 12}, "id": "in a closure, declared"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/lease.wzi", "line": 61, "column": 14}, "id": "in a closure, used"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/lease.wzi", "line": 65, "column": 12}, "id": "in a supervised body"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/lease.wzi", "line": 74, "column": 47}, "id": "read in a supervise policy"}},
+    {"send": {"method": "open", "params": {"file": "{dir}/nested.wzi"}, "id": "open nested"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/nested.wzi", "line": 10, "column": 13}, "id": "in a refused nested function"}},
+    {"send": {"method": "shutdown", "id": "end"}}
   ]
 },
 {

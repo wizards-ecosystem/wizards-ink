@@ -418,7 +418,7 @@ impl<'checker, 'input> Patterns<'checker, 'input> {
     ) -> CheckResult<()> {
         let budget = self.checker.budget;
         let result = (|| {
-            let shown = self.checker.show_resolved(&expected)?;
+            let shown = self.checker.show(&expected)?;
             shown.retire_in(budget, |shown| {
                 let types = self.tuple_element_types(pat, &items, &expected, span, shown)?;
                 for pat in items.iter().skip(types.len()) {
@@ -470,7 +470,8 @@ impl<'checker, 'input> Patterns<'checker, 'input> {
             }
             Ty::Never => materialize::sequence(budget, items, |_| materialize::never_type(budget))?,
             Ty::Tuple(parts) => std::mem::take(parts),
-            Ty::Var(_) | Ty::Error => {
+            Ty::Error => materialize::sequence(budget, items, |_| materialize::error_type(budget))?,
+            Ty::Var(_) => {
                 let types = self.checker.fresh_many(items.len())?;
                 let copied = materialize::copy_tys(budget, &types)?;
                 let found = materialize::tuple_type(budget, copied)?;

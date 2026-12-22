@@ -93,7 +93,7 @@ impl World {
         self.resolve_resource_cleanups_with(&Controlled(budget), module_id, diagnostics, storage)
     }
 
-    pub(in crate::check) fn holds_resource_with_bounds_in(
+    pub(crate) fn holds_resource_with_bounds_in(
         &self,
         budget: &dyn Budget,
         ty: &Ty,
@@ -129,7 +129,7 @@ impl World {
             let mut assignment_capacity = 0;
             for (index, info) in self.structs.iter().enumerate() {
                 meter.work(1)?;
-                if !info.resource || info.module != module_id {
+                if !info.resource || info.module != module_id || info.name.is_empty() {
                     continue;
                 }
                 let id = StructId(index as u32);

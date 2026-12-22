@@ -1,0 +1,10 @@
+// check-fail
+enum Shape {
+    Rect(width: Int, Int) //~ ERROR mixed-payload-labels
+    Line(Int, length: Int) //~ ERROR mixed-payload-labels
+    Dot
+}
+
+fn main() uses io {
+    print("not run")
+}

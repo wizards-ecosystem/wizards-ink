@@ -42,12 +42,7 @@ pub fn collect(snapshot: Snapshot) -> Result<List<Item>, String> {
 }
 
 pub fn read(snapshot: Snapshot, side: String) -> Result<Surface, String> {
-    let errors = def_hash.error_count(snapshot)
-    if errors > 0 {
-        return Err(
-            "the {side} has {errors} error diagnostics; an interface is read from a program that checks",
-        )
-    }
+    let hashes = try def_hash.collect(snapshot, side)
     let found = snapshot.analysis.program.world
     var functions = Map<(Int, Int), Int>()
     for id in 0..found.fns.len() {
@@ -60,7 +55,6 @@ pub fn read(snapshot: Snapshot, side: String) -> Result<Surface, String> {
         let def = found.consts[id]
         constants[(def.module, def.name)] = typed[id] ?? continue
     }
-    let hashes = try def_hash.collect(snapshot)
     let surface = Surface(items: [], hashes, functions)
     var rows = List<Item>()
     for hash in hashes {
@@ -81,7 +75,6 @@ fn item_json(item: Item) -> json.Value {
         tool_json.member("kind", json.Value.Text(item.kind)),
         tool_json.member("name", json.Value.Text(item.name)),
         tool_json.member("signature", json.Value.Text(item.signature)),
-        tool_json.member("def_hash", def_hash.hash_json(item.sha256)),
     ]
     if let Some(ceiling) = item.ceiling {
         fields.push(tool_json.member("uses", tool_json.strings(ceiling)))
@@ -89,6 +82,7 @@ fn item_json(item: Item) -> json.Value {
     if let Some(allocation_free) = item.allocation_free {
         fields.push(tool_json.member("fip", json.Value.Bool(allocation_free)))
     }
+    fields.push(tool_json.member("def_hash", def_hash.hash_json(item.sha256)))
     tool_json.object(fields)
 }
 

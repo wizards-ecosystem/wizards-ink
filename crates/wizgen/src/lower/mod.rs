@@ -284,7 +284,8 @@ fn lower(verified: VerifiedLaunch<'_>, module: &mut impl Module) -> Result<Code,
             typing.specialize(&mut compiler.layouts, instance)?;
         }
         let start = u32::try_from(sites.len()).map_err(|_| "too many native sites")?;
-        let length = u32::try_from(body.code.len()).map_err(|_| "native body exceeds u32")?;
+        // The row past the last instruction is the body's own.
+        let length = u32::try_from(body.code.len() + 1).map_err(|_| "native body exceeds u32")?;
         start.checked_add(length).ok_or("too many native sites")?;
         sites.extend((0..length).map(|pc| (id, pc)));
         let bytes = body::emit(

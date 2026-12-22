@@ -1,0 +1,110 @@
+// run
+// rules: R-CLEAN, R-DROP, R-CONTROL, R-SCOPE, R-CANCEL, R-SCHEDULE
+resource Held {
+    name: String
+}
+
+fn fail(text: String) {
+    panic(text)
+}
+
+fn close(held: Held) uses io {
+    match held {
+        Held(name: name) => {
+            match supervise { fail(name) } {
+                Ok(_) => print("not reached")
+                Err(fault) => print("{fault.report()}")
+            }
+        }
+    }
+}
+
+fn make(name: String) -> Held {
+    Held(name: name)
+}
+
+fn returns(early: Bool) -> Int uses io {
+    let held = Held(name: "a return")
+    if early {
+        return 1
+    }
+    2
+}
+
+fn leaves(early: Bool) -> Int uses io {
+    scope {
+        let _ = spawn make("a return out of a scope")
+        if early {
+            return 1
+        }
+    }
+    2
+}
+
+fn refuses() -> Result<Int, String> {
+    Err("refused")
+}
+
+fn tries() -> Result<Int, String> uses io {
+    let held = Held(name: "a try")
+    let number = try refuses()
+    Ok(number)
+}
+
+fn breaks() uses io {
+    for held in [Held(name: "a break"), Held(name: "a remaining item")] {
+        break
+    }
+}
+
+fn continues() uses io {
+    for held in [Held(name: "a continue")] {
+        continue
+    }
+}
+
+fn keeps(held: Held) uses io {
+    print("kept")
+}
+
+fn matches() uses io {
+    match Some(Held(name: "an arm")) {
+        Some(held) => print("matched")
+        None => ()
+    }
+}
+
+fn abandons() uses io {
+    scope {
+        let _ = spawn make("a result nobody joined")
+    }
+    print("after the scope")
+}
+
+fn reads(held: Held) uses io {
+    let _ = io.read_line()
+}
+
+fn main() uses io {
+    let _ = returns(true)
+    let _ = leaves(true)
+    let _ = tries()
+    breaks()
+    continues()
+    keeps(Held(name: "a parameter"))
+    matches()
+    abandons()
+    let ready: Channel<Int> = channel(0)
+    scope {
+        let _ = spawn ready.send(1)
+        let held = Held(name: "a turn that ended before a wait")
+        let task = spawn {
+            for turn in 0..3998 {
+                let _ = turn
+            }
+            reads(held)
+        }
+        let _ = ready.receive()
+        task.cancel()
+    }
+}

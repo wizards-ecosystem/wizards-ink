@@ -141,3 +141,8 @@ item 5 keeps.
 - A real transition changes a form that many sources with no package file use, and the targeted
   error proves too little help.
 - People from outside the project become available for the install sessions.
+
+**Amended 2026-12-22 (item 1).** A GitHub standard runner is a Linux build host for item 1: `verify.yml` runs the
+landing check, the deep checks and every job of the night except the benchmarks there. A night's manifests name the
+host, the toolchain and the revision; a run of the other checks names its commit. A night split over runners counts
+when every one of its jobs passed at one revision. The rule for timings is unchanged.
