@@ -1,0 +1,4 @@
+{
+  "files": { "data/metrics.csv": "name,value\ncpu,41\nmemory,73\n" },
+  "roots": ["/"]
+}

@@ -163,6 +163,7 @@ export default defineConfig({
           label: "Learn",
           items: [
             { slug: "learn" },
+            { slug: "learn/evaluate" },
             { slug: "learn/writing-wizzy" },
             { slug: "learn/installation" },
             { slug: "learn/release-archive" },
@@ -234,6 +235,7 @@ export default defineConfig({
             { slug: "project/starter-tasks" },
             { slug: "project/writing" },
             { slug: "project/license" },
+            { slug: "project/launch/press" },
             { slug: "community" },
           ],
         },

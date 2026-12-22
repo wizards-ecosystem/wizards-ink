@@ -233,11 +233,14 @@ def main():
             expected = replay(case, directory, oracle, names, dict(os.environ), framed, reference, reference_run=True)
             actual = replay(case, directory, [*launcher, *fill(mine, names)], names, dict(os.environ), framed, reference)
             if arguments.transcripts is not None and actual == expected:
-                sent = {"command": ["wzi", *args], "files": case["files"], "requests": case.get("steps", [])}
                 received = json.loads(expected.replace(str(directory), "{dir}"))
-                transcript = json.dumps({**sent, "replies": received}, ensure_ascii=False, indent=1) + "\n"
-                path = arguments.transcripts / f"{TRANSCRIPTS[case['name']]}.json"
-                path.write_text(transcript, encoding="utf-8", newline="\n")
+                replies = received["messages"] if "messages" in received else [received["stdout"]]
+                lines = [
+                    {"command": ["wzi", *args], "files": case["files"]}, *case.get("steps", []),
+                    *({"reply": reply} for reply in replies), {"status": received["status"]},
+                ]
+                path = arguments.transcripts / f"{TRANSCRIPTS[case['name']]}.jsonl"
+                path.write_text("".join(json.dumps(line, ensure_ascii=False) + "\n" for line in lines), encoding="utf-8", newline="\n")
             return "".join(difflib.unified_diff(
                 expected.splitlines(True), actual.splitlines(True), "expected", "compiler", n=2,
             ))

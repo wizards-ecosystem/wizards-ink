@@ -116,9 +116,12 @@ One test passes and the program prints `Hello, Wizzy!`.
 
 ## Where to go next
 
+- [Evaluate Wizzy in ten minutes](docs/evaluate.md) runs four programs with their expected output and
+  shows how the parts connect.
 - [Writing Wizzy](docs/wizzy.md) teaches the language on one page. The
   [specification](docs/spec/README.md) gives the exact rules.
-- Working with an agent? Start with `wzi skill show`. The
+- Working with an agent? Start with `wzi skill show` and the
+  documentation index at [llms.txt](https://wizzylang.org/llms.txt). The
   [agent guide](site/src/content/docs/guides/agents.mdx) shows how to ask the compiler what
   belongs in a typed hole and walks through the repair.
 - The [documentation map](docs/README.md) points to each subsystem.

@@ -69,3 +69,19 @@ fn main(caps: Caps) uses fs, io, net.connect {
         }
     }
 }
+
+test "the package, the revoked directory and the cancelled task end cleanly" (caps: Caps) {
+    let data = fs.read_only(caps, "./data").unwrap()
+    let host = net.host(net.host(caps, "127.0.0.1").unwrap(), 8099).unwrap()
+    let (granted, revoker) = revocable(data)
+    let sink = push.sink(granted, host)
+    print("read: {push.read_rows(sink)}")
+    print("write: {push.save(sink)}")
+    close(revoker)
+    print("read after revoking: {push.read_rows(sink)}")
+    let spare = fs.read_only(caps, "./data").unwrap()
+    let ended = supervise {
+        cancelled_work(delegate(spare))
+    }
+    assert ended.is_err()
+}
