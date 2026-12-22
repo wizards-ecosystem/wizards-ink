@@ -81,11 +81,14 @@ which is local: which line of this function brings the effect in.
    reads a file and also exercises `fs` infers `fs` alone, while its source still says
    `fs.read`. `ambient` in a public clause is a declaration and enters nowhere, so it is in
    `inferred` with no source.
-8. **Hover says who closes a resource.** On a binding, a parameter or a `_` whose type holds a
-   resource, hover states whether the block closes it, the caller keeps it, or it is closed on
-   the spot, and that a panic or a cancellation closes it as well. The text follows from the
-   type and how the parameter is passed; it is not a second analysis of moves. A name inside a
-   closure says nothing.
+8. **Hover says who closes a resource, or nothing.** On a name or a `_` that takes a value
+   holding a resource, hover states whether the block closes it, the caller keeps it, it is
+   closed on the spot, it is a task's result that the scope closes, or it is the argument its own
+   `close` ends. The text follows from the type and how the parameter is passed, the same at the
+   declaration and at a use; it is not a second analysis of moves. A false answer is worse than
+   none, so hover says nothing of a constructor or another pattern that takes no value, of a name
+   inside a closure, a `spawn` or a `supervise` body, and of an aggregate that holds a task or a
+   type parameter.
 
 `wzi effects` on `s16_postings` prints:
 

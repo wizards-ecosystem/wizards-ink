@@ -215,18 +215,18 @@ before the next begins:
    `wzi skill show references/language.md` from the release's `wzi`. There are no tools.
 3. **Normal tools.** That `wzi` is added, as in phase 2.
 
-A repair made in the tour or the tools is judged on steps 2 and 3. The misconception appearing in
-either step, in either reader, reopens the repair. Step 2 decides for every misconception whose
-repair includes the tour. A repeat in step 1 does not reopen a repair, because the reader has not
-met it there. It is counted and published beside the result: from source alone, readers still
-guess this wrong.
+The same misconception appearing in step 2 or step 3, in either reader, on any question of the
+study, reopens the repair, whatever the repair was made of. Step 1 is excused only for a repair
+made entirely of tour, hover or tool text, because the reader has not met it there. For a
+diagnostic or a language change, step 1 counts as well. Repeats in step 1 are always published
+beside the result: from source alone, readers still guess this wrong.
 
 The reason for step 2 is that six of the ten repaired misconceptions were never held in phase 2.
 Judging their repairs with the tools alone would test nothing for them.
 
 The two follow-up readers are F1 and F2, and they take the packets of R1 and R2, both sittings, from
 `packet.py` at the study commit. They answer every question in them, so nothing tells a reader which
-rule is under test, and the affected questions judge the repair. Before each later step a session is
+rule is under test. Before each later step a session is
 told only which file was added and to answer the same questions again on a fresh sheet. The tour's
 examples must not repeat a snippet, or step 2 would test reading and not the rule.
 

@@ -500,6 +500,8 @@ struct Site {
     frames: List<Int>
     captured: Map<Int, crossing.Refused>
     binding_values: Set<Int>
+    /// By each `spawn`, the last byte of the scope whose end waits for it.
+    waits: Map<Int, Int>
 }
 
 struct Reading {
@@ -535,7 +537,33 @@ fn site_of(p: Program, at: Int, block: NodeId, forwarded: List<Int>) -> Site {
         frames,
         captured: p.captured[at],
         binding_values: bound_values(s, body, block),
+        waits: scope_ends(s, block),
     )
+}
+
+/// Children come before their parents, so going back each scope is met before what is in it.
+fn scope_ends(s: Syntax, block: NodeId) -> Map<Int, Int> {
+    var waits = Map<Int, Int>()
+    var open = List<NodeId>()
+    for back in 0..s.tree.size[block.index] {
+        let node = NodeId(index: block.index - back)
+        while let Some(scope) = open.last() {
+            if scope.index - s.tree.size[scope.index] < node.index {
+                break
+            }
+            let _ = open.pop()
+        }
+        match view.kind(s, node) {
+            ScopeExpr => open.push(node)
+            SpawnExpr => {
+                if let Some(scope) = open.last() {
+                    waits[node.index] = view.end(s, scope) - 1
+                }
+            }
+            _ => {}
+        }
+    }
+    waits
 }
 
 /// Local bindings keep their actual function value facts. A return or argument flowing into a
@@ -666,7 +694,7 @@ fn visit(r: Reading, w: inout Walk, node: NodeId) {
         let (kind, at) = if supervised {
             ("supervise", Some(view.start(s, node)))
         } else {
-            ("scope", scope_end(s, node))
+            ("scope", r.site.waits[node.index])
         }
         if let Some(at) = at {
             note(&w, frame, [None], (kind, "", "", ""), at)
@@ -728,17 +756,6 @@ fn visit(r: Reading, w: inout Walk, node: NodeId) {
             }
         }
     }
-}
-
-/// The last byte of the innermost `scope` around `task`, whose end waits for it.
-fn scope_end(s: Syntax, task: NodeId) -> Int? {
-    for index in task.index + 1..s.tree.size.len() {
-        let node = NodeId(index)
-        if view.kind(s, node) == ScopeExpr && index - s.tree.size[index] < task.index {
-            return Some(view.end(s, node) - 1)
-        }
-    }
-    None
 }
 
 fn allocation() -> Summary {

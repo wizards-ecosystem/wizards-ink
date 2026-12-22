@@ -446,51 +446,114 @@ let owned_parts =
     "Owns the resources inside it. Those not moved or taken apart first are closed at the end of its block, the last one first, and on every other exit, a panic or a cancellation included."
 
 let borrowed =
-    "Borrows what it holds. The caller has it back when this function returns; if this function panics or is cancelled instead, it closes the resources itself."
+    "Borrows what it holds. The caller gets it back when this function returns. If a panic or a cancellation ends this function instead, the caller does not: the resources are closed on the way out."
 
 let only_read = "Reads what the caller keeps and closes."
 
 let discarded = "A resource taken here is closed here, not at the end of the block."
 
-/// Who closes what the binding, name or `_` under the cursor holds; nothing for a name inside a
-/// closure, whose slots are its own.
+let closing =
+    "The resource this `close` ends. It is taken apart here, and nothing closes it again, not even if this function panics."
+
+let task_result =
+    "A task. If no `join` takes its result, the scope closes the resources in it once every task it started has finished."
+
+/// Who closes what the name or `_` under the cursor holds, where the types settle it; nothing
+/// inside a closure, whose slots are its own.
 fn ownership(
     snapshot: Snapshot,
     syntax: view.Syntax,
     hit: Fact,
+    slot: Int,
     discards: Bool,
 ) -> String {
     let found = snapshot.analysis.program.world
-    let (bounds, params) = match hit.body.owner {
-        typed.Owner.OfFunction(id) =>
-            (found.fns[id].generics.bounds, found.fns[id].signature.params)
-        _ => ([], [])
-    }
-    if !holds.holds_resource(found, snapshot.analysis.held, hit.ty, bounds) {
+    if enclosing_frame(syntax, hit.body, hit.node).is_some() {
         return ""
     }
-    if discards {
-        return discarded
-    }
-    let owned = match found.types.kind(hit.ty) {
-        types.Type.Nominal(def, _) if found.defs[def].close.is_some() => owned_resource
-        _ => owned_parts
-    }
-    let slot = match hit.body.names[hit.row] {
-        Some(typed.Resolution.LocalSlot(slot)) => slot
-        _ => return if hit.body.matched[hit.row].is_some() { owned } else { "" }
-    }
-    for index in hit.node.index + 1..hit.body.first + hit.body.closures.len() {
-        if hit.body.closures[index - hit.body.first].is_some()
-            && index - syntax.tree.size[index] < hit.node.index {
-            return ""
+    let resource = match found.types.kind(hit.ty) {
+        types.Type.Container("Task", parts) => {
+            let result = found.types.items(parts)[0]
+            return if closed_by_block(snapshot, result) { task_result } else { "" }
         }
+        types.Type.Nominal(def, _) if found.defs[def].kind == world.DefKind.ResourceDef =>
+            Some(def)
+        _ => None
     }
-    match params.get(slot).map(fn(param) { param.passing }) {
+    if resource.is_none() && !closed_by_block(snapshot, hit.ty) {
+        return ""
+    }
+    let (passing, ends) = match hit.body.owner {
+        typed.Owner.OfFunction(id) => (
+            found.fns[id].signature.params.get(slot).map(fn(param) { param.passing }),
+            holds.retired_resource(found, id),
+        )
+        _ => (None, None)
+    }
+    if discards {
+        return if passing.is_some() { "" } else { discarded }
+    }
+    match passing {
         Some(world.Passing.Inout) => borrowed
         Some(world.Passing.Read) => only_read
-        _ => owned
+        Some(_) if resource.is_some() && resource == ends => closing
+        _ if resource.is_some() => owned_resource
+        _ => owned_parts
     }
+}
+
+/// Whether `ty` holds a resource and each one it holds is closed with it: a task's result is
+/// closed by its scope, and what a type parameter holds is not known here.
+fn closed_by_block(snapshot: Snapshot, ty: TypeId) -> Bool {
+    let found = snapshot.analysis.program.world
+    if !holds.holds_resource(found, snapshot.analysis.held, ty, []) {
+        return false
+    }
+    var seen = Set<Int>()
+    var pending = [(ty, true)]
+    while let Some((next, written)) = pending.pop() {
+        let inside = match found.types.kind(next) {
+            types.Type.Container("Task", _) => return false
+            types.Type.Generic(_) if written => return false
+            types.Type.Container("Channel", _) => []
+            types.Type.Tuple(parts) | types.Type.Container(_, parts) =>
+                found.types.items(parts)
+            types.Type.Nominal(def, _)
+                if found.defs[def].kind == world.DefKind.ResourceDef => []
+            types.Type.Nominal(def, parts) => {
+                if !seen.contains(def) {
+                    seen.add(def)
+                    pending.extend(
+                        world.parts(found.defs[def]).map(fn(part) { (part, false) }),
+                    )
+                }
+                found.types.items(parts)
+            }
+            _ => []
+        }
+        pending.extend(inside.map(fn(part) { (part, written) }))
+    }
+    true
+}
+
+fn item_docs(snapshot: Snapshot, module: Int, start: Int) -> String {
+    match snapshot.modules.get(module - snapshot.analysis.program.world.hosts) {
+        Some(module) => doc_comment(module.outlined.syntax, start)
+        None => ""
+    }
+}
+
+fn variant_heading(found: World, def: world.Def, variant: world.Variant) -> String {
+    let heading = "{def.name}.{variant.name}"
+    if variant.labels.len() == 0 {
+        return heading
+    }
+    var fields = List<String>()
+    for at in 0..variant.labels.len() {
+        let ty = found.display(def.generics.names, variant.payload[at])
+        fields.push("{variant.labels[at]}: {ty}")
+    }
+    "{heading}({fields.join(", ")})"
 }
 
 pub struct Hover {
@@ -507,18 +570,12 @@ pub fn hover(snapshot: Snapshot, cursor: Cursor) -> Hover? {
     if let Some(call) = call_at(snapshot, cursor) {
         if let typed.Callee.CallsFunction(id) = call {
             let def = found.fns[id]
-            let index = def.module - found.hosts
-            let docs = if let Some(module) = snapshot.modules.get(index) {
-                doc_comment(module.outlined.syntax, def.start)
-            } else {
-                ""
-            }
             return Some(
                 Hover(
                     what: "fn {def.name}",
                     ty: Some(function_type(found, def)),
                     callable: Some(query_authority.function_facts(snapshot, id)),
-                    docs,
+                    docs: item_docs(snapshot, def.module, def.start),
                     at: call_location(snapshot, call),
                 ),
             )
@@ -531,30 +588,41 @@ pub fn hover(snapshot: Snapshot, cursor: Cursor) -> Hover? {
     } else {
         position.expression ?? hit.node
     }
-    let bound = match hit.body.matched[hit.row] {
-        Some(typed.Matched.BindsSlot(_)) => true
-        _ => false
-    }
-    let discards = bound && view.text(syntax, hit.node) == "_"
-    let what = match hit.body.names[hit.row] {
-        Some(typed.Resolution.LocalSlot(_)) => "binding"
-        Some(typed.Resolution.CaptureIndex(_)) => "capture"
-        _ if discards => "discard"
-        _ if bound => "binding"
-        _ => "expression"
-    }
-    let at = Location(
+    let written = Location(
         source: snapshot.units[cursor.index],
         start: view.start(syntax, node),
         end: view.end(syntax, node),
     )
+    let (what, docs, at) = match (hit.body.names[hit.row], hit.body.matched[hit.row]) {
+        (Some(typed.Resolution.LocalSlot(slot)), _) =>
+            ("binding", ownership(snapshot, syntax, hit, slot, false), Some(written))
+        (Some(typed.Resolution.CaptureIndex(_)), _) => ("capture", "", Some(written))
+        (_, Some(typed.Matched.BindsSlot(slot))) => {
+            let discards = view.text(syntax, hit.node) == "_"
+            let docs = ownership(snapshot, syntax, hit, slot, discards)
+            (if discards { "discard" } else { "binding" }, docs, Some(written))
+        }
+        (_, Some(typed.Matched.MatchesStruct(id, _))) => {
+            let def = found.defs[id]
+            let at = call_location(snapshot, typed.Callee.Constructs(id))
+            ("struct {def.name}", item_docs(snapshot, def.module, def.start), at)
+        }
+        (_, Some(typed.Matched.MatchesVariant(id, variant, _))) => {
+            let def = found.defs[id]
+            let at = call_location(snapshot, typed.Callee.Constructs(id))
+            let heading = variant_heading(found, def, def.variants[variant])
+            (heading, item_docs(snapshot, def.module, def.start), at)
+        }
+        _ if view.is_pattern(view.kind(syntax, hit.node)) => ("pattern", "", Some(written))
+        _ => ("expression", "", Some(written))
+    }
     Some(
         Hover(
             what,
             ty: Some(found.display(generics(found, hit.body), hit.ty)),
             callable: query_authority.type_facts(found, hit.ty),
-            docs: ownership(snapshot, syntax, hit, discards),
-            at: Some(at),
+            docs,
+            at,
         ),
     )
 }

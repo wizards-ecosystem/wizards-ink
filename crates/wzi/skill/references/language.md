@@ -14,14 +14,14 @@ Sections, by the line of this file each starts on:
 - 730: Closures
 - 759: Interfaces and generics
 - 817: Effects and `uses`
-- 864: Capabilities and `main(caps: Caps)`
-- 974: Resources and cleanup
-- 1111: Tasks: `scope`, `spawn`, channels and `supervise`
-- 1277: Tests
-- 1318: Modules and packages
-- 1379: The standard library
-- 1537: The command line
-- 1553: Habits from other languages
+- 867: Capabilities and `main(caps: Caps)`
+- 977: Resources and cleanup
+- 1100: Tasks: `scope`, `spawn`, channels and `supervise`
+- 1266: Tests
+- 1307: Modules and packages
+- 1368: The standard library
+- 1526: The command line
+- 1542: Habits from other languages
 
 # Writing Wizzy
 
@@ -859,7 +859,10 @@ second: `fn greeter() -> fn(String) uses io uses fs.read`.
 not an effect and no signature shows it, so the same command prints a `suspend:` line for a
 function that can wait: on `join`, `send`, `receive` or a sleep, where a scope that started
 a task ends, or through any function it calls. Calling a stored function value counts as
-able to wait, because the function it holds is not known there.
+able to wait, because the function it holds is not known there. A function's first line can end
+in `+ whatever step does`, for a function parameter it calls, or `+ whatever cleanup of T does`,
+for a type parameter it may close. It can then wait whenever what the caller gives it can, and no
+`suspend:` line says so.
 
 ## Capabilities and `main(caps: Caps)`
 
@@ -1087,23 +1090,9 @@ lock the kitchen
 a pipe burst in the kitchen
 ```
 
-Hover, and `wzi query hover`, say of any name that holds a resource who closes it and when.
-
-```wzi title="examples/v0.2/resources.wzi"
-// Two resources open at once, and a `try` between them. The failing path
-// abandons whatever is still live, newest first, so `b` never leaks when
-// opening the second ledger fails.
-fn combine(first: String, second: String) -> Result<Int, String> uses io {
-    var a = try open(first)
-    record(&a, 10)
-    var b = try open(second)
-    record(&b, 32)
-    let sum = total(&a) + total(&b)
-    close(b)
-    close(a)
-    Ok(sum)
-}
-```
+Hover, and `wzi query hover`, say of a name that holds a resource who closes it and when. They
+say nothing of a name inside a closure, a `spawn` or a `supervise` body, or of a value whose type
+parameter or task leaves the answer open.
 
 `fs.File`, `net.Socket`, `net.Listener`, `process.Child` and `process.Pipe` are resources;
 `fs.read_text` and `fs.write_text` open and close in one call.
