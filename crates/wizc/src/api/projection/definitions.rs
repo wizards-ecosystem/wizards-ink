@@ -66,6 +66,49 @@ impl<'session> Projection<'session, '_> {
         Ok(None)
     }
 
+    /// The members a definition shows between braces, and the types they name.
+    fn type_members(&mut self, id: TypeDef) -> Result<(String, Vec<TypeDef>), CompilerError> {
+        let meter = self.request.control();
+        let world = &self.view.checked.world;
+        let mut signature = String::new();
+        let mut nested = Vec::new();
+        let mut nested_capacity = 0;
+        let mut capacity = 0;
+        append_prepaid_text(meter, &mut signature, &mut capacity, "{\n")?;
+        match id {
+            TypeDef::Struct(id) => {
+                for (name, ty) in &world.struct_info(id).fields {
+                    meter.work(1)?;
+                    append_prepaid_text(meter, &mut signature, &mut capacity, "    ")?;
+                    append_prepaid_text(meter, &mut signature, &mut capacity, name)?;
+                    append_prepaid_text(meter, &mut signature, &mut capacity, ": ")?;
+                    let shown = self.show(ty)?;
+                    append_and_retire_text(meter, &mut signature, &mut capacity, shown)?;
+                    append_prepaid_text(meter, &mut signature, &mut capacity, "\n")?;
+                    self.push_referenced_types(ty, &mut nested, &mut nested_capacity)?;
+                }
+            }
+            TypeDef::Enum(id) => {
+                for (name, payload) in &world.enum_info(id).variants {
+                    meter.work(1)?;
+                    append_prepaid_text(meter, &mut signature, &mut capacity, "    ")?;
+                    append_prepaid_text(meter, &mut signature, &mut capacity, name)?;
+                    for (index, ty) in payload.iter().enumerate() {
+                        let before = if index == 0 { "(" } else { ", " };
+                        append_prepaid_text(meter, &mut signature, &mut capacity, before)?;
+                        let shown = self.show(ty)?;
+                        append_and_retire_text(meter, &mut signature, &mut capacity, shown)?;
+                        self.push_referenced_types(ty, &mut nested, &mut nested_capacity)?;
+                    }
+                    let after = if payload.is_empty() { "\n" } else { ")\n" };
+                    append_prepaid_text(meter, &mut signature, &mut capacity, after)?;
+                }
+            }
+        }
+        append_prepaid_text(meter, &mut signature, &mut capacity, "}")?;
+        Ok((signature, nested))
+    }
+
     pub(super) fn push_type_definitions(
         &mut self,
         observer: ModuleId,
@@ -129,49 +172,11 @@ impl<'session> Projection<'session, '_> {
                 meter,
                 format_args!("{}{kind} {name}", if opaque { "opaque " } else { "" }),
             )?;
-            let mut signature = String::new();
-            let mut nested = Vec::new();
-            let mut nested_capacity = 0;
-            if module == observer || !opaque {
-                let mut capacity = 0;
-                append_prepaid_text(meter, &mut signature, &mut capacity, "{\n")?;
-                match id {
-                    TypeDef::Struct(id) => {
-                        for (name, ty) in &world.struct_info(id).fields {
-                            meter.work(1)?;
-                            append_prepaid_text(meter, &mut signature, &mut capacity, "    ")?;
-                            append_prepaid_text(meter, &mut signature, &mut capacity, name)?;
-                            append_prepaid_text(meter, &mut signature, &mut capacity, ": ")?;
-                            let shown = self.show(ty)?;
-                            append_and_retire_text(meter, &mut signature, &mut capacity, shown)?;
-                            append_prepaid_text(meter, &mut signature, &mut capacity, "\n")?;
-                            self.push_referenced_types(ty, &mut nested, &mut nested_capacity)?;
-                        }
-                    }
-                    TypeDef::Enum(id) => {
-                        for (name, payload) in &world.enum_info(id).variants {
-                            meter.work(1)?;
-                            append_prepaid_text(meter, &mut signature, &mut capacity, "    ")?;
-                            append_prepaid_text(meter, &mut signature, &mut capacity, name)?;
-                            for (index, ty) in payload.iter().enumerate() {
-                                let before = if index == 0 { "(" } else { ", " };
-                                append_prepaid_text(meter, &mut signature, &mut capacity, before)?;
-                                let shown = self.show(ty)?;
-                                append_and_retire_text(
-                                    meter,
-                                    &mut signature,
-                                    &mut capacity,
-                                    shown,
-                                )?;
-                                self.push_referenced_types(ty, &mut nested, &mut nested_capacity)?;
-                            }
-                            let after = if payload.is_empty() { "\n" } else { ")\n" };
-                            append_prepaid_text(meter, &mut signature, &mut capacity, after)?;
-                        }
-                    }
-                }
-                append_prepaid_text(meter, &mut signature, &mut capacity, "}")?;
-            }
+            let (signature, nested) = if module == observer || !opaque {
+                self.type_members(id)?
+            } else {
+                (String::new(), Vec::new())
+            };
             let docs = copy_prepaid_text(meter, docs)?;
             let at = self.openable(module, name_span)?;
             admit_aggregate_owner(meter)?;
