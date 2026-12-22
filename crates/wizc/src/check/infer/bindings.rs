@@ -235,7 +235,7 @@ impl Checker<'_> {
         return_type: &Ty,
     ) -> CheckResult<()> {
         self.budget.work(1)?;
-        if return_type.is_unit() {
+        if self.shallow(return_type)?.is_unit() {
             let tail = match &self.ast.expr(body).kind {
                 ExprKind::Block(block) => block.tail,
                 _ => None,
