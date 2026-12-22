@@ -4903,7 +4903,7 @@ fn call_at(
             }
             if local(c, word.text).is_some()
                 || c.catalog.consts.contains_key((c.module, word.text)) {
-                let ty = infer_expr(&c, callee, None)
+                let ty = infer_expr(&c, written, None)
                 return call_value(&c, node, ty, args, expected)
             }
             let required = if c.const_mode {
@@ -4949,7 +4949,7 @@ fn call_at(
                 ignored(&c, args)
                 return c.world.types.failed()
             }
-            let ty = infer_expr(&c, callee, None)
+            let ty = infer_expr(&c, written, None)
             call_value(&c, node, ty, args, expected)
         }
         _ => {
