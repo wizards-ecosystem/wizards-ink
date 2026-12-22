@@ -320,10 +320,7 @@ fn default_body(
     l.b = wirm.body(l.program.table, "default", f.module, at, [], 0)
     l.b.generics = if wanted.is_none() { f.generics.names.len() } else { 0 }
     l.b.result = shape(&l, f.signature.params[param].ty)
-    let result = l.b.temp()
-    let _ = expr(&l, node, Into(result)) ?? return
-    let _ = l.b.ret(result, at)
-    finish(&l, id)
+    initializer(&l, id, node, at)
 }
 
 /// A constant's initialiser, lowered once in its own module and `Return`ed.
@@ -348,9 +345,16 @@ fn constant_body(l: inout Lowering, id: wirm.BodyId, index: Int) {
         t.slots.len(),
     )
     l.b.result = shape(&l, ty)
+    initializer(&l, id, node, span)
+}
+
+/// The value of a constant or a default, in a scope that holds its parts while it is built.
+fn initializer(l: inout Lowering, id: wirm.BodyId, node: NodeId, at: wirm.Span) {
+    lower_cleanup.open(&l, node)
     let result = l.b.temp()
     let _ = expr(&l, node, Into(result)) ?? return
-    let _ = l.b.ret(result, span)
+    lower_cleanup.close(&l, node)
+    let _ = l.b.ret(result, at)
     finish(&l, id)
 }
 

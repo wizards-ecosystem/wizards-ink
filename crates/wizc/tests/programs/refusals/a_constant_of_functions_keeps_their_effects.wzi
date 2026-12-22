@@ -1,0 +1,45 @@
+// check-fail
+fn shout(m: String) uses io {
+    print(m)
+}
+
+fn hush(m: String) {}
+
+let handlers = [shout]
+
+let nested = Some([[hush], [shout]])
+
+let again = ["loud": handlers]
+
+fn keep(f: fn(String)) {
+    f("quiet")
+}
+
+fn listed() {
+    //~ ERROR missing-effect
+    keep(hush)
+    handlers[0]("a list")
+}
+
+fn deeper() {
+    //~ ERROR missing-effect
+    if let Some(lists) = nested {
+        lists[1][0]("a nested list")
+    }
+}
+
+fn through() {
+    //~ ERROR missing-effect
+    if let Some(fs) = again["loud"] {
+        fs[0]("a constant that reads another")
+    }
+}
+
+fn chosen(f: fn(String) = Some(shout) ?? hush) {
+    f("a default choice")
+}
+
+fn defaulted() {
+    //~ ERROR missing-effect
+    chosen()
+}
