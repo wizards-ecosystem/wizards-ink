@@ -1122,10 +1122,12 @@ frontend.
 ### What native code relies on in a verified image
 
 The VM checks a value's kind where an instruction uses it; native code does not, so the
-WIR-M verifier (`crates/wizir/src/verify.rs` and `verify/`) checks each fact native code
-takes from an image, and a mutant the verifier accepts runs on both engines to the same
-defined outcome ([ADR-0225](../decisions/0225-the-fixed-point-is-held-with-the-checks-it-cannot-replace-and-the-frozen-seed-keeps-running.md)
-items 1 and 7). Each class of reliance and the check that discharges it, `implemented`,
+WIR-M verifier (`crates/wizir/src/verify.rs` and `verify/`) is meant to check each fact
+native code takes from an image, so that a mutant the verifier accepts runs on both engines to
+the same defined outcome
+([ADR-0225](../decisions/0225-the-fixed-point-is-held-with-the-checks-it-cannot-replace-and-the-frozen-seed-keeps-running.md)
+items 1 and 7). The end of this section lists what has not been traced. Each class of reliance
+and the check that discharges it, `implemented`,
 with a refused mutant for each of the last four classes in
 `crates/wizc/src/vm/verify/tests.rs` (`tested`):
 

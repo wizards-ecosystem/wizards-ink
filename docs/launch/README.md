@@ -69,7 +69,7 @@ The strategy makes the following recommendations. Each remains the maintainer's 
 | ID | Decision | Recommendation |
 | --- | --- | --- |
 | ATTN-1 | What unlocks the first public launch? | Gate 2, which follows Gate 1 and the v0.4 fixed point, plus every hard blocker listed under it. Repository visibility needs only the checklist of [ADR-0235](../decisions/0235-the-repository-goes-public-when-a-checklist-holds-and-work-lands-on-main-continuously.md). See the [readiness rationale](readiness.md#timing-decision). |
-| ATTN-2 | Should Wizzy build in public before then? | No teaser track. Development is visible once the repository is public; public engineering logs begin at Beat 1. |
+| ATTN-2 | Should Wizzy build in public before then? | No teaser track. Development is visible in the public repository; public engineering logs begin at Beat 1. |
 | ATTN-3 | Is Hacker News a launch target? | Conditional only. Use it if the author has genuine community familiarity and can personally write and staff the discussion. |
 | ATTN-4 | Is r/ProgrammingLanguages a launch target? | No under its current LLM-project rule. Do not evade the rule. Reconsider only after a transparent moderator decision. |
 | ATTN-5 | Which public identities should exist? | Repository identity plus the author's personal LinkedIn and video presence. No full branded-network suite at launch; X is optional. |
@@ -87,4 +87,3 @@ The strategy makes the following recommendations. Each remains the maintainer's 
 | ATTN-17 | What agent enablement ships at Beat 1? | The linked `llms.txt`, Markdown doc routes, template `AGENTS.md`, and the agent primer; the MCP guide ships only if its transcript passes the release gate. |
 | ATTN-18 | May Wizzy claim that coding agents write it well? | Only with a published eval set and per-release pass rates, as a supporting story in its own later post. Never "AI-native" positioning. |
 | ATTN-19 | What funding surface exists at launch? | GitHub Sponsors from the first public day, plain-terms funding transparency, and a corporate anchor treated as an earned goal, not a claim. |
-| ATTN-20 | How is AI assistance disclosed? | One maintainer-written disclosure statement repeated on every public surface, a published accountability rule, a pre-publication audit of history and docs for unbacked claims, and provenance published only after review. |
