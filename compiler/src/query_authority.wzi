@@ -1,6 +1,7 @@
 import std.json
 import diagnostics
 import effect_rows
+import effects.EffectSource
 import effects.Summary
 import manifest
 import query_inputs
@@ -31,6 +32,10 @@ pub struct Callable {
     behavior: List<String>
     unknown: Bool
     origins: List<(String, String, String)>
+    /// Each distinct source of each effect at its first line: the effect, the line, its kind,
+    /// name and reason, and the call a handoff goes through, ordered as written here. A callable
+    /// of another package has none.
+    sources: List<(String, Int, String, String, String, String)>
     reserved: List<String>
     forwards: List<String>
     cleanup: List<String>
@@ -228,6 +233,8 @@ pub fn function_facts(snapshot: Snapshot, index: Int) -> Callable {
     callable(
         found,
         summary,
+        snapshot.analysis.effects.function_sources[index],
+        own_source(snapshot, unit),
         if written { Some(names(found, def.signature.effects)) } else { None },
         summary
             .forwarded
@@ -236,6 +243,14 @@ pub fn function_facts(snapshot: Snapshot, index: Int) -> Callable {
             .map(fn(label) { label ?? "" }),
         summary.cleanup.map(fn(param) { def.generics.names[param] }),
     )
+}
+
+/// The source of a module the root package owns, whose lines its callables' sources name.
+fn own_source(snapshot: Snapshot, unit: Int) -> diagnostics.Source? {
+    if unit < 0 || unit >= snapshot.modules.len() {
+        return None
+    }
+    if snapshot.modules[unit].key.package == "" { snapshot.units.get(unit) } else { None }
 }
 
 fn function(snapshot: Snapshot, index: Int) -> Declaration {
@@ -263,6 +278,7 @@ pub fn unknown_facts(unknown: Bool, declared: List<String>?) -> Callable {
         behavior: [],
         unknown,
         origins: [],
+        sources: [],
         reserved: [],
         forwards: [],
         cleanup: [],
@@ -347,7 +363,15 @@ fn test_declaration(snapshot: Snapshot, index: Int) -> Declaration {
             end: view.end(s, def.node),
         ),
         public: false,
-        callable: callable(found, snapshot.analysis.effects.tests[index], None, [], []),
+        callable: callable(
+            found,
+            snapshot.analysis.effects.tests[index],
+            snapshot.analysis.effects.test_sources[index],
+            own_source(snapshot, unit),
+            None,
+            [],
+            [],
+        ),
         summary: snapshot.analysis.effects.tests[index],
     )
 }
@@ -384,6 +408,8 @@ pub fn origins(found: World, summary: Summary) -> List<(String, String, String)>
 fn callable(
     found: World,
     summary: Summary,
+    entered: List<EffectSource>,
+    unit: diagnostics.Source?,
     declared: List<String>?,
     forwards: List<String>,
     cleanup: List<String>,
@@ -398,6 +424,10 @@ fn callable(
         behavior,
         unknown: incomplete(summary),
         origins: origins(found, summary),
+        sources: match unit {
+            Some(unit) => sources(found, entered, unit)
+            None => []
+        },
         reserved,
         forwards,
         cleanup,
@@ -407,6 +437,85 @@ fn callable(
         allocation_free: is_fip(summary),
         row: None,
     )
+}
+
+fn sources(
+    found: World,
+    entered: List<EffectSource>,
+    unit: diagnostics.Source,
+) -> List<(String, Int, String, String, String, String)> {
+    let rows = entered
+        .map(
+            fn(source) {
+                (
+                    found.effects[source.id].path,
+                    source.kind,
+                    source.name,
+                    source.reason,
+                    source.via,
+                    source.at,
+                )
+            },
+        )
+        .sorted()
+    var lines = List<(String, Int, String, String, String, String)>()
+    for index in 0..rows.len() {
+        let (authority, kind, name, reason, via, at) = rows[index]
+        if index > 0 {
+            let (before, was, called, why, through, _) = rows[index - 1]
+            if (before, was, called, why, through)
+                == (authority, kind, name, reason, via) {
+                continue
+            }
+        }
+        let line = tool_locations.line(unit, at) + 1
+        lines.push((authority, line, kind, name, reason, via))
+    }
+    lines.sorted()
+}
+
+/// What a source says of the function, as `wzi effects` and hover write it.
+pub fn source_phrase(
+    (_, line, kind, name, reason, via): (String, Int, String, String, String, String),
+) -> String {
+    if kind == "call" {
+        "calls {name} (line {line})"
+    } else if kind == "argument" {
+        "passes a function value to {name} (line {line}), which calls it"
+    } else if kind == "retained" {
+        "returns, stores or passes on a function value (line {line})"
+    } else if kind == "contract" {
+        "runs foreign code whose contract declares it (line {line})"
+    } else if reason == "borrowed" {
+        "closes the {name} it borrows inout (line {line}) if it panics"
+    } else if reason == "handoff" {
+        "hands a {name} to {via} (line {line}), which may close it"
+    } else {
+        "closes the {name} it owns (line {line})"
+    }
+}
+
+pub fn source_json(
+    (authority, line, kind, name, reason, via): (
+        String,
+        Int,
+        String,
+        String,
+        String,
+        String,
+    ),
+) -> json.Value {
+    var fields = [
+        tool_json.member("effect", json.Value.Text(authority)),
+        tool_json.member("kind", json.Value.Text(kind)),
+    ]
+    for (key, value) in [("name", name), ("reason", reason), ("via", via)] {
+        if value != "" {
+            fields.push(tool_json.member(key, json.Value.Text(value)))
+        }
+    }
+    fields.push(tool_json.member("line", tool_json.number(line)))
+    tool_json.object(fields)
 }
 
 pub fn origin_json((module, name, origin): (String, String, String)) -> json.Value {
@@ -442,6 +551,7 @@ pub fn callable_json(facts: Callable) -> List<json.Member> {
         tool_json.member("behavior", tool_json.strings(facts.behavior)),
         tool_json.member("unknown", json.Value.Bool(facts.unknown)),
         tool_json.member("origins", json.Value.Array(origins)),
+        tool_json.member("sources", json.Value.Array(facts.sources.map(source_json))),
         tool_json.member("reserved", tool_json.strings(facts.reserved)),
         tool_json.member("forwards", tool_json.strings(facts.forwards)),
         tool_json.member("cleanup_forwards", tool_json.strings(facts.cleanup)),

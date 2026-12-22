@@ -50,6 +50,9 @@ pub struct Summary {
     capture: crossing.Refused?
     behavior: Int
     origins: List<(Int, String)>
+    /// For a function value, the effects of a value it may be that no source places, so its
+    /// call or argument does.
+    unplaced: List<Int>
     incomplete: Bool
     allocating_defaults: List<Int>
     evidence: List<(Int, Int, Int, (Int, Int), String)>
@@ -61,6 +64,20 @@ pub struct Analysis {
     functions: List<Summary>
     tests: List<Summary>
     main: List<Int>
+    /// Apart from the summaries, which callers read: a caller never changes because of them.
+    function_sources: List<List<EffectSource>>
+    test_sources: List<List<EffectSource>>
+}
+
+/// Where an effect enters a body.
+pub struct EffectSource {
+    id: Int
+    kind: String
+    name: String
+    reason: String
+    /// The call a handoff goes through.
+    via: String
+    at: Int
 }
 
 /// The analysis and each unit's effect diagnostics, by unit.
@@ -85,16 +102,19 @@ pub fn check(
 ) -> Checked {
     var p = program(found, units, modules, cleanup, shapes, held, reporting, &meter)
     let graph = calls_of(p, &meter)
-    var functions = solve(&p, graph, &meter)
+    let (functions, function_sources) = solve(&p, graph, &meter)
     var tests = List<Summary>()
+    var test_sources = List<List<EffectSource>>()
     for at in 0..found.tests.len() {
-        tests.push(summarize_test(p, functions, at, &meter))
+        let (summary, sources) = summarize_test(p, functions, at, &meter)
+        tests.push(summary)
+        test_sources.push(sources)
     }
     let main = match found.main {
         Some(entered) => functions[entered.function].ground
         None => []
     }
-    let analysis = Analysis(functions, tests, main)
+    let analysis = Analysis(functions, tests, main, function_sources, test_sources)
     var diagnostics = units.map(fn(_) { List<Diagnostic>() })
     if reporting {
         var stored = units.map(fn(_) { List<Diagnostic>() })
@@ -324,6 +344,7 @@ fn nothing() -> Summary {
         capture: None,
         behavior: 0,
         origins: [],
+        unplaced: [],
         incomplete: false,
         allocating_defaults: [],
         evidence: [],
@@ -336,6 +357,7 @@ fn incomplete() -> Summary {
 
 fn breadth(found: Summary) -> Int {
     found.ground.len() + found.ambient.len() + found.cleanup.len() + found.origins.len()
+        + found.unplaced.len()
         + found.evidence.len()
 }
 
@@ -348,6 +370,7 @@ fn join(left: Summary, right: Summary) -> Summary {
         capture: if left.capture.is_some() { left.capture } else { right.capture },
         behavior: left.behavior | right.behavior,
         origins: merged(left.origins, right.origins),
+        unplaced: union(left.unplaced, right.unplaced),
         incomplete: left.incomplete || right.incomplete,
         allocating_defaults: union(left.allocating_defaults, right.allocating_defaults),
         evidence: merged(left.evidence, right.evidence),
@@ -357,7 +380,14 @@ fn join(left: Summary, right: Summary) -> Summary {
 /// What naming or calling a known function adds: its authority, not the parameters it forwards,
 /// which each call fills.
 fn direct(found: Summary) -> Summary {
-    Summary(..found, forwarded: [], cleanup: [], capture: None, allocating_defaults: [])
+    Summary(
+        ..found,
+        forwarded: [],
+        cleanup: [],
+        capture: None,
+        allocating_defaults: [],
+        unplaced: found.ground,
+    )
 }
 
 fn merged<T: Hash + Ord>(left: List<T>, right: List<T>) -> List<T> {
@@ -445,7 +475,12 @@ fn builtin_value_summary(found: World, builtin: Int) -> Summary {
 
 fn with_origins(ids: List<Int>, provenance: String) -> Summary {
     let ground = set_of(ids)
-    Summary(..nothing(), ground, origins: ground.map(fn(id) { (id, provenance) }))
+    Summary(
+        ..nothing(),
+        ground,
+        origins: ground.map(fn(id) { (id, provenance) }),
+        unplaced: ground,
+    )
 }
 
 /// The parameters of a signature typed by a bare function type at the top, whose argument's
@@ -488,6 +523,8 @@ struct Site {
     frames: List<Int>
     captured: Map<Int, crossing.Refused>
     binding_values: Set<Int>
+    /// The ranges a `for` counts through, which build no value.
+    counted: Set<Int>
 }
 
 struct Reading {
@@ -505,8 +542,25 @@ struct Walk {
     slots: Map<(Int, Int), Summary>
     read: Set<(Int, Int)>
     again: Bool
-    /// The parts of every summary joined since the meter was last charged.
+    /// The slots a `let` gave their value.
+    initialized: Set<(Int, Int)>
+    /// The sources written in each frame, in this pass.
+    entered: Map<Int, List<EffectSource>>
+    /// What each holder takes the sources of, in this pass.
+    leads: Map<Holder, List<Holder>>
+    /// The resources each type cleaned here closes.
+    closers: Map<Int, List<Int>>
+    /// The steps taken, the parts of every summary joined among them, since the meter was last
+    /// charged.
     joined: Int
+}
+
+/// What sources travel through: a frame, a slot of one, a row variable and a node's value.
+enum Holder {
+    InFrame(Int)
+    InSlot(Int, Int)
+    InRow(Int)
+    InValue(Int)
 }
 
 fn site_of(p: Program, at: Int, block: NodeId, forwarded: List<Int>) -> Site {
@@ -527,7 +581,20 @@ fn site_of(p: Program, at: Int, block: NodeId, forwarded: List<Int>) -> Site {
         frames,
         captured: p.captured[at],
         binding_values: bound_values(s, body, block),
+        counted: counted_ranges(s, block),
     )
+}
+
+fn counted_ranges(s: Syntax, block: NodeId) -> Set<Int> {
+    var counted = Set<Int>()
+    for index in block.index - s.tree.size[block.index] + 1..block.index {
+        if view.kind(s, NodeId(index)) == ForStmt {
+            if let Some(iterable) = view.children(s, NodeId(index)).get(1) {
+                counted.add(crossing.unwrapped(s, iterable).index)
+            }
+        }
+    }
+    counted
 }
 
 /// Local bindings keep their actual function value facts. A return or argument flowing into a
@@ -545,31 +612,64 @@ fn bound_values(s: Syntax, body: Body, block: NodeId) -> Set<Int> {
             continue
         }
         let parts = view.children(s, node)
-        let target = parts.get(0) ?? continue
-        let value = parts.last() ?? continue
-        if target == value {
+        let written = parts.get(0) ?? continue
+        let given = parts.last() ?? continue
+        if written == given {
             continue
         }
-        let row = target.index - body.first
-        let binding = if kind == LetStmt {
-            match body.matched[row] {
-                Some(BindsSlot(_)) => true
-                _ => false
-            }
+        let pairs = if kind == LetStmt {
+            [(written, Some(given))]
         } else {
-            match body.names[row] {
-                Some(LocalSlot(_)) | Some(CaptureIndex(_)) => true
-                _ => false
-            }
+            assigned(s, node)
         }
-        if binding {
-            for branch in value_branches(s, value) {
-                retained.add(branch.index)
+        for (target, source) in pairs {
+            let value = source ?? continue
+            let row = target.index - body.first
+            let binding = if kind == LetStmt {
+                match body.matched[row] {
+                    Some(BindsSlot(_)) => true
+                    _ => false
+                }
+            } else {
+                match body.names[row] {
+                    Some(LocalSlot(_)) | Some(CaptureIndex(_)) => true
+                    _ => false
+                }
             }
-            retained.add(value.index)
+            if binding {
+                var pending = [value]
+                while let Some(at) = pending.pop() {
+                    retained.add(at.index)
+                    pending.extend(value_parts(s, at) ?? [])
+                }
+            }
         }
     }
     retained
+}
+
+/// Each place an assignment writes with the value it takes, where one is written for it alone.
+fn assigned(s: Syntax, statement: NodeId) -> List<(NodeId, NodeId?)> {
+    var found = List<(NodeId, NodeId?)>()
+    let parts = view.children(s, statement)
+    let first = parts.get(0) ?? return found
+    var pending = [(first, parts.get(1))]
+    while let Some((written, source)) = pending.pop() {
+        let target = crossing.unwrapped(s, written)
+        if view.kind(s, target) != TupleExpr {
+            found.push((target, source))
+            continue
+        }
+        let targets = view.children(s, target)
+        let values = match source.map(fn(node) { crossing.unwrapped(s, node) }) {
+            Some(value) if view.kind(s, value) == TupleExpr => view.children(s, value)
+            _ => []
+        }
+        for at in 0..targets.len() {
+            pending.push((targets[at], values.get(at)))
+        }
+    }
+    found
 }
 
 /// The summary of a body's own frame: a pass over its rows in postorder, so each node's children
@@ -584,6 +684,10 @@ fn walk(r: Reading, meter: inout Meter) -> Walk {
         slots: Map<(Int, Int), Summary>(),
         read: Set<(Int, Int)>(),
         again: true,
+        initialized: Set<(Int, Int)>(),
+        entered: Map<Int, List<EffectSource>>(),
+        leads: Map<Holder, List<Holder>>(),
+        closers: Map<Int, List<Int>>(),
         joined: 0,
     )
     while w.again {
@@ -593,14 +697,18 @@ fn walk(r: Reading, meter: inout Meter) -> Walk {
         for _ in 0..rows {
             w.values.push(None)
         }
-        if !meter.charge(4 * rows, 64 * rows) {
+        if !meter.charge(6 * rows, 64 * rows) {
             break
         }
         w.frames = Map<Int, Summary>()
         w.read = Set<(Int, Int)>()
+        w.entered = Map<Int, List<EffectSource>>()
+        w.leads = Map<Holder, List<Holder>>()
         for frame in plans(r.p, r.site.body) {
-            for ty in frame.types {
-                abandon(r, &w, frame.row, TypeId(index: ty))
+            w.joined += frame.causes.len()
+            for (ty, at, borrowed) in frame.causes {
+                let reason = if borrowed { "borrowed" } else { "owned" }
+                abandon(r, &w, frame.row, TypeId(index: ty), (reason, "", at))
             }
         }
         for index in low..block.index + 1 {
@@ -622,9 +730,11 @@ fn visit(r: Reading, w: inout Walk, node: NodeId) {
     match view.kind(s, node) {
         LetStmt => bind_let(r, &w, node, frame)
         AssignStmt => assign(r, &w, node, frame)
+        ForStmt if walks_map(r, node) => absorb(&w, frame, allocation())
         _ => {}
     }
-    if builds_heap(r.p.found, s, body, node) {
+    let counted = view.kind(s, node) == RangeExpr && r.site.counted.contains(node.index)
+    if !counted && builds_heap(r.p.found, s, body, node) {
         absorb(&w, frame, allocation())
     }
     if view.kind(s, node) == SpawnExpr || view.kind(s, node) == SuperviseExpr {
@@ -641,6 +751,7 @@ fn visit(r: Reading, w: inout Walk, node: NodeId) {
             Some(Summary(..inner, capture: r.site.captured[row]))
         } else {
             absorb(&w, frame, inner)
+            lead(&w, InFrame(frame), InFrame(row))
             None
         }
     } else {
@@ -655,7 +766,9 @@ fn visit(r: Reading, w: inout Walk, node: NodeId) {
             match destination {
                 Some(Open(into)) => {
                     let before = w.rows[into] ?? nothing()
+                    w.joined += breadth(before) + breadth(value)
                     let after = join(before, value)
+                    lead(&w, InRow(into), InValue(row))
                     if before != after {
                         w.rows[into] = after
                         w.again = true
@@ -670,10 +783,28 @@ fn visit(r: Reading, w: inout Walk, node: NodeId) {
                         frame,
                         Summary(..nothing(), origins, evidence: value.evidence),
                     )
+                    let branches = value_branches(s, node)
+                    w.joined += branches.len()
+                    for branch in branches {
+                        if let Some(held) = valued(r, w, Some(branch)) {
+                            let at = view.start(s, branch)
+                            note(&w, frame, held.ground, ("retained", "", "", ""), at)
+                        }
+                    }
                 }
                 _ => {}
             }
         }
+    }
+}
+
+/// Each entry a `for` takes from a map is a new tuple.
+fn walks_map(r: Reading, node: NodeId) -> Bool {
+    let iterable = view.children(r.site.s, node).get(1) ?? return false
+    let ty = r.site.body.types[iterable.index - r.site.body.first] ?? return false
+    match r.p.found.types.kind(ty) {
+        Container(name, _) => name == "Map"
+        _ => false
     }
 }
 
@@ -796,18 +927,22 @@ fn slot_value(r: Reading, w: inout Walk, place: (Int, Int)) -> Summary {
         return Summary(..nothing(), forwarded: [slot])
     }
     w.read.add(place)
-    if let Some(bound) = w.slots[place] {
-        return bound
-    }
-    let ty = if frame < 0 {
-        r.site.body.slots.get(slot)
+    w.slots[place] ?? slot_row(r, w, place)
+}
+
+fn slot_row(r: Reading, w: Walk, place: (Int, Int)) -> Summary {
+    structural(r.p.found, slot_type(r.site, place), w.rows) ?? nothing()
+}
+
+fn slot_type(site: Site, (frame, slot): (Int, Int)) -> TypeId? {
+    if frame < 0 {
+        site.body.slots.get(slot)
     } else {
-        match r.site.body.closures[frame] {
+        match site.body.closures[frame] {
             Some(closure) => closure.slots.get(slot)
             None => None
         }
     }
-    structural(r.p.found, ty, w.rows) ?? nothing()
 }
 
 /// The frame and slot a capture reads, followed out through each closure between.
@@ -840,7 +975,136 @@ fn place_of(site: Site, frame: Int, found: Resolution?) -> (Int, Int)? {
 fn absorb(w: inout Walk, frame: Int, found: Summary) {
     let held = w.frames[frame] ?? nothing()
     w.joined += breadth(held) + breadth(found)
-    w.frames[frame] = join(held, Summary(..found, capture: None))
+    w.frames[frame] = join(held, Summary(..found, capture: None, unplaced: []))
+}
+
+/// Each of `effects` enters the frame at `at` as `what`: a kind, a name, a reason and the call a
+/// handoff goes through.
+fn note(
+    w: inout Walk,
+    frame: Int,
+    effects: List<Int>,
+    what: (String, String, String, String),
+    at: Int,
+) {
+    if effects.len() == 0 {
+        return
+    }
+    w.joined += effects.len()
+    var entered = w.entered.remove(frame) ?? []
+    entered.extend(entering(effects, what, at))
+    w.entered[frame] = entered
+}
+
+fn entering(
+    effects: List<Int>,
+    (kind, name, reason, via): (String, String, String, String),
+    at: Int,
+) -> List<EffectSource> {
+    effects.map(fn(id) { EffectSource(id, kind, name, reason, via, at) })
+}
+
+fn lead(w: inout Walk, into: Holder, from: Holder) {
+    w.joined += 1
+    var leads = w.leads.remove(into) ?? []
+    leads.push(from)
+    w.leads[into] = leads
+}
+
+/// The sources of a settled walk's own frame: those written in it and in every closure whose value
+/// it used.
+fn gathered(r: Reading, w: Walk, meter: inout Meter) -> List<EffectSource> {
+    var found = Set<EffectSource>()
+    var seen = Set<Holder>()
+    var pending = [InFrame(-1)]
+    while let Some(holder) = pending.pop() {
+        if seen.contains(holder) {
+            continue
+        }
+        seen.add(holder)
+        let next = match holder {
+            InValue(row) => value_leads(r, row)
+            InSlot(frame, slot) =>
+                w.leads[holder] ?? row_leads(r, slot_type(r.site, (frame, slot)))
+            _ => w.leads[holder] ?? []
+        }
+        let entered = match holder {
+            InFrame(frame) => w.entered[frame] ?? []
+            _ => []
+        }
+        if !meter.charge(1 + next.len() + 8 * entered.len(), 64 * entered.len()) {
+            return []
+        }
+        pending.extend(next)
+        for source in entered {
+            found.add(source)
+        }
+    }
+    found.to_list()
+}
+
+/// What the function value of a row takes its sources from, as `value_of` reads it.
+fn value_leads(r: Reading, row: Int) -> List<Holder> {
+    let body = r.site.body
+    if body.closures[row].is_some() {
+        return [InFrame(row)]
+    }
+    match body.names[row] {
+        Some(ConstantRef(_)) => row_leads(r, body.types[row])
+        Some(name) => match place_of(r.site, r.site.frames[row], Some(name)) {
+            Some((frame, slot)) => [InSlot(frame, slot)]
+            None => []
+        }
+        None => match value_parts(r.site.s, NodeId(index: body.first + row)) {
+            Some(parts) => parts.map(fn(part) { InValue(part.index - body.first) })
+            None => row_leads(r, body.types[row])
+        }
+    }
+}
+
+fn row_leads(r: Reading, ty: TypeId?) -> List<Holder> {
+    let known = ty ?? return []
+    match r.p.found.types.kind(known) {
+        Callable(_, _, Open(row)) => [InRow(row)]
+        _ => []
+    }
+}
+
+/// The callee as written: a name, the last name of a path, or the whole expression.
+fn written_name(s: Syntax, w: inout Walk, node: NodeId) -> String {
+    var named = node
+    loop {
+        w.joined += 1
+        match view.kind(s, named) {
+            CallExpr | ParenExpr => {
+                named = view.children(s, named).get(0) ?? break
+            }
+            FieldExpr => match view.words(s, named).last() {
+                Some(word) => return word.text
+                None => break
+            }
+            _ => break
+        }
+    }
+    let written = view.text(s, named)
+    w.joined += written.byte_count()
+    written
+}
+
+/// The slot takes what its type's row admits: every pass, as the row may still grow.
+fn bind_row(r: Reading, w: inout Walk, place: (Int, Int)) {
+    let (frame, slot) = place
+    let found = slot_row(r, w, place)
+    bind(&w, place, found)
+    for from in row_leads(r, slot_type(r.site, place)) {
+        lead(&w, InSlot(frame, slot), from)
+    }
+}
+
+fn bind_value(w: inout Walk, place: (Int, Int), found: Summary, row: Int) {
+    let (frame, slot) = place
+    bind(&w, place, found)
+    lead(&w, InSlot(frame, slot), InValue(row))
 }
 
 fn bind(w: inout Walk, place: (Int, Int), found: Summary) {
@@ -863,19 +1127,28 @@ fn bind_let(r: Reading, w: inout Walk, node: NodeId, frame: Int) {
     }
     let row = parts[0].index - r.site.body.first
     if let Some(BindsSlot(slot)) = r.site.body.matched[row] {
-        if let Some(found) = valued(r, w, parts.last()) {
-            bind(&w, (frame, slot), found)
+        let value = parts.last() ?? return
+        w.initialized.add((frame, slot))
+        if let Some(found) = valued(r, w, Some(value)) {
+            bind_value(&w, (frame, slot), found, value.index - r.site.body.first)
         }
     }
 }
 
 fn assign(r: Reading, w: inout Walk, node: NodeId, frame: Int) {
-    let parts = view.children(r.site.s, node)
-    let target = parts.get(0) ?? return
-    let row = target.index - r.site.body.first
-    let place = place_of(r.site, frame, r.site.body.names[row]) ?? return
-    if let Some(found) = valued(r, w, parts.get(1)) {
-        bind(&w, place, found)
+    for (target, value) in assigned(r.site.s, node) {
+        w.joined += 1
+        let row = target.index - r.site.body.first
+        let place = place_of(r.site, frame, r.site.body.names[row]) ?? continue
+        // A slot no `let` bound, such as an `inout` parameter's, may still hold what it came with,
+        // and one part of a tuple value may hold whatever its type admits.
+        if value.is_none() || !w.initialized.contains(place) {
+            bind_row(r, &w, place)
+        }
+        let given = value ?? continue
+        if let Some(found) = valued(r, w, value) {
+            bind_value(&w, place, found, given.index - r.site.body.first)
+        }
     }
 }
 
@@ -922,13 +1195,16 @@ fn called(r: Reading, w: inout Walk, node: NodeId, frame: Int, call: typed.Call)
     let s = r.site.s
     let args = arguments(s, node)
     let receiver = receiver_of(s, node)
+    let at = view.start(s, node)
     for lent in call.inouts {
         lend(r, &w, frame, lent.place, lent.ty)
     }
     match call.callee {
         CallsFunction(callee) => {
             let reached = r.summaries[callee]
+            let name = r.p.found.fns[callee].name
             absorb(&w, frame, direct(reached))
+            note(&w, frame, reached.ground, ("call", name, "", ""), at)
             for param in 0..call.sources.len() {
                 if let Defaulted(_, _) = call.sources[param] {
                     if let Some(written) = r.p.defaults[(callee, param)] {
@@ -962,62 +1238,95 @@ fn called(r: Reading, w: inout Walk, node: NodeId, frame: Int, call: typed.Call)
             }
             for param in reached.cleanup {
                 if let Some(ty) = call.type_args.get(param) {
-                    abandon(r, &w, frame, ty)
+                    abandon(r, &w, frame, ty, ("handoff", name, at))
                 }
             }
             for param in reached.forwarded {
-                let found =
-                    argument(r, w, call.sources.get(param), args, receiver)
-                        ?? default_value(r, callee, param)
+                let found = match argument(call.sources.get(param), args, receiver) {
+                    Some(given) => used(r, &w, frame, given)
+                    None => default_value(r, callee, param)
+                }
                 absorb(&w, frame, found)
+                note(&w, frame, found.unplaced, ("argument", name, "", ""), at)
             }
         }
         CallsBuiltin(builtin) => {
-            absorb(&w, frame, builtin_summary(r.p.found, builtin))
+            let name = r.p.found.builtins[builtin].name
+            let summary = builtin_summary(r.p.found, builtin)
+            absorb(&w, frame, summary)
+            note(&w, frame, summary.ground, ("call", name, "", ""), at)
             for ty in cleanup_arguments(r.p.found, call) {
-                abandon(r, &w, frame, ty)
+                abandon(r, &w, frame, ty, ("handoff", name, at))
             }
         }
         CallsRequirement(contract, requirement, _) => {
             let signature =
                 r.p.found.interfaces[contract].requirements[requirement].signature
+            let name = written_name(s, &w, node)
             let row = supplied(signature.effects)
             absorb(&w, frame, Summary(..row, ambient: row.ground))
+            note(&w, frame, row.ground, ("call", name, "", ""), at)
             for param in forwarded_params(r.p.found, signature) {
-                let found =
-                    argument(r, w, call.sources.get(param), args, receiver) ?? nothing()
+                let given = argument(call.sources.get(param), args, receiver) ?? continue
+                let found = used(r, &w, frame, given)
                 absorb(&w, frame, found)
+                note(&w, frame, found.unplaced, ("argument", name, "", ""), at)
             }
         }
         CallsValue(ty) => {
             absorb(&w, frame, allocation())
-            let callee = view.children(s, node).get(0)
-            let summary =
-                valued(r, w, callee)
-                    ?? (structural(r.p.found, Some(ty), w.rows) ?? nothing())
-            absorb(&w, frame, summary)
+            let callee = view.children(s, node).get(0) ?? return
+            let value = valued(r, w, Some(callee))
+            let row = structural(r.p.found, Some(ty), w.rows) ?? nothing()
+            absorb(&w, frame, value ?? row)
+            if value.is_none() {
+                for from in row_leads(r, Some(ty)) {
+                    lead(&w, InFrame(frame), from)
+                }
+            } else {
+                lead(&w, InFrame(frame), InValue(callee.index - r.site.body.first))
+            }
+            let branches = value_branches(s, callee)
+            w.joined += branches.len()
+            for branch in branches {
+                let held = if value.is_none() {
+                    row
+                } else {
+                    valued(r, w, Some(branch)) ?? nothing()
+                }
+                let name = written_name(s, &w, branch)
+                note(
+                    &w,
+                    frame,
+                    held.unplaced,
+                    ("call", name, "", ""),
+                    view.start(s, branch),
+                )
+            }
         }
         Constructs(_) | Updates(_) | CallsVariant(_, _) => {}
     }
 }
 
-/// The function value a parameter is given: a written argument or the receiver, where one the body
-/// pass left without a function type, after an error, does nothing; None for one the call leaves to
-/// its default.
+/// The value a parameter is given: a written argument or the receiver; None for one the call leaves
+/// to its default.
 fn argument(
-    r: Reading,
-    w: Walk,
     source: typed.Source?,
     args: List<(NodeId, Bool)>,
     receiver: NodeId?,
-) -> Summary? {
-    let given = match source {
+) -> NodeId? {
+    match source {
         Some(Given(index)) => args.get(index).map(fn((arg, _)) { arg })
         Some(FromReceiver) => receiver
-        Some(Defaulted(_, _)) | Some(Missing) => return None
-        None => None
+        _ => None
     }
-    Some(valued(r, w, given) ?? nothing())
+}
+
+/// The function value a call exercises in its frame, where one the body pass left without a
+/// function type, after an error, does nothing.
+fn used(r: Reading, w: inout Walk, frame: Int, node: NodeId) -> Summary {
+    lead(&w, InFrame(frame), InValue(node.index - r.site.body.first))
+    valued(r, w, Some(node)) ?? nothing()
 }
 
 /// What a parameter's default does when a call leaves it out; one the callee does not write does
@@ -1041,7 +1350,11 @@ fn lend(r: Reading, w: inout Walk, frame: Int, arg: NodeId, ty: TypeId) {
     let row = place.index - r.site.body.first
     let target = place_of(r.site, frame, r.site.body.names[row]) ?? return
     if let Some(found) = structural(r.p.found, Some(ty), w.rows) {
+        let (into, slot) = target
         bind(&w, target, found)
+        for from in row_leads(r, Some(ty)) {
+            lead(&w, InSlot(into, slot), from)
+        }
     }
 }
 
@@ -1052,13 +1365,16 @@ fn summarize_function(
     summaries: List<Summary>,
     function: Int,
     meter: inout Meter,
-) -> Summary {
+) -> (Summary, List<EffectSource>) {
     let declared = p.found.fns[function]
-    var found = match (declared.body, p.functions[function]) {
+    let (own, own_sources) = match (declared.body, p.functions[function]) {
         (Some(block), Some(at)) => walked(p, summaries, declared, block, at, &meter)
-        _ => incomplete()
+        _ => (incomplete(), [])
     }
-    found = join(found, wrapper_summary(p, declared, &meter))
+    let (wrapper, wrapper_sources) = wrapper_summary(p, declared, &meter)
+    var found = join(own, wrapper)
+    var sources = own_sources
+    sources.extend(wrapper_sources)
     if declared.public {
         if let Some(marker) = world.effect_named(p.found, "ambient", -1) {
             if declared.signature.effects.contains(marker) {
@@ -1066,7 +1382,7 @@ fn summarize_function(
             }
         }
     }
-    found
+    (found, sources)
 }
 
 fn walked(
@@ -1076,9 +1392,10 @@ fn walked(
     block: NodeId,
     at: Int,
     meter: inout Meter,
-) -> Summary {
+) -> (Summary, List<EffectSource>) {
     let site = site_of(p, at, block, forwarded_params(p.found, declared.signature))
-    let read = walk(Reading(p, site, summaries), &meter)
+    let reading = Reading(p, site, summaries)
+    let read = walk(reading, &meter)
     var found = read.frames[-1] ?? nothing()
     for index in 0..declared.defaults.len() {
         if let Some(node) = declared.defaults[index] {
@@ -1091,14 +1408,19 @@ fn walked(
             }
         }
     }
-    found
+    (found, gathered(reading, read, &meter))
 }
 
 /// Foreign reach is keyed by the original declaration and member, as its primitive is.
-fn wrapper_summary(p: Program, declared: world.Function, meter: inout Meter) -> Summary {
+fn wrapper_summary(
+    p: Program,
+    declared: world.Function,
+    meter: inout Meter,
+) -> (Summary, List<EffectSource>) {
+    let none = (nothing(), List<EffectSource>())
     let unit = p.units[declared.module - p.found.hosts]
-    let built = outline.generated_at(unit.outline, declared.item) ?? return nothing()
-    let wrapper = built.wrapper ?? return nothing()
+    let built = outline.generated_at(unit.outline, declared.item) ?? return none
+    let wrapper = built.wrapper ?? return none
     let (item, member, method) = match wrapper {
         generated.Wrapper.Instantiate(item, _, _) => (item, -1, 0)
         generated.Wrapper.ComponentClose(item, kind, _) => (item, kind - 1, 0)
@@ -1109,7 +1431,7 @@ fn wrapper_summary(p: Program, declared: world.Function, meter: inout Meter) -> 
     }
     let node = unit.outline.items.nodes[item]
     if !meter.charge(unit.syntax.tree.size[node.index], 0) {
-        return incomplete()
+        return (incomplete(), [])
     }
     let def = foreign.read(unit.syntax, node)
     let (class, via, effects, slot) = if def.isolated {
@@ -1145,15 +1467,18 @@ fn wrapper_summary(p: Program, declared: world.Function, meter: inout Meter) -> 
             wrapper {
             ("{owned_type}.close", [])
         } else {
-            let entry = def.members.get(member) ?? return nothing()
+            let entry = def.members.get(member) ?? return none
             (entry.name.text, declared.signature.effects)
         }
         (class, "binding {def.name.text}.{via}", effects, member)
     }
-    Summary(
-        ..with_origins(effects, "supplied"),
+    let row = with_origins(effects, "supplied")
+    let summary = Summary(
+        ..row,
+        unplaced: [],
         evidence: [(class, declared.module, item, (slot, method), via)],
     )
+    (summary, entering(row.ground, ("contract", "", "", ""), declared.name_start))
 }
 
 fn foreign_row(found: World, s: Syntax, module: Int, written: NodeId?) -> List<Int> {
@@ -1173,13 +1498,14 @@ fn summarize_test(
     summaries: List<Summary>,
     index: Int,
     meter: inout Meter,
-) -> Summary {
+) -> (Summary, List<EffectSource>) {
     let declared = p.found.tests[index]
-    let at = p.tests[index] ?? return incomplete()
+    let at = p.tests[index] ?? return (incomplete(), [])
     let s = p.units[declared.module - p.found.hosts].syntax
-    let block = view.child(s, declared.node, Block) ?? return nothing()
-    let read = walk(Reading(p, site: site_of(p, at, block, []), summaries), &meter)
-    read.frames[-1] ?? nothing()
+    let block = view.child(s, declared.node, Block) ?? return (nothing(), [])
+    let reading = Reading(p, site: site_of(p, at, block, []), summaries)
+    let read = walk(reading, &meter)
+    (read.frames[-1] ?? nothing(), gathered(reading, read, &meter))
 }
 
 /// Function components in dependency order and their reverse edges.
@@ -1219,8 +1545,9 @@ fn reached_by(
 ) -> List<Int> {
     var reached = Set<Int>()
     for frame in plans(p, body) {
-        for ty in frame.types {
-            dependencies(p.found, &closers, &reached, TypeId(index: ty))
+        let _ = meter.charge(frame.causes.len(), 0)
+        for (ty, _, _) in frame.causes {
+            dependencies(p.found, &closers, &reached, TypeId(index: ty), &meter)
         }
     }
     for row in 0..body.types.len() {
@@ -1236,7 +1563,7 @@ fn reached_by(
         }
         let call = body.calls[row] ?? continue
         for ty in cleanup_arguments(p.found, call) {
-            dependencies(p.found, &closers, &reached, ty)
+            dependencies(p.found, &closers, &reached, ty, &meter)
         }
         for proof in call.evidence {
             if let typed.Evidence.ByConformance(id) = proof {
@@ -1267,7 +1594,11 @@ fn reached_by(
 
 /// Every function's summary: the call graph's strongly connected components callees first, each
 /// a worklist that walks a member again only when a member it reads changed.
-fn solve(p: inout Program, graph: Calls, meter: inout Meter) -> List<Summary> {
+fn solve(
+    p: inout Program,
+    graph: Calls,
+    meter: inout Meter,
+) -> (List<Summary>, List<List<EffectSource>>) {
     for def in 0..p.found.defs.len() {
         let info = p.found.defs[def]
         if let Some(ClosedByBuiltin(id)) = info.close {
@@ -1286,6 +1617,7 @@ fn solve(p: inout Program, graph: Calls, meter: inout Meter) -> List<Summary> {
     }
     let count = graph.callers.len()
     var summaries = p.found.fns.map(fn(_) { nothing() })
+    var sources = p.found.fns.map(fn(_) { List<EffectSource>() })
     let groups = graph.groups
     var owner = List<Int>()
     var queued = List<Bool>()
@@ -1305,7 +1637,8 @@ fn solve(p: inout Program, graph: Calls, meter: inout Meter) -> List<Summary> {
         }
         while let Some(member) = pending.pop() {
             queued[member] = false
-            let next = summarize_function(p, summaries, member, &meter)
+            let (next, entered) = summarize_function(p, summaries, member, &meter)
+            sources[member] = entered
             let grew = next != summaries[member]
             if next.cleanup != summaries[member].cleanup {
                 if let Some(def) = holds.retired_resource(p.found, member) {
@@ -1331,7 +1664,7 @@ fn solve(p: inout Program, graph: Calls, meter: inout Meter) -> List<Summary> {
             }
         }
     }
-    summaries
+    (summaries, sources)
 }
 
 /// The strongly connected components of a graph, by Tarjan's algorithm on an explicit stack, in
@@ -1437,6 +1770,7 @@ fn dependencies(
     closers: inout Map<Int, List<Int>>,
     reached: inout Set<Int>,
     ty: TypeId,
+    meter: inout Meter,
 ) {
     if let Some(ids) = closers[ty.index] {
         for id in ids {
@@ -1445,16 +1779,27 @@ fn dependencies(
         return
     }
     var ids = List<Int>()
-    for def in holds.closers(found, None, ty) {
+    var steps = 0
+    for def in holds.closers(found, None, ty, &steps) {
         if let Some(ClosedBy(id)) = found.defs[def].close {
             ids.push(id)
             reached.add(id)
         }
     }
+    let _ = meter.charge(steps, 0)
     closers[ty.index] = ids
 }
 
-fn abandon(r: Reading, w: inout Walk, frame: Int, ty: TypeId) {
+/// The cleanup of a `ty` value the frame may run, `why` it may: a reason, the call a handoff goes
+/// through, and where.
+fn abandon(
+    r: Reading,
+    w: inout Walk,
+    frame: Int,
+    ty: TypeId,
+    why: (String, String, Int),
+) {
+    let (reason, via, at) = why
     let found = r.p.found
     let reach = holds.cleanup(found, r.p.held, ty)
     if let OfFunction(id) = r.site.body.owner {
@@ -1468,13 +1813,18 @@ fn abandon(r: Reading, w: inout Walk, frame: Int, ty: TypeId) {
     if !reach.ground {
         return
     }
-    for def in holds.closers(found, Some(r.p.held), ty) {
-        match found.defs[def].close {
-            Some(ClosedBy(close)) => absorb(&w, frame, direct(r.summaries[close]))
-            Some(ClosedByBuiltin(index)) =>
-                absorb(&w, frame, builtin_summary(found, index))
-            None => {}
+    if !w.closers.contains_key(ty.index) {
+        w.closers[ty.index] = holds.closers(found, Some(r.p.held), ty, &w.joined)
+    }
+    for def in w.closers[ty.index] ?? [] {
+        let summary = match found.defs[def].close {
+            Some(ClosedBy(close)) => direct(r.summaries[close])
+            Some(ClosedByBuiltin(index)) => builtin_summary(found, index)
+            None => continue
         }
+        absorb(&w, frame, summary)
+        let what = ("close", found.defs[def].name, reason, via)
+        note(&w, frame, summary.ground, what, at)
     }
 }
 
@@ -2046,31 +2396,24 @@ fn value_branches(s: Syntax, source: NodeId) -> List<NodeId> {
     var values = List<NodeId>()
     var pending = [source]
     while let Some(node) = pending.pop() {
-        let parts = view.children(s, node)
-        match view.kind(s, node) {
-            Block | ExprStmt | MatchArm | ParenExpr | ScopeExpr => {
-                if let Some(last) = parts.last() {
-                    pending.push(last)
-                }
-            }
-            IfExpr => {
-                var at = parts.len()
-                while at > 1 {
-                    at -= 1
-                    pending.push(parts[at])
-                }
-            }
-            MatchExpr => {
-                for part in parts.reversed() {
-                    if view.kind(s, part) == MatchArm {
-                        pending.push(part)
-                    }
-                }
-            }
-            _ => values.push(node)
+        match value_parts(s, node) {
+            Some(parts) => pending.extend(parts.reversed())
+            None => values.push(node)
         }
     }
     values
+}
+
+/// The parts a node's value is one of, or None for a node that makes its own.
+fn value_parts(s: Syntax, node: NodeId) -> List<NodeId>? {
+    let parts = view.children(s, node)
+    match view.kind(s, node) {
+        Block | ExprStmt | MatchArm | ParenExpr | ScopeExpr =>
+            Some(parts.last().map(fn(last) { [last] }) ?? [])
+        IfExpr => Some(if parts.len() > 1 { parts[1..parts.len()] } else { [] })
+        MatchExpr => Some(parts.filter(fn(part) { view.kind(s, part) == MatchArm }))
+        _ => None
+    }
 }
 
 /// A function whose summary forwards a parameter's authority is no value: naming one anywhere

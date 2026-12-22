@@ -178,7 +178,7 @@
   "name": "authority serve",
   "args": ["serve"],
   "files": {
-    "authority.wzi": "fn invoke(work: fn() -> Int) -> Int { work() }\n\nfn answer() -> Int { 42 }\n\nfn defaulted(items: List<Int> = [1]) -> Int { items.len() }\n\nfn with_default() -> Int { defaulted() }\n\npub fn emit() uses io { print(\"hello\") }\n\nfn main() uses io {\n    let _ = invoke(work: answer)\n    emit()\n}\n\ntest \"effect\" { print(\"test\") }\n",
+    "authority.wzi": "fn invoke(work: fn() -> Int) -> Int { work() }\n\nfn answer() -> Int { 42 }\n\nfn defaulted(items: List<Int> = [1]) -> Int { items.len() }\n\nfn with_default() -> Int { defaulted() }\n\npub fn emit() uses io { print(\"hello\") }\n\nfn rotate(step: fn() uses io) uses io {\n    var current = step\n    for _ in 0..2 {\n        current()\n        current = fn() { print(\"turn\") }\n    }\n}\n\nfn main() uses io {\n    let _ = invoke(work: answer)\n    emit()\n}\n\ntest \"effect\" { print(\"test\") }\n",
     "reach.wzi": "pub enum ClockError {\n    Failed(Int64)\n}\n\npub fn from_code(code: Int64) -> ClockError { ClockError.Failed(code) }\n\nbinding clock from \"libclock\" {\n    abi c\n    trust trusted-native\n    affinity any\n    twin none\n    error ClockError\n\n    fn ticks() -> Int64\n        symbol \"clock_ticks\"\n        returns value\n        callbacks none\n        reentrancy none\n}\n\nfn read_clock() -> Int64 { clock.ticks() }\nlet held = read_clock\nlet fetch = held\n\nfn indirect() -> Int64 { fetch() }\n\nfn unpack() -> Int64 {\n    let (f, _) = (read_clock, 1)\n    f()\n}\n\nfn invoke(work: fn() -> Int64 = fetch) -> Int64 { work() }\nfn answer() -> Int64 { 42 }\nfn explicit() -> Int64 { invoke(answer) }\nfn omitted() -> Int64 { invoke() }\n\nfn main() {\n    let _ = indirect()\n    let _ = unpack()\n    let _ = explicit()\n    let _ = omitted()\n}\n",
     "transition.wzi": "pub fn chosen() uses io {}\n",
     "transition.txt": "pub fn chosen() uses io { print(\"new\") }\n",
@@ -189,6 +189,8 @@
     {"send": {"method": "open", "params": {"file": "{dir}/authority.wzi"}, "id": "open-authority"}},
     {"send": {"method": "effects", "id": "effect-rows"}},
     {"send": {"method": "capabilities", "params": {"file": "{dir}/authority.wzi"}, "id": "authority"}},
+    {"send": {"method": "edit", "params": {"file": "{dir}/authority.wzi", "source": "\nfn invoke(work: fn() -> Int) -> Int { work() }\n\nfn answer() -> Int { 42 }\n\nfn defaulted(items: List<Int> = [1]) -> Int { items.len() }\n\nfn with_default() -> Int { defaulted() }\n\npub fn emit() uses io { print(\"hello\") }\n\nfn rotate(step: fn() uses io) uses io {\n    var current = step\n    for _ in 0..2 {\n        current()\n        current = fn() { print(\"turn\") }\n    }\n}\n\nfn main() uses io {\n    let _ = invoke(work: answer)\n}\n\ntest \"effect\" { print(\"test\") }\n"}, "id": "edit-authority"}},
+    {"send": {"method": "effects", "id": "reused-rows"}},
     {"send": {"method": "open", "params": {"file": "{dir}/reach.wzi"}, "id": "open-reach"}},
     {"send": {"method": "effects", "id": "reach-rows"}}
   ]
@@ -252,6 +254,16 @@
     "packaged/src/main.wzi": "fn main() { print(\"missing ceiling\") }\n"
   },
   "args": ["effects", "{dir}/reach.wzi", "--json"]
+},
+{
+  "name": "effects sources",
+  "files": {"sources.wzi": "resource Pass {\n    holder: String\n}\n\nfn close(pass: Pass) uses io {\n    match pass {\n        Pass(holder) => print(\"{holder} hands back the pass\")\n    }\n}\n\nfn twice(step: fn(Int)) {\n    step(1)\n    step(2)\n}\n\nfn loud() -> fn(Int) uses io {\n    fn(n) { print(\"step {n}\") }\n}\n\nfn stamp(pass: inout Pass) uses io {\n    pass.holder = \"{pass.holder}!\"\n}\n\nfn hand(desk: Channel<Pass>, holder: String) uses io {\n    desk.send(Pass(holder))\n}\n\npub enum ClockError {\n    Failed(Int64)\n}\n\npub fn from_code(code: Int64) -> ClockError { ClockError.Failed(code) }\n\nbinding clock from \"libclock\" {\n    abi c\n    trust trusted-native\n    affinity any\n    twin none\n    error ClockError\n\n    fn ticks() -> Int64 uses io\n        symbol \"clock_ticks\"\n        returns value\n        callbacks none\n        reentrancy none\n}\n\nstruct Hook {\n    run: fn() uses io\n}\n\nfn hush() {}\n\nfn shout() uses io { print(\"shout\") }\n\nfn choose(c: Bool, hook: Hook) uses io {\n    (hook.run)()\n    (if c { shout } else { hush })()\n}\n\nfn rotate(step: fn() uses io) uses io {\n    var current = step\n    for _ in 0..2 {\n        current()\n        current = fn() { print(\"turn\") }\n    }\n}\n\nfn joined(c: Bool, step: fn() uses io) uses io {\n    twice(if c { fn(n) { print(\"one {n}\") } } else { loud() })\n    let f = if c { fn() { print(\"two\") } } else { step }\n    f()\n}\n\nfn total(n: Int) -> Int {\n    var sum = 0\n    for i in 0..n { sum += i }\n    sum\n}\n\nfn main() uses io {\n    twice(loud())\n    var pass = Pass(holder: \"ana\")\n    stamp(&pass)\n    let desk: Channel<Pass> = channel(1)\n    hand(desk, \"bo\")\n    choose(true, Hook(run: shout))\n    rotate(shout)\n    joined(false, shout)\n    let _ = clock.ticks()\n}\n"},
+  "args": ["effects", "{dir}/sources.wzi"]
+},
+{
+  "name": "check names the parameter a call closes",
+  "files": {"passed.wzi": "resource Loud { name: String }\n\nfn close(it: Loud) uses io { match it { Loud(name) => print(\"loud {name}\") } }\n\nstruct Pair { a: Loud, n: Int }\n\nfn count() -> Int { 1 }\n\nfn tried(n: Int) -> Result<Int, String> { if n > 0 { Ok(n) } else { Err(\"low\") } }\n\nfn both(a: Loud, n: Int) -> Loud { a }\n\nfn hold(a: Loud, n: Int) -> Loud {\n    match a {\n        kept if n > count() => kept\n        other => other\n    }\n}\n\nfn passed(a: Loud) -> Loud { both(a, count()) }\n\nfn paired(a: Loud) -> Pair { Pair(a, n: count()) }\n\nfn wrapped(a: Loud) -> Result<(Loud, Int), String> { Ok((a, try tried(1))) }\n\nfn held(a: Loud) -> Loud { hold(a, 1) }\n\nfn make() -> Loud { Loud(name: \"made\") }\n\nfn pick(o: Loud?) -> Loud { o ?? make() }\n"},
+  "args": ["check", "{dir}/passed.wzi"]
 },
 {
   "name": "authority transition unreadable",
@@ -449,7 +461,7 @@
   "args": ["serve"],
   "files": {
     "src/main.wzi": "import terms\n\nfn main() {\n    let value = terms.answer(ready: 1)\n    let _ = value\n}\n",
-    "src/terms.wzi": "pub fn answer(ready: Int) -> Int { ready }\n\npub fn limit() -> Int { 0 }\n\nstruct Record {\n    label: Int\n}\n\nfn record() -> Int {\n    let label = 1\n    let made = Record(label)\n    {\n        let Record(label) = made\n        label\n    }\n}\n\nfn capture() -> Int {\n    let outside = 1\n    {\n        let candidate = 2\n        outside + candidate\n    }\n}\n\npub effect cache.read\npub effect cache.write\n",
+    "src/terms.wzi": "pub fn answer(ready: Int) -> Int { ready }\n\npub fn limit() -> Int { 0 }\n\nstruct Record {\n    label: Int\n}\n\nfn record() -> Int {\n    let label = 1\n    let made = Record(label)\n    {\n        let Record(label) = made\n        label\n    }\n}\n\nfn capture() -> Int {\n    let outside = 1\n    {\n        let candidate = 2\n        outside + candidate\n    }\n}\n\npub effect cache.read\npub effect cache.write\n\npub fn shout() uses io { print(\"shout\") }\n",
     "src/mirror.wzi": "pub fn answer(ready: Int) -> Int { ready }\n\npub fn limit() -> Int { 0 }\n\nstruct Record {\n    label: Int\n}\n\nfn record() -> Int {\n    let label = 1\n    let made = Record(label)\n    {\n        let Record(label) = made\n        label\n    }\n}\n\nfn capture() -> Int {\n    let outside = 1\n    {\n        let candidate = 2\n        outside + candidate\n    }\n}\n\npub effect cache.read\npub effect cache.write\n"
   },
   "tree": true,

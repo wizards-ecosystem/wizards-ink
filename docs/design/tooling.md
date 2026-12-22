@@ -165,6 +165,7 @@ meanings.
 | `behavior` | Derived facts such as `state`, `suspend` and `terminate`, separate from authority |
 | `unknown` | The summary is incomplete; reported inference and behavior are known lower bounds |
 | `origins` | Nominal authority origins and their capture provenance |
+| `sources` | Where each effect enters the callable's own text, each `{effect, kind, name, reason, via, line}`: a `call` of `name`, an `argument` passed to `name`, which calls it, the `close` of resource `name` because the callable `owned` it, `borrowed` it `inout` and would close it on a panic, or made a `handoff` to the call `via`, the `contract` of the `binding` or `component` member it wraps, or a `retained` function value it returns, stores or passes on; one entry per distinct source at its first line, with the effect as it entered, where `inferred` is canonical (`fs` covers `fs.read`); `ambient` is a declaration and has no source, and a callable of another package has no `sources` ([ADR-0243](../decisions/0243-wzi-effects-says-where-each-effect-enters-a-function.md)) |
 | `forwards` | Parameters whose authority the callable forwards |
 | `cleanup_forwards` | Type parameters whose structural cleanup the callable may run |
 | `evidence` | The foreign reaches of the callable, each `{class, via}`: the set of [ADR-0197](../decisions/0197-evidence-is-a-set-a-wrapper-cannot-shrink.md), joined through calls; an empty array means `checked` |
@@ -319,7 +320,7 @@ refinement clauses join the interface when the language gains them.
 everything it calls build no heap value and it has no unresolved call, so it is the
 allocation-free subset of what ADR-0032 describes. The checker has no earlier memory analysis to ask: the
 memory engine of [memory.md](memory.md) decides copies and reuse in the emitted code of a backend. The effects
-walker therefore counts a constructor, a closure, a range, an interpolation, a map index, a `for` over a map (a
+walker therefore counts a constructor, a closure, a range a `for` does not simply count through, an interpolation, a map index, a `for` over a map (a
 tuple per entry), a default argument that builds a value (at each call that omits it), and any builtin that builds a
 value or grows storage: the built-in rows in `crates/wizir/src/language.toml` that say `allocates`. `wzi effects` and `wzi doc` show the
 clause beside the `uses` clause.
