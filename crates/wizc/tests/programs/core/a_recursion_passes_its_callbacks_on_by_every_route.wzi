@@ -1,0 +1,85 @@
+// run
+// rules: E-PROGRAM
+fn even<U>(v: U, n: Int, g: fn(U) uses io) uses io {
+    if n > 0 { odd(v, n - 1, g) } else { g(v) }
+    print("even {n}")
+}
+
+fn odd<U>(v: U, n: Int, g: fn(U) uses io) uses io {
+    if n > 0 { even(v, n - 1, g) } else { g(v) }
+    print("odd {n}")
+}
+
+fn both<A, B>(a: A, n: Int, make: fn(A) -> B, show: fn(B) uses io) uses io {
+    if n > 0 { both(a, n - 1, make, show) }
+    show(make(a))
+}
+
+fn shout(s: String) uses io {
+    print("{s}!")
+}
+
+fn count(xs: List<String>) uses io {
+    print("{xs.len()}")
+}
+
+fn again<U>(v: U, n: Int, g: fn(U) uses io) uses io {
+    if n > 0 { again(v, n - 1, g) }
+    g(v)
+}
+
+fn deep<U>(v: U, n: Int, g: fn(U) uses io, h: fn(List<U>) uses io) uses io {
+    if n > 0 { deep([v], n - 1, h, fn(xs) { print("outer {xs.len()}") }) }
+    g(v)
+}
+
+struct Holder<U> {
+    run: fn(U) uses io
+    label: String
+}
+
+fn held<U>(v: U, n: Int, h: Holder<U>, o: Option<fn(U) uses io>) uses io {
+    if n > 0 {
+        held(Some(v), n - 1, Holder(run: fn(x: Option<U>) { if let Some(y) = x { (h.run)(y) } }, label: "{h.label}+"), None)
+    }
+    (h.run)(v)
+    if let Some(g) = o { g(v) } else { print("no callback") }
+    print(h.label)
+}
+
+fn build<U>(v: U, n: Int, g: fn(U) -> String uses io) -> List<fn() -> String uses io> {
+    if n == 0 {
+        return [fn() { g(v) }]
+    }
+    var made = build([v], n - 1, fn(xs) { "[{xs.map(g).join(",")}]" })
+    made.push(fn() { g(v) })
+    made
+}
+
+fn apply<U>(v: U, g: fn(U) uses io) uses io {
+    g(v)
+}
+
+fn show<T: Show>(v: T) uses io {
+    print("{v}")
+}
+
+fn twice<U>(v: U, g: fn(U) uses io) uses io {
+    let run: fn(U, fn(U) uses io) uses io = apply
+    run(v, g)
+    run(v, g)
+}
+
+fn main() uses io {
+    even("a", 3, fn(x) { print("got {x}") })
+    odd(7, 2, fn(x) { print("got {x}") })
+    both(3, 2, fn(x) { "<{x}>" }, fn(s) { print(s) })
+    again("a", 1, shout)
+    deep("b", 3, shout, count)
+    held("a", 2, Holder(run: fn(x) { print("run {x}") }, label: "h"), Some(fn(x) { print("opt {x}") }))
+    for make in build("a", 3, fn(s) { "<{s}>" }) {
+        print(make())
+    }
+    twice("a", show)
+    twice(4, show)
+}

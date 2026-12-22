@@ -405,7 +405,12 @@ impl Layouts {
                     let [from, to] = [source, target]
                         .map(|ty| self.types.shape(ty).components().collect::<Vec<_>>());
                     let result = from.len() - 1;
-                    pending.extend(to[..result].iter().copied().zip(from[..result].iter().copied()));
+                    pending.extend(
+                        to[..result]
+                            .iter()
+                            .copied()
+                            .zip(from[..result].iter().copied()),
+                    );
                     pending.push((from[result], to[result]));
                 }
                 (Form::Task { result: from }, Form::Task { result: to }) => {
@@ -416,8 +421,8 @@ impl Layouts {
                 (Form::Channel { element: from }, Form::Channel { element: to }) => {
                     pending.push((target, source));
                     pending.extend(self.through(source, target));
-                    let [from, to] = [from, to]
-                        .map(|ty| self.types.intern(Shape::Enum(world.option, vec![ty])));
+                    let [from, to] =
+                        [from, to].map(|ty| self.types.intern(Shape::Enum(world.option, vec![ty])));
                     pending.push((from, to));
                 }
                 (Form::Sequence { element: from }, Form::Sequence { element: to }) => {

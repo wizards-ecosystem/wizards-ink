@@ -30,12 +30,45 @@ fn mono(name: &str) -> wizir::code::Program {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../wizc/tests/programs")
         .join(format!("{name}.wzi"));
-    let source = std::fs::read_to_string(&path).expect("corpus source");
+    mono_of(std::fs::read_to_string(&path).expect("corpus source"))
+}
+
+fn mono_of(source: String) -> wizir::code::Program {
     let modules = vec![project::analyze_source("main", "main.wzi", source).expect("parses")];
     let modules = project::with_prelude(modules).expect("prelude");
     let checked = project::check_modules(&modules, 0).expect("checks");
     let units: Vec<ModuleUnit<'_>> = modules.iter().map(ModuleData::unit).collect();
     vm::compile_mono(&checked, &units).expect("mono image")
+}
+
+#[test]
+fn a_type_with_ever_larger_parts_is_refused_by_name_when_it_is_converted() {
+    let source = "
+struct Chain<U> {
+    next: fn(Chain<List<U>>) -> Int
+}
+
+fn follow<U>(chain: Chain<U>, n: Int) -> Int {
+    if n == 0 { return 0 }
+    let next: Chain<List<U>> = Chain(next: fn(_c) { n })
+    (chain.next)(next) + follow(next, n - 1)
+}
+
+fn main() uses io {
+    let chain: Chain<Int> = Chain(next: fn(_c) { 1 })
+    print(\"{follow(chain, 3)}\")
+}
+";
+    let program = mono_of(source.to_owned());
+    let refused = wizgen::object(&program, &launch(&program), wizgen::Target::LinuxMusl)
+        .err()
+        .expect("no finite set of conversions holds this type");
+    assert!(
+        refused
+            .to_string()
+            .contains("Chain has parts of ever larger types"),
+        "{refused}"
+    );
 }
 
 #[test]
@@ -257,10 +290,16 @@ fn a_bridged_call_converts_its_values_and_closes_them_when_one_is_refused() {
                 (*closure).code = null();
                 let mut bridge = null::<Header>().cast_mut();
                 let held = (&raw const closure).cast();
-                assert_eq!(wizzy_adapt(ctx, own, held, seen, (&raw mut bridge).cast()), 0);
+                assert_eq!(
+                    wizzy_adapt(ctx, own, held, seen, (&raw mut bridge).cast()),
+                    0
+                );
                 let boxed = |layout, value: *const u8| {
                     let mut slot = empty;
-                    assert_eq!(wizzy_adapt(ctx, layout, value, erased, slot.as_mut_ptr().cast()), 0);
+                    assert_eq!(
+                        wizzy_adapt(ctx, layout, value, erased, slot.as_mut_ptr().cast()),
+                        0
+                    );
                     slot
                 };
                 let name = (&raw const string).cast::<u8>();
@@ -268,18 +307,31 @@ fn a_bridged_call_converts_its_values_and_closes_them_when_one_is_refused() {
                 let call = NonNull::new(bridge).unwrap().cast();
                 let mut inputs = [boxed(text, name), boxed(int, (&raw const number).cast())];
                 let mut target = MaybeUninit::uninit();
-                let status =
-                    wizzy_bridge_arguments(ctx, call, seen, inputs.as_mut_ptr(), target.as_mut_ptr());
+                let status = wizzy_bridge_arguments(
+                    ctx,
+                    call,
+                    seen,
+                    inputs.as_mut_ptr(),
+                    target.as_mut_ptr(),
+                );
                 assert_eq!(status, 0);
                 assert_eq!(inputs[0].as_ptr().cast::<*mut Text>().read(), string);
                 assert_eq!(inputs[1].as_ptr().cast::<i64>().read(), number);
                 let mut result = inputs[0];
                 assert_eq!(wizzy_bridge_result(ctx, call, seen, &raw mut result), 0);
-                assert_eq!(wizzy_cleanup(ctx, result.as_ptr().cast::<*mut Header>().read()), 0);
+                assert_eq!(
+                    wizzy_cleanup(ctx, result.as_ptr().cast::<*mut Header>().read()),
+                    0
+                );
 
                 let mut inputs = [boxed(text, name), boxed(text, name)];
-                let status =
-                    wizzy_bridge_arguments(ctx, call, seen, inputs.as_mut_ptr(), target.as_mut_ptr());
+                let status = wizzy_bridge_arguments(
+                    ctx,
+                    call,
+                    seen,
+                    inputs.as_mut_ptr(),
+                    target.as_mut_ptr(),
+                );
                 assert_eq!(status, UNWINDING);
                 assert_eq!((*string).header.count.get(), 1);
                 for owner in [bridge, closure.cast(), string.cast()] {

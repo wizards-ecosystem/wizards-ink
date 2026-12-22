@@ -480,7 +480,9 @@ pub(super) fn define_bridge(
     let proceed = |builder: &mut FunctionBuilder<'_>, call| {
         let status = builder.inst_results(call)[0];
         let next = builder.create_block();
-        builder.ins().brif(status, failed, &[status.into()], next, &[]);
+        builder
+            .ins()
+            .brif(status, failed, &[status.into()], next, &[]);
         builder.switch_to_block(next);
         next
     };
