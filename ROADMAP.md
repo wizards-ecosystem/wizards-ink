@@ -13,6 +13,12 @@ Start with the [program map](#program-map), then the
 
 ## Program map
 
+Wizzy aims to make concurrent systems programs as easy to reason about as their
+sequential parts. A reader should be able to tell which values change, what a
+dependency may do and what survives cancellation. The compiler should answer
+those same questions for an editor or a coding assistant. Judge the result on
+ordinary hosts by correctness, readability and the measured cost of the guarantees.
+
 The program is dependency-ordered. Later work may prototype early, but no milestone is
 declared held out of order. Versions name gates, not maturity: `v0.3` is the version whose
 exit is the Foundation and Bootstrap Baseline, not a promise about what a `v0.3` compiler
@@ -354,6 +360,25 @@ Scalar Wasm emission is not evidence that a module runs on Bedrock.
 | ID | Status | Decision | Depends on | Record | Acceptance |
 | --- | --- | --- | --- | --- | --- |
 | G-138 | open | Complete the `wzi build` core Wasm output whose imports map onto `TargetDriver` and have the OS owner bind its adapter to a named Bedrock revision | G-082, G-109 | [ADR-0199](docs/decisions/0199-two-drivers-two-budgets-one-deferred-output.md) | One core module runs on the bound OS adapter with the same output as the VM |
+
+### Open questions for language design and portability
+
+These questions add no release gate. Each needs a program that exposes the tradeoff
+before it can justify a language change.
+
+- **Can readers predict a change?** Start with a sequential transformation, run
+  parts concurrently and cancel one part. Which copies, effects and cleanup can
+  a maintainer predict from the code? Keep human evidence separate from the
+  agent predictions in G-136 and from the cost of running the program.
+- **Can tools teach the language?** Compare a checked guide and ordinary diagnostics
+  with the same material plus compiler queries on unfamiliar edits. Count correct
+  repairs, invented APIs and missed effects under equal budgets. Prior training
+  exposure is unknown. Prefer a better explanation when the semantics are sound.
+- **What survives a target change?** For the same exported function, distinguish
+  its types and possible effects from the handles a host actually grants. Compare
+  results, failures and cleanup after the caller changes. A native port would need
+  its own evidence beyond G-109 and the Wasm comparison in G-138. The host still
+  decides what the caller may use.
 
 ## Theory track (parallel to all milestones, ADR-0023 as amended by ADR-0125, sequenced by ADR-0042)
 
