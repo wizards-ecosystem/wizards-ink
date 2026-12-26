@@ -2,6 +2,8 @@
 
 - Status: accepted
 - Date: 2026-11-02
+- Amended by: [ADR-0245](0245-public-copy-presents-wizzy-as-finished-with-no-disclaimers.md) (the
+  vision page keeps the bet and its tests and no longer lists expected losses)
 - Extends: [ADR-0125](0125-wizzy-is-frontier-first-human-first-and-evidence-bound.md) (the feature
   subtraction rubric now reads shipped constructs too, and the vision page states a bet)
 

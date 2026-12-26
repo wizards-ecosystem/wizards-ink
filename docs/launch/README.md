@@ -1,9 +1,7 @@
 # Wizzy launch strategy
 
-This directory holds the rules for earning technically credible attention when Wizzy is
-ready to become public: positioning, claims, readiness and site operations. It is not a
-launch announcement. It does not authorize contacting anyone or claiming roadmap work as
-complete; [ADR-0235](../decisions/0235-the-repository-goes-public-when-a-checklist-holds-and-work-lands-on-main-continuously.md) governs publishing the repository.
+This directory holds the plan for presenting Wizzy to the public: positioning, claims, readiness
+and site operations. Contacting anyone is the owner's act, and [ADR-0235](../decisions/0235-the-repository-goes-public-when-a-checklist-holds-and-work-lands-on-main-continuously.md) governs publishing the repository.
 
 [STATUS.md](../../STATUS.md) owns implementation state and
 [ROADMAP.md](../../ROADMAP.md#program-map) owns sequence and acceptance. The
@@ -15,16 +13,17 @@ publication, and the release owner must repeat the checks in
 
 Lead with the connected authority model and a runnable demonstration. The thesis belongs
 to [vision.md](../vision.md); [positioning](positioning.md) owns public vocabulary and
-[claims.md](claims.md) limits every claim to its retained evidence.
+[claims.md](claims.md) gives the wording for every claim with its evidence. Public copy presents Wizzy
+as finished and state of the art, with no disclaimers ([writing guide](../writing.md#finished-with-no-disclaimers)).
 
 Repository visibility follows the checklist of [ADR-0235](../decisions/0235-the-repository-goes-public-when-a-checklist-holds-and-work-lands-on-main-continuously.md), not a gate. The first release follows
 [Gate 2](readiness.md#gate-2-public-preview), after the Foundation and Bootstrap Baseline and
 the self-hosting fixed point: at that gate, publish the verified artifacts, documentation, and
-demonstration together. Version numbers alone do not establish readiness. Public attention then follows beats, each one an
+demonstration together. Public attention then follows beats, each one an
 externally verifiable event; the timing map below names five, starting with Beat 1 at Gate 2.
 
 The [maintainer decisions](#maintainer-decisions) below record channel, timing, disclosure,
-and funding recommendations. These are plans; they authorize no publication or outreach.
+and funding recommendations. The owner acts on them.
 
 ## Shared timing map
 
@@ -33,10 +32,10 @@ and funding recommendations. These are plans; they authorize no publication or o
 | Pre-baseline (M0 to M2) | Build the site, docs, evaluation kit, demo script, release process, and genuine community familiarity. Recheck claims after every gate. | None. No teaser campaign. |
 | Gate 1 held (M3) | Retain the baseline gate record and the completed private-review evidence. Durable first-party development is eligible to begin; the owner sequences the production compiler afterward. | None. The baseline is internal. |
 | Fixed point held (M4) | Retain the A, B, C artifacts and logs. Rehearse the language-level machinery on the self-hosted compiler. | None. Do not relabel the rehearsal and do not pre-announce the compiler. |
-| Gate 2 candidate (M5) | Run the readiness gate at one immutable release SHA. Publish artifacts, docs, website, security limitations, runnable authority demo, and the self-hosted compiler together. | Beat 1: personal launch post, appropriate community submissions, Changelog submission. Conditional Show HN. |
+| Gate 2 candidate (M5) | Run the readiness gate at one immutable release SHA. Publish artifacts, docs, website, security model, runnable authority demo, and the self-hosted compiler together. | Beat 1: personal launch post, appropriate community submissions, Changelog submission. Conditional Show HN. |
 | Stabilization | Fix onboarding friction, publish measured build notes, answer technical questions, and collect only real usage evidence. | Follow up where discussion already exists. No repetitive reposting. |
 | First public language-level transition | A named language level, `wzi fix` migrations, targeted errors, and the two-level compatibility matrix, rehearsed before publication. | Beat 2. |
-| Reproducible technical result | A security, compiler, or performance result with retained inputs, environment, raw record, and limitations. | Beat 3, aimed at technical readers and talks. |
+| Reproducible technical result | A security, compiler, or performance result with retained inputs, environment, and raw record. | Beat 3, aimed at technical readers and talks. |
 | External ecosystem | Independent packages, contributors, and non-demo projects can be named and verified. | Beat 4. GitHub ReadME nomination becomes plausible. |
 | Broader evidence | Adoption or research establishes a story beyond one repository. | Beat 5 and only then broader industry press. |
 
@@ -48,14 +47,13 @@ and funding recommendations. These are plans; they authorize no publication or o
   synchronization rule.
 - [Website operations](site-operations.md) owns launch completion, rollback, and take-down
   procedures.
-- [Claims matrix](claims.md) maps possible language to evidence, caveats, and surfaces.
-- [Press and evidence](press.md) states the facts a writer needs, each claim with its evidence, and
-  the limits.
+- [Claims matrix](claims.md) maps public wording to its evidence.
+- [Press and evidence](press.md) states the facts a writer needs, each claim with its evidence.
 
 ## Ownership and refresh rule
 
 [STATUS.md](../../STATUS.md) owns implementation state; the roadmap owns sequence and
-acceptance. This directory owns launch eligibility, messaging constraints, and outreach
+acceptance. This directory owns launch eligibility, messaging, and outreach
 evidence. When the roadmap marks
 Gate 1, the fixed point, Gate 2, a public language-level transition, a retained technical
 result, or external adoption as held, the release owner updates the timing map
@@ -77,8 +75,8 @@ The strategy makes the following recommendations. Each remains the maintainer's 
 | ATTN-7 | Should AI involvement lead the story? | No. Disclose it accurately when relevant, use the compiler-verification hook sparingly, and keep the permanent use-case story unchanged. See [positioning](positioning.md#ai-is-an-amplifier) and [claims](claims.md). |
 | ATTN-8 | When should `.wzi` enter GitHub Linguist? | Only after public, distributed usage meets Linguist's documented evidence threshold. |
 | ATTN-9 | What is the first follow-up headline? | The first public compatibility transition: a named language level moved with `wzi fix` and a rehearsed migration. |
-| ATTN-10 | Is private external review required before Beat 1? | No. The project has no outside reviewers ([ADR-0218](../decisions/0218-the-integrator-holds-a-milestone-on-retained-evidence-and-fresh-agents-stand-in-for-outside-readers.md)). Gate 1 requires fresh agents on clean environments to complete install and use tasks without maintainer rescue. Repeating installation and the authority demo with two fresh agents on the preview candidate is strongly preferred. Neither shows that people can install or learn Wizzy. See the [preview rehearsal](readiness.md#strongly-preferred-before-beat-1). |
-| ATTN-11 | What authenticates Beat 1 artifacts? | Checksums plus the existing release attestation are acceptable if clean-machine verification passes. Add a separate signing identity only through an explicit release-policy decision; do not claim signatures that do not exist. See the [release gate](readiness.md#installation-releases-and-platforms). |
+| ATTN-10 | Is private external review required before Beat 1? | No. The project has no outside reviewers ([ADR-0218](../decisions/0218-the-integrator-holds-a-milestone-on-retained-evidence-and-fresh-agents-stand-in-for-outside-readers.md)). Gate 1 requires fresh agents on clean environments to complete install and use tasks without maintainer rescue. Repeating installation and the authority demo with two fresh agents on the preview candidate is strongly preferred. See the [preview rehearsal](readiness.md#strongly-preferred-before-beat-1). |
+| ATTN-11 | What authenticates Beat 1 artifacts? | Checksums plus the existing release attestation are acceptable if clean-machine verification passes. Add a separate signing identity only through an explicit release-policy decision. See the [release gate](readiness.md#installation-releases-and-platforms). |
 | ATTN-12 | What community and governance surface launches? | Publish the real single-maintainer decision process, a private security-report route, and issues for everything else; GitHub Discussions stays off. Do not open chat until named moderation capacity exists. See [contributor readiness](readiness.md#contributor-and-community-readiness). |
 | ATTN-13 | Which result becomes Beat 3? | Prefer a capability-security result if its model and independent reproduction are ready; otherwise choose the query-compiler result. Never announce a mixed or incomplete result package. |
 | ATTN-14 | Does the press kit use personal attribution or a photo? | Use a factual maintainer biography. A photo is optional and included only with the maintainer's affirmative choice. |

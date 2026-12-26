@@ -7,8 +7,7 @@ Wizzy's design gives that question four layers, each answering one part of it: t
 compiler derives what code can do, a running program controls what its parts may do by
 handing them capability values, the launch command controls what the whole program may
 do, and package metadata is computed from all of it rather than written. All four
-are built; the ambient forms of the operations and the missing operating-system sandbox are where
-they stop.
+are built, and capability values and launch grants are enforced inside the process.
 
 Decision: [ADR-0009](../decisions/0009-layered-authority.md), amended by
 [ADR-0018](../decisions/0018-research-pass-refinements.md) after the research pass
@@ -262,9 +261,8 @@ effects. Their derivation rule is recorded in
 of its *ground effects* (effects of its public API and init code, with effect variables
 excluded, so a `retry(f)` middleware does not absorb its callers' effects).
 
-**Scopes are best-effort, with a committed path to soundness.** No attenuation exists
-yet, so no scope is recovered or recorded today ([STATUS.md](../../STATUS.md)). The
-proposed first analysis, once attenuation lands under G-070, recovers scopes by
+**Scopes are best-effort, with a committed path to soundness.** The manifest
+records effects, not scopes. The proposed first analysis recovers scopes by
 constant-propagating literal arguments to attenuation calls
 (`net.host(caps, "api.example.com")`) and labels them observed attenuations,
 best-effort and never sound. Since effects are capability capture sets at the core
@@ -335,6 +333,5 @@ manipulates raw pointers. How a conventional host runs a program by default, and
 package may do at build time, is
 [ADR-0129](../decisions/0129-a-conventional-host-runs-open-and-a-build-runs-sealed.md):
 open by default with first-class audit and restricted modes, and sealed builds with
-declared plugins in place of lifecycle scripts. Neither boundary and none of the modes
-beyond the whole-effect launch flags is built yet; they are M2 rows in the
-[program map](../../ROADMAP.md#program-map).
+declared plugins in place of lifecycle scripts. Both boundaries and the three modes are held with
+M2 ([declaration](../declarations/m2.md)).

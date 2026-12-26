@@ -16,7 +16,7 @@ An unreadable, invalid, unsupported, or failed artifact exits nonzero.
 The [portable-bytecode contract](https://github.com/wizards-ecosystem/wizards-ink/blob/main/docs/design/portable-bytecode.md)
 defines the supported scalar subset and its limits. See
 [STATUS.md](https://github.com/wizards-ecosystem/wizards-ink/blob/main/STATUS.md) for
-implementation and release readiness.
+what Wizzy does today and its evidence.
 
 Licensed under [MIT](LICENSE-MIT) OR [Apache-2.0](LICENSE-APACHE), at your option.
 [NOTICE](NOTICE) carries distribution attribution; the

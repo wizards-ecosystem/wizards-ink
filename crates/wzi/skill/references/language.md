@@ -1251,13 +1251,13 @@ request 3 failed: index 3 is out of bounds (length 3)
 request 4 failed: index 4 is out of bounds (length 3)
 ```
 
-**Actors are designed, not yet implemented** ([chapter 16](https://github.com/wizards-ecosystem/wizards-ink/blob/main/docs/spec/16-actors.md), M6): `actor` is
-still refused. Shared state will be an `actor Name { fields and functions }`: `Name(...)` builds
-one and returns a handle, and `handle.f(args)` waits in line while the actor serves one call at a
-time to its end. Fields are named bare inside the actor and nowhere else; arguments and results
+**Share state through a task that owns it and a channel.** At M6, actors take over that job
+([chapter 16](https://github.com/wizards-ecosystem/wizards-ink/blob/main/docs/spec/16-actors.md)), and `actor` is a reserved word until then. An
+actor is written `actor Name { fields and functions }`: `Name(...)` builds one and returns a
+handle, and `handle.f(args)` waits in line while the actor serves one call at a time to its end. Fields are named bare inside the actor and nowhere else; arguments and results
 are `Transfer`, so no handle passes through an actor's function. The actor's fields are cleaned
 up where its last handle is released, and a crash in a call raises at the caller unless the call
-is inside `supervise`. Until then, share state through a task that owns it and a channel.
+is inside `supervise`.
 
 ## Tests
 

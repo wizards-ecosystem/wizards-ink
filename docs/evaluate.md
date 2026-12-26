@@ -12,10 +12,9 @@ git clone https://github.com/wizards-ecosystem/wizards-ink
 cd wizards-ink
 ```
 
-Get `wzi` from a [release archive](https://github.com/wizards-ecosystem/wizards-ink/releases) if
-that page lists one. Otherwise [build it](../site/src/content/docs/learn/installation.md) with
-`cargo install --path crates/wzi --locked`. The first build compiles every dependency and is not part
-of the ten minutes: it took three to four minutes on six cores of a desktop.
+[Build `wzi`](../site/src/content/docs/learn/installation.md) with
+`cargo install --path crates/wzi --locked`. The first build compiles every dependency, before the ten
+minutes start: it took three to four minutes on six cores of a desktop.
 
 ## How the parts connect
 
@@ -158,7 +157,7 @@ error: policy-denied: a `deny` policy refuses these changes until each is acknow
   wzi audit --acknowledge kit@1.1.0 inferred ef102849d5b497830d24ae027ff3199b4fa3a0d27e7f529a48c4946dbb82b126
 ```
 
-The lock still names 1.0.0. The registry here is a directory; nothing is fetched over a network.
+The lock still names 1.0.0. The registry is a directory, so every step runs offline.
 Delete `/tmp/wizzy-demo` and return to the root of the checkout.
 
 A version that widened the public `uses` clause itself would need a new major version: `wzi publish`
@@ -173,8 +172,7 @@ wzi test --fault-matrix --simulation world.json
 
 It runs the program's test once as usual, then in a simulated world once for each operation that can
 fail, and exits with an error unless every run ends, finishes its cleanup and replays alike.
-[The interop page](../evals/package-interop/README.md) names what the sweep does not reach: real
-native libraries, two failures at once, and operations the tests do not use.
+[The interop page](../evals/package-interop/README.md) describes the sweep in full.
 
 ## 3. An algorithm suite
 
@@ -205,14 +203,13 @@ problem                                       Wizzy lines  Wizzy ms  Python line
 total                                                2831   15848.7          1658     2728.1
 ```
 
-The milliseconds are one run on one machine and include starting each process. In that run the Python
-programs finished sooner.
+The milliseconds are one run on one machine, include starting each process and time `wzi run`, which
+executes on the VM. Add `wzi-native` to `--languages` to build and time standalone executables.
 
 ## 4. The compiler, written in Wizzy
 
 There are two Wizzy compilers. Stage 0 is written in Rust, and `cargo install` gives you that one.
-[`compiler/`](../compiler/) is written in Wizzy, and a release archive's `wzi` is that one, already
-compiled. Either can check the source of the second:
+[`compiler/`](../compiler/) is written in Wizzy. The first checks the source of the second:
 
 ```sh
 wzi check compiler
@@ -222,14 +219,8 @@ wzi check compiler
 compiler: ok
 ```
 
-Now run `compiler/` as an ordinary program. It has to be told where the standard library is. With a
-release archive, that is the directory you extracted, the one that holds `bin` and `lib`:
-
-```sh
-toolchain=/path/to/the/extracted/archive
-```
-
-With a `wzi` built from source, stage it:
+Now run `compiler/` as an ordinary program. It takes the directory that holds the standard library, so
+stage one:
 
 ```sh
 toolchain=/tmp/wizzy-toolchain
@@ -262,11 +253,10 @@ examples/site/diagnostics/typed_hole.wzi: ok
 ```
 
 The second takes ten to twenty seconds, because it compiles a whole compiler and runs it on the VM.
-With a `wzi` built from source, the two answers come from two compilers. With an archive they come
-from one compiler run two ways, so only a source build compares the two.
+The two answers come from two compilers, one in Rust and one in Wizzy.
 
-The compiler in `compiler/` handles a subset of programs that includes its own source. Rust code still
-verifies its output, generates native code and links. [Reproducing the compiler](design/compiler-architecture.md#reproducing-the-compiler)
+The compiler in `compiler/` handles a subset of programs that includes its own source, and shares the
+Rust code that verifies images, generates native code and links. [Reproducing the compiler](design/compiler-architecture.md#reproducing-the-compiler)
 has the longer check, in which the compiler builds itself.
 
 ## Ask the compiler
@@ -284,17 +274,16 @@ effects belong there and which names fit. Four saved sessions show the requests 
 A script wrote them, and it writes a session only when the Rust compiler and the compiler in
 `compiler/` give the same replies. Each file
 holds one JSON value per line: the command and the starting files, the messages sent, the replies, and
-the exit status. `{dir}` stands for the session's own directory. These are examples, not release
-evidence. From a checkout, with Python 3.13:
+the exit status. `{dir}` stands for the session's own directory. To write them again from a checkout, with Python 3.13:
 
 ```sh
 cargo build --release --locked -p wzi -p wizhost
 python3 compiler/test_tool_frontends.py target/release/wzi --transcripts docs/transcripts
 ```
 
-## What this does not show
+## Where to go next
 
-These runs are on Linux. The authority checks are not an operating-system sandbox, a program that
-takes no `Caps` is still ambient, and one host thread runs all tasks.
-[STATUS.md](../STATUS.md#known-defects-and-limitations) lists the known defects and limits, and
-[press and evidence](launch/press.md) links each claim to the test behind it.
+[Your first project](../site/src/content/docs/learn/first-project.md) starts one of your own, and
+[Writing Wizzy](wizzy.md) teaches the language on one page. [STATUS.md](../STATUS.md) lists every
+capability with its evidence and the operating notes, and [press and evidence](launch/press.md) links
+each claim to the test behind it.

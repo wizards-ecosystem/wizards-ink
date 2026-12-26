@@ -25,7 +25,7 @@ Use links for shared background. The root files serve these different needs:
 
 | Files | Purpose and retention |
 | --- | --- |
-| [README.md](../README.md) | The gateway: the thesis sentence, one tested program, install and run, and links; its status lines point at STATUS.md |
+| [README.md](../README.md) | The gateway: the thesis sentence, one tested program, what the compiler carries, install and run, and links |
 | [LICENSE-MIT](../LICENSE-MIT), [LICENSE-APACHE](../LICENSE-APACHE) | The two license choices; keep both full texts unchanged |
 | [NOTICE](../NOTICE) | Distribution attribution; ADR-0141 requires it and both license texts in every crate, byte-identical to the root copies |
 | [THIRD-PARTY.md](../THIRD-PARTY.md) | What is copied or derived from others and its licences, what a built program must carry, and how the release notices file is generated |
@@ -33,8 +33,8 @@ Use links for shared background. The root files serve these different needs:
 | [CONTRIBUTING.md](../CONTRIBUTING.md) | Setup, submission, review, decision-record mechanics, and DCO sign-off |
 | [GOVERNANCE.md](../GOVERNANCE.md) | Who decides, delegates, resolves conflicts, and releases |
 | [SUPPORT.md](../SUPPORT.md) | Ordinary problem reports and help; a short entry point to the contribution process |
-| [SECURITY.md](../SECURITY.md) | Private vulnerability reporting and the boundary of current support commitments |
-| [STATUS.md](../STATUS.md), [ROADMAP.md](../ROADMAP.md) | Current evidence and limitations versus future sequence and acceptance |
+| [SECURITY.md](../SECURITY.md) | Private vulnerability reporting, its scope, and how a report is handled |
+| [STATUS.md](../STATUS.md), [ROADMAP.md](../ROADMAP.md) | What Wizzy does today with its evidence, and the sequence and acceptance of what comes next |
 | [AGENTS.md](../AGENTS.md), [CLAUDE.md](../CLAUDE.md) | Shared contributor instructions and a tool-specific import of that single source |
 
 Crate READMEs explain each package in its distribution. Directory READMEs explain local
@@ -45,8 +45,7 @@ not another license text.
 
 Do not add a second license overview, status log, or contribution manual. Public conduct,
 moderation, and support commitments remain the
-[Gate 2 checklist's](launch/readiness.md#contributor-and-community-readiness) responsibility;
-placeholder policies would not satisfy it.
+[Gate 2 checklist's](launch/readiness.md#contributor-and-community-readiness) responsibility.
 
 ## Who owns which fact
 
@@ -61,12 +60,12 @@ or teaches around it without restating it.
 | Why a choice was made, what it rejected, what would reopen it | [decisions/](decisions/README.md) | A record is never edited into a contradictory meaning; a new record supersedes it |
 | How the architecture works and how features interact | [design/](design/) and [design/interactions.md](design/interactions.md) | Teaching pages may explain a mechanism; they may not carry an implementation status |
 | The typed calculus and the evidence vocabulary | [formal/core.md](formal/core.md), [design/formal.md](design/formal.md) | The seven evidence classes are defined once, in design/formal.md |
-| What holds in this tree and its limitations | [STATUS.md](../STATUS.md) | The site stages its status block; no other page restates a status |
+| What holds in this tree and how to operate it | [STATUS.md](../STATUS.md) | The site stages the page; no other page restates a status |
 | What is planned, in what order, with what acceptance | [ROADMAP.md](../ROADMAP.md) | A study may propose; only a roadmap row schedules, and only the owner adds or moves one |
 | Who the integrator is, which paths only the owner changes, and why a ready row is parked | [lanes.md](lanes.md) | ROADMAP owns the rows and their acceptance; a task's request owns its exact paths; no other page restates an assignment |
 | What a milestone declaration bound | The record the milestone's page in [declarations/](declarations/m1.md) links at its tag | The roadmap row's `Status` column carries the held marker and its Acceptance links the page, which binds nothing itself |
 | Measured performance and scale | [benchmarks/memory/RESULTS.md](../benchmarks/memory/RESULTS.md) and [benchmarks/scale/RESULTS.md](../benchmarks/scale/RESULTS.md) | STATUS keeps one summary; every other surface links rather than quoting rows |
-| What may be said publicly and with which caveat | [launch/claims.md](launch/claims.md) | Every public surface is reviewed against its forbidden list |
+| The wording of each public claim and what it rests on | [launch/claims.md](launch/claims.md) | Every public surface is reviewed against it |
 | Release gates and their checklists | [launch/readiness.md](launch/readiness.md) | ROADMAP names the gate each milestone closes |
 | Evidence: studies, implementation records, audits and raw runs | The annotated tag [`evidence-2026-11`](https://github.com/wizards-ecosystem/wizards-ink/tree/evidence-2026-11) | Outside the tree under [ADR-0174](decisions/0174-evidence-lives-outside-the-tree-and-a-declaration-is-a-page-plus-a-tag.md); a record's date is the state it examined, never a current claim |
 | License terms and attribution | [LICENSE-MIT](../LICENSE-MIT), [LICENSE-APACHE](../LICENSE-APACHE), [NOTICE](../NOTICE) | Summaries link to the full texts; crate distribution copies remain byte-identical |

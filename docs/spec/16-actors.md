@@ -1,8 +1,9 @@
-# Wizzy Spec, 16. Actors (M6, designed and not built)
+# Wizzy Spec, 16. Actors (M6)
 
 An actor is state that only its own functions can reach. Every call on it waits for its reply,
-and the actor serves one call at a time, to its end. Nothing in this chapter compiles yet:
-`actor` is a reserved word the parser refuses ([STATUS.md](../../STATUS.md#specified-but-not-implemented)).
+and the actor serves one call at a time, to its end. This chapter
+specifies the M6 form ([G-094](../../ROADMAP.md#after-the-preview-m6)); until it lands, `actor` is a
+reserved word the parser refuses.
 
 Decision: [ADR-0232](../decisions/0232-an-actor-serves-one-call-at-a-time-and-every-call-waits-for-its-reply.md),
 under [ADR-0135](../decisions/0135-ordinary-concurrency-is-tasks-values-moves-and-actors.md); rules: [Wizzy Core §6.5](../formal/core.md#65-actors).

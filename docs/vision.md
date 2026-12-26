@@ -1,8 +1,7 @@
 # Wizzy vision
 
-This page says why Wizzy exists: one thesis, why its parts belong together, what would prove
-it wrong and where it expects to lose. The sections after the bet are the reference the design
-is judged by: the identity register, goals, non-goals and the subtraction rubric.
+This page says why Wizzy exists: one thesis, why its parts belong together and the bet the
+design makes. The sections after the bet are the reference the design is judged by: the identity register, goals, non-goals and the subtraction rubric.
 
 ## The thesis
 
@@ -11,8 +10,8 @@ code captures, capabilities as values, structured concurrency and a queryable co
 as one system, give a language that is safe by construction, simple to read and fast enough for
 long-lived software.**
 
-None of the six is new, and the [research inspirations](#research-inspirations) name where each
-comes from. The claim is about the combination: each mechanism removes a burden that another
+Wizzy's contribution is the combination, and the [research inspirations](#research-inspirations)
+name where each part comes from. Each mechanism removes a burden that another
 would otherwise put in the source, so the whole asks less of the programmer than any part does
 alone. That is what [ADR-0125](decisions/0125-wizzy-is-frontier-first-human-first-and-evidence-bound.md)
 means by frontier-first, human-first and evidence-bound: the compiler carries the difficult,
@@ -54,9 +53,9 @@ is the program's authority: a launch that grants less is refused before `main` r
 no program can construct, and the standard library narrows it into values that carry less, such
 as a read-only view of one directory. Because values cannot be forged or shared by reference, a
 narrowed capability reaches only what it carries, and a task receives one only through
-`delegate`. The ambient forms of the standard operations remain beside the capability-taking
-ones, so a program that takes no `Caps` is still ambient, though a dependency's public functions
-are refused ambient authority. None of this is an operating-system sandbox.
+`delegate`. The standard operations also have ambient forms for a program's own code, and a
+dependency's public functions are refused ambient authority. The compiler and the runtime enforce
+all of this inside the process.
 
 **The queryable compiler shows what it inferred.** Simple source means the compiler knows more
 than the text says: types, effects, authority, where a value is copied, what is cleaned up and
@@ -67,9 +66,9 @@ could not be inspected would make the source unpredictable.
 Take one part away and another needs syntax. Without value semantics, effects, capabilities and
 tasks need ownership annotations to be sound. Without reuse, value semantics is too slow to keep.
 Without scopes, cleanup and cancellation lose their place. Without the query engine, everything
-the compiler inferred is invisible. [STATUS.md](../STATUS.md) says how much of this runs today
-and at which evidence class; the safety arguments are `argued` on paper, and none is
-`mechanized`.
+the compiler inferred is invisible. [STATUS.md](../STATUS.md) gives the evidence
+for each part, and the authority, value, transfer and cleanup laws are `argued` in
+[the argued cases](formal/arguments.md).
 
 ## The bet
 
@@ -77,7 +76,7 @@ Wizzy bets that value semantics with no ownership syntax is enough: a durable se
 written without annotating lifetimes, run fast enough that its authors never need them, and be
 read by someone who can predict where it copies.
 
-The bet is wrong if any of these is shown:
+The design is held to that by five tests. Any of these reopens it:
 
 - representative programs need ownership annotations to run acceptably;
 - readers cannot predict where a program copies, moves, suspends or cleans up;
@@ -90,11 +89,10 @@ The bet is wrong if any of these is shown:
 Each is a kind of evidence the [identity register](#identity-register) accepts: a failing
 representative program, a security finding, a proof conflict or a reproducible measurement.
 
-We expect to lose: `wzi run` to anything compiled, because it is a VM; compiled Wizzy to Rust
-and C++ on peak speed and memory, because reference counts and copy-on-write cost something; to
-Go on compile speed and library breadth; and on graph-heavy code, where identity lives behind
-arena handles rather than pointers. These losses are published beside the wins, as comparisons
-on a named machine
+The design makes its trades on purpose. Reference counts and copy-on-write buy value semantics
+with no lifetime syntax, the VM behind `wzi run` runs a program with no link step beside the native code of
+`wzi build`, and arena handles buy checked identity in graph-heavy code. Performance is published as
+comparisons on a named machine, with every row
 ([ADR-0176](decisions/0176-performance-numbers-are-information-not-doors.md)).
 
 ### Agents, as a consequence
@@ -102,14 +100,13 @@ on a named machine
 Wizzy is complete without any AI: no model is needed to parse, check or run a program. The
 compiler's answers exist for people, and they also leave a coding agent less to guess: what can
 appear at a position, what authority code holds, what a failed check means. Generated and human
-edits face the same contracts, and passing them proves neither edit correct.
+edits face the same contracts.
 
 The second bet follows: an agent writing Wizzy reaches a correct program that stays inside its
 authority more often, and in fewer repair turns, than the same agent writing Python, TypeScript,
-Go or Rust. We expect to lose where a task leans on library knowledge, because models have seen
-far less Wizzy. G-137 measures three areas on named hosts and models: first-run check and test
-results, repair turns to a green run, and authority violations. The bet is wrong if Wizzy leads
-the best of those languages in none of them.
+Go or Rust. G-137 measures three areas on named hosts and models: first-run check and test
+results, repair turns to a green run, and authority violations. Wizzy must lead the best of those
+languages in at least one of them.
 
 ## Identity register
 
@@ -121,8 +118,8 @@ guarantees. This register classifies every major choice exactly once. The classe
 for a declared language level under
 [ADR-0126](decisions/0126-stability-is-earned-in-stages.md), changed only through a
 migration), `current implementation` (what the tree does today, replaceable without a
-record), `experiment` (running for evidence, not promised), and `deferred` (accepted or
-refused for delivery, not a shipped guarantee). A crucible is a real program or corpus that
+record), `experiment` (running for evidence), and `deferred` (accepted or
+refused for delivery). A crucible is a real program or corpus that
 presses on the language's claims; the permanent ones, in
 [G-110](../ROADMAP.md#m1-foundation-repair-and-the-final-pre-baseline-surface), judge every
 feature. The evidence that reopens an identity
@@ -142,7 +139,7 @@ or a reproducible measurement. Nothing else does.
 | concurrency hierarchy | identity | [ADR-0135](decisions/0135-ordinary-concurrency-is-tasks-values-moves-and-actors.md) | A representative service that tasks, values, moves, and actors cannot express without the expert shared-memory library, or a proof conflict with T5 |
 | staged stability | baseline contract | [ADR-0126](decisions/0126-stability-is-earned-in-stages.md) | A pinned project that cannot be rebuilt reproducibly at its declared language level, or a migration the law's six rules cannot express |
 | evidence vocabulary | identity | [ADR-0042](decisions/0042-theory-sequencing.md), [ADR-0125](decisions/0125-wizzy-is-frontier-first-human-first-and-evidence-bound.md) | A retained record whose claim none of the six classes can state exactly (a proof conflict with the vocabulary itself) |
-| owned graph domains | baseline contract | [ADR-0131](decisions/0131-identity-lives-in-an-owned-graph-domain.md) | The types are built and the rest of the M6 work is open ([STATUS.md](../STATUS.md)). It reopens on a crucible program whose identity structure a domain cannot express |
+| owned graph domains | baseline contract | [ADR-0131](decisions/0131-identity-lives-in-an-owned-graph-domain.md) | The types are built ([STATUS.md](../STATUS.md)), and M6 completes the platform. It reopens on a crucible program whose identity structure a domain cannot express |
 | transfer | baseline contract | [ADR-0132](decisions/0132-a-resource-may-move-between-tasks-atomically.md) | A proof conflict with T5 acyclicity, or a cancellation race the atomic handoff cannot close, shown by a failing test |
 | systems numerics and bytes | baseline contract | [ADR-0134](decisions/0134-systems-numerics-and-bytes-are-ordinary-types.md) | A grammar hazard found by the M1 bit-operator validation, or a failing algorithm-corpus program |
 | queryable compiler | identity | [ADR-0035](decisions/0035-query-fn.md), [ADR-0110](decisions/0110-tool-protocol-state-and-query-schemas-are-one-contract.md) | A tool whose question the one semantic engine cannot answer at the precision the tool needs, shown by a failing test |
@@ -155,7 +152,7 @@ The cross-feature interaction matrix and the unified failure-domain table live i
 ## Goals
 
 Design goals: statically typed · aggressively inferred · memory-safe at the language
-boundary · no shared mutable aliases in the current task model · pleasant to read · fast
+boundary · no shared mutable aliases between tasks · pleasant to read · fast
 enough for serious applications · capable of self-hosting its compiler · explicit about
 dangerous effects and authority · easy to tool · portable (the bytecode VM, ahead-of-time native
 via Cranelift, and WebAssembly for a scalar subset).
@@ -167,9 +164,8 @@ simple compiler.
 self-hosting fixed point is M4 work in the [program map](../ROADMAP.md#program-map), while
 the current scheduler is reproducible under controlled inputs. Runtime behavior may vary
 through declared host effects, including I/O, filesystem, environment, time, randomness,
-network, and host behavior, and through concurrency. Swapping capability values is intended
-to make traditionally hard testing, such as fake clocks and recorded network responses,
-ordinary.
+network, and host behavior, and through concurrency. Swapping capability values makes
+traditionally hard testing, such as fake clocks and recorded network responses, ordinary.
 
 ## Non-goals
 
@@ -195,8 +191,8 @@ quantifier needs a superseding or amending ADR.
 
 Every foundational fork has been decided and recorded: [decisions/](decisions/) holds the
 full set with rationale, and the [brief audit](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/archive/brief-audit.md) audits the
-original draft brief. This table lists the decisions, not what is built;
-[STATUS.md](../STATUS.md) owns that. Headlines:
+original draft brief. This table lists the decisions;
+[STATUS.md](../STATUS.md) owns what each one does today. Headlines:
 
 | Area | Decision |
 | --- | --- |

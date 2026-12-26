@@ -2,7 +2,7 @@
 
 Report a suspected vulnerability privately through GitHub: open the repository's
 **Security** tab and choose **Report a vulnerability**. **Do not put vulnerability details
-in a public issue.** There is no security mailbox or other private address. The
+in a public issue.** The form is the one private route. The
 same form takes a private [code of conduct](CODE_OF_CONDUCT.md) report.
 
 ## In scope
@@ -13,9 +13,10 @@ package tooling (lockfiles, registry and archive handling, the supply-chain chec
 
 Out of scope: a crash or wrong answer that crosses no boundary (open an ordinary issue), a
 vulnerability in a dependency that Wizzy does not make reachable (report it upstream), and
-anything that assumes Wizzy is an operating-system sandbox. It is not one: the
-[authority design](docs/design/authority.md) says what compiler reports and launch grants
-promise, and [STATUS.md](STATUS.md) lists the known limits.
+isolation that belongs to the operating system. Wizzy enforces authority in the compiler and the
+runtime, inside the process: the [authority design](docs/design/authority.md) says what compiler
+reports and launch grants promise, and [STATUS.md](STATUS.md#operating-notes) says what runs with
+host authority.
 
 ## What to include
 
@@ -24,7 +25,6 @@ and a minimal reproducer. Remove credentials, private source and personal data.
 
 ## What to expect
 
-Wizzy is pre-1.0 and has one maintainer. No reply and no fix is promised, and no time for
-either. Any answer comes in the report's own thread. An accepted report is fixed on `main` and
+The maintainer handles each report in its own thread. An accepted report is fixed on `main` and
 disclosed through a GitHub security advisory once the fix exists, crediting the reporter if they
-wish. Only `main` and the latest release are fixed.
+wish. Fixes land on `main` and in the latest release.

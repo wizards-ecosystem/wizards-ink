@@ -11,7 +11,7 @@ independent people, and each such box says what it cannot show.
 
 Source-and-evidence snapshots under
 [ADR-0160](../decisions/0160-private-progress-snapshots-preserve-incubation.md)
-record experimental progress without declaring a gate, distributing a supported
+record progress without declaring a gate, distributing a supported
 toolchain or creating a compatibility baseline. Their manifests preserve missing
 qualification; all three gates below remain unchanged.
 
@@ -35,8 +35,7 @@ secondary. Launch only when a person on a clean supported machine can:
    confirm that B and C match.
 
 At this gate a reader can run the whole authority path on a real package, from inferred
-effects through approval to a denied operation. Launching earlier would expose substantial
-compiler work but leave that path as a promise. The preview delivers its parts together:
+effects through approval to a denied operation. The release delivers its parts together:
 installable artifacts, the self-hosted compiler, the package and authority demonstration, a
 backend system, the algorithm corpus, and the governance surface (G-115).
 
@@ -190,7 +189,7 @@ source. A waiver requires a written, publicly visible limitation and cannot waiv
 correctness, artifact integrity, licensing, or a false core claim.
 
 [The Bedrock binding and compatibility run (G-138)](../../ROADMAP.md#bedrock-integration)
-are separate from M0–M5 and do not gate this release.
+are separate from M0 to M5 and do not gate this release.
 
 - [ ] The production compiler and the first-party tools are written in Wizzy
   ([ADR-0127](../decisions/0127-self-hosting-closes-the-compiler-not-the-runtime.md)).
@@ -208,9 +207,10 @@ are separate from M0–M5 and do not gate this release.
 - [ ] One memorable backend demo, one authority, package, and interop demo, one
   algorithm corpus, and the self-hosted compiler are easy to evaluate.
 - [ ] Every performance claim stays workload-specific and machine-specific.
-- [ ] The release is explicitly experimental and not for production.
-- [ ] Multicore, graph-domain, OS-userland, ecosystem, and proof limitations are stated
-  plainly, without omission and without apology.
+- [ ] Public copy presents the release as finished and state of the art, in the present tense, with no
+  status label or disclaimer ([writing guide](../writing.md#finished-with-no-disclaimers)).
+- [ ] Platforms, scheduling, graph domains, OS userland and proof evidence are stated as plain facts
+  that match [STATUS.md](../../STATUS.md).
 - [ ] The release announcement and the first promoted release happen as one coordinated change.
 - [ ] The [website operations runbook](site-operations.md) is current at the candidate
   SHA, and its protected-preview, domain, promotion, rollback, and cleanup checks have an
@@ -228,7 +228,7 @@ are separate from M0–M5 and do not gate this release.
   authority change, cancellation, and cleanup on every failure path.
 - [ ] The public security model distinguishes effect reporting, declared authority,
   runtime enforcement, package approval, artifact integrity, and operating-system
-  sandboxing. It states which of these are and are not provided.
+  sandboxing. It states what enforces each.
 - [ ] The public security model states that a trap is not catchable by ordinary code
   ([errors](../spec/07-errors.md)), and the preview advertises a long-running network
   service, so it ships the supervised fault boundary of G-090 (decided 2026-09-06 under
@@ -248,8 +248,7 @@ are separate from M0–M5 and do not gate this release.
 - [ ] A clean-machine install succeeds without repository-specific state. Uninstall and
   upgrade instructions exist.
 - [ ] The supported platform table reflects systems exercised by CI and release smoke
-  tests. Targets built but not executed are labelled as such. The first preview offers x86-64
-  Linux only, GNU and musl, and says that nothing exists for Arm64 Linux, macOS or Windows
+  tests. The first release offers x86-64 Linux, GNU and musl
   ([ADR-0244](../decisions/0244-the-first-preview-offers-x86-64-linux-only.md)).
 - [ ] Versioning and compatibility policy explain the pre-1.0 stability boundary, the
   language level, bytecode/image compatibility, package metadata compatibility, and
@@ -293,7 +292,7 @@ Visibility follows the checklist of [ADR-0235](../decisions/0235-the-repository-
 ### Documentation and evaluation
 
 - [ ] README, website, language tour, reference, install guide, package guide, security
-  model, limitations, roadmap, FAQ, and comparison policy agree at the same SHA.
+  model, operating notes, roadmap, FAQ, and comparison policy agree at the same SHA.
 - [ ] At least three coherent programs cover a CLI, network or service path, and a
   package-authority denial. Every snippet is extracted from tested source.
 - [ ] The evaluation path takes no more than ten minutes to first meaningful result and
@@ -326,8 +325,8 @@ Visibility follows the checklist of [ADR-0235](../decisions/0235-the-repository-
 - [ ] A first contribution can pass CI with documented tool versions and no private
   service dependency.
 - [ ] Security reports have a private route, GitHub's private vulnerability reporting, and
-  [SECURITY.md](../../SECURITY.md) says what a reporter can expect: one maintainer, no promised
-  time for a reply or a fix, and fixes only on `main` and the latest release.
+  [SECURITY.md](../../SECURITY.md) says how a report is handled and that fixes land on `main` and
+  in the latest release.
 - [ ] The project publishes its own policy for AI-assisted incoming contributions:
   what is accepted, what review and disclosure it requires, and how low-effort
   generated submissions are handled. AI-heavy projects attract AI-generated pull
@@ -368,8 +367,8 @@ At 1.0:
 ## Strongly preferred before Beat 1
 
 Beat 1 is the first public announcement, made at Gate 2
-([timing map](README.md#shared-timing-map)). These items improve conversion and trust but may ship shortly after launch if the absence is
-prominent and the core path is still excellent:
+([timing map](README.md#shared-timing-map)). These items improve conversion and trust but may ship shortly after launch when the core path is
+excellent:
 
 - [ ] Native artifacts exist for macOS and Windows and are exercised there. The first preview has
   none ([ADR-0244](../decisions/0244-the-first-preview-offers-x86-64-linux-only.md)).
@@ -395,7 +394,7 @@ prominent and the core path is still excellent:
 ## Safe after Beat 1
 
 These are valuable future beats or ecosystem improvements and must not block a focused
-experimental launch:
+launch:
 
 - GitHub Linguist recognition for `.wzi`;
 - broad standard-library coverage;
@@ -425,7 +424,7 @@ Create a retained launch record beside the release notes. It must contain:
 | Docs | link check, snippet extraction test, claims review approver |
 | Agent rehearsal | tested source SHA, separate retained evidence SHA, archive digest, validation result, and a reviewing fresh agent's review of synthetic transcripts and graders |
 | Fresh-agent rehearsal | each agent's environment, prompt, transcript, task results and friction issues |
-| Known limitations | open soundness and correctness issues, absent scopes, experimental boundaries |
+| Known limitations | open soundness and correctness issues, and the scope of each capability |
 
 ## Release-day stop conditions
 

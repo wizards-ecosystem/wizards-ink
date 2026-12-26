@@ -4,8 +4,7 @@ These are Wizzy ports of twelve Are We Fast Yet benchmarks: programs written aga
 small common core of language features, with porting rules that keep the algorithm, the work done
 and the verified result the same in every language. The macro benchmarks are CD, Havlak and Json;
 the micro benchmarks are Bounce, List, Mandelbrot, NBody, Permute, Queens, Sieve, Storage and
-Towers. The suite's other two macro benchmarks are left out, because nothing we found permits
-redistributing a port of them, so this directory is not the whole suite.
+Towers. They are the suite's benchmarks whose terms permit redistributing a port.
 
 Stefan Marr, Benoit Daloze and Hanspeter Mössenböck, "Cross-Language Compiler Benchmarking: Are
 We Fast Yet?", DLS 2016, [doi:10.1145/2989225.2989232](https://doi.org/10.1145/2989225.2989232).

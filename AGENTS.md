@@ -30,8 +30,8 @@ Every decision is judged against these ten, confirmed by the owner on 2026-12-07
 4. **Safe by construction.** Value semantics with no lifetime syntax, structured concurrency,
    checked effects and capabilities: no data races, no ambient authority, cleanup at a place
    the text shows.
-5. **No hacks, no shortcuts, no legacy.** Fix causes. There are no users to protect yet, so
-   cut over to the best design now and delete what it replaces.
+5. **No hacks, no shortcuts, no legacy.** Fix causes. Cut over to
+   the best design now and delete what it replaces.
 6. **Fast and honest.** Native executables, measured on a named machine, losses published
    beside wins. No claim goes past its evidence.
 7. **Self-hosted as proof.** The compiler and tools are written in Wizzy, designed for Wizzy,
@@ -130,7 +130,8 @@ Every decision is judged against these ten, confirmed by the owner on 2026-12-07
 
 - Docs never fail a build: no test, script or CI step checks prose against code.
 - Update the docs a change makes false in the same change; at a release, read the docs against the code and fix what drifted.
-- Read [docs/writing.md](docs/writing.md) before changing a reader-facing page.
+- Read [docs/writing.md](docs/writing.md) before changing a reader-facing page. Public copy describes
+  Wizzy as a finished, state-of-the-art language: direct, capability first, with no disclaimers.
 
 ## Wizzy code (`.wzi`)
 

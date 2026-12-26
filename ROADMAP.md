@@ -5,7 +5,7 @@ examples first, implementation second, and no later milestone is declared held u
 gate is met. Nothing on this roadmap silently overrides an accepted decision: records live
 in [docs/decisions/](docs/decisions/), revisiting one requires new evidence and a
 superseding or amending record.
-[STATUS.md](STATUS.md) states what is true of the tree today; this file owns future work.
+[STATUS.md](STATUS.md) states what Wizzy does today; this file owns what comes next.
 
 Start with the [program map](#program-map), then the
 [Foundation work](#v03-foundation-m0-to-m3) and its acceptance rows. The
@@ -13,16 +13,15 @@ Start with the [program map](#program-map), then the
 
 ## Program map
 
-Wizzy aims to make concurrent systems programs as easy to reason about as their
-sequential parts. A reader should be able to tell which values change, what a
-dependency may do and what survives cancellation. The compiler should answer
+Wizzy makes concurrent systems programs as easy to reason about as their
+sequential parts. A reader can tell which values change, what a
+dependency may do and what survives cancellation, and the compiler answers
 those same questions for an editor or a coding assistant. Judge the result on
 ordinary hosts by correctness, readability and the measured cost of the guarantees.
 
 The program is dependency-ordered. Later work may prototype early, but no milestone is
-declared held out of order. Versions name gates, not maturity: `v0.3` is the version whose
-exit is the Foundation and Bootstrap Baseline, not a promise about what a `v0.3` compiler
-is fit for. Every item of the first planning ledger has exactly one row in the milestone
+declared held out of order. Versions name gates: `v0.3` is the version whose
+exit is the Foundation and Bootstrap Baseline. Every item of the first planning ledger has exactly one row in the milestone
 tables below; its owner decisions are D01 to D18, and D17 is the six ergonomic forms of
 [ADR-0136](docs/decisions/0136-six-ergonomic-changes-close-the-syntax-faucet.md).
 [GOVERNANCE.md](GOVERNANCE.md) says how a row is added, moved, or removed.
@@ -274,12 +273,11 @@ fixtures do not create an earlier compatibility epoch
 
 ## v0.5: First public preview (M5)
 
-The first public preview is not a finished language. It delivers these together:
+The first promoted release delivers these together:
 installable signed and checksummed artifacts, the self-hosted compiler, the package,
 authority, and interop demonstration, the backend crucible, the algorithm corpus, an
 editor path, concise docs, governance, a security contact, and scoped contributor tasks.
-It does not claim production stability, a broad ecosystem, complete multicore, every
-theorem, or a complete OS userland. The repository is public already, under
+The repository is public already, under
 the checklist of [ADR-0235](docs/decisions/0235-the-repository-goes-public-when-a-checklist-holds-and-work-lands-on-main-continuously.md);
 the first promoted, versioned release comes with this gate. From this
 point patch releases preserve valid source, and a breaking preview change occurs only
@@ -289,12 +287,12 @@ through a named language-level transition with a migration or a targeted error.
 
 | ID | Status | Decision | Depends on | Record | Acceptance |
 | --- | --- | --- | --- | --- | --- |
-| G-115 | open | The first public preview ships as a concentrated proof, and its release is promoted once the gate holds | G-113, G-116, G-117 | [ADR-0126](docs/decisions/0126-stability-is-earned-in-stages.md), [ADR-0235](docs/decisions/0235-the-repository-goes-public-when-a-checklist-holds-and-work-lands-on-main-continuously.md), [ADR-0244](docs/decisions/0244-the-first-preview-offers-x86-64-linux-only.md) | Every Gate 2 artifact is bound to one candidate source SHA and nothing beyond the release contents is claimed |
+| G-115 | open | The first public preview ships as a concentrated proof, and its release is promoted once the gate holds | G-113, G-116, G-117 | [ADR-0126](docs/decisions/0126-stability-is-earned-in-stages.md), [ADR-0235](docs/decisions/0235-the-repository-goes-public-when-a-checklist-holds-and-work-lands-on-main-continuously.md), [ADR-0244](docs/decisions/0244-the-first-preview-offers-x86-64-linux-only.md) | Every Gate 2 artifact is bound to one candidate source SHA, and public copy describes exactly the release contents |
 | G-117 | open | Public infrastructure is boring and trustworthy: protected `main`, required CI, release signing and attestation, a vulnerability route, a license inventory, an immutable release record, backup ownership, contributor terms, templates, support boundaries | G-111 | none yet | A public contributor cannot bypass the evidence gates by accident |
-| G-123 | open | Novelty claims stay conservative: Wizzy is a coherent synthesis of proven ideas and current research, and original research is claimed only after a publication-quality search, artifact, and result | G-001 | none yet | No "first" rests on a casual web search; the candidate contributions are listed as candidates |
+| G-123 | open | Novelty claims are exact: Wizzy is a coherent synthesis of proven ideas and current research, and original research is claimed only after a publication-quality search, artifact, and result | G-001 | none yet | No "first" rests on a casual web search; the candidate contributions are listed as candidates |
 | G-130 | open | The root story is one falsifiable thesis about designing value semantics, optimized reuse, capture-aware effects, capability security, structured concurrency, and a queryable compiler as one system; AI appears late, as a consequence of richer compiler contracts | G-001 | none yet | A technical reader explains why Wizzy exists without reciting a feature list |
-| G-131 | open | The README is a gateway: thesis, one tested program, three concrete advantages, honest status, install and run, and links; no journal, status matrix, benchmark notes, CLI manual, or repeated caveats | G-008 | none yet | The README is substantially shorter and cannot drift from STATUS and this file |
-| G-132 | open | The homepage and tour lead with code: hero, program, three technical differences, compiler demo, concise status, call to action; limitations in separate callouts | G-130 | none yet | Visitors meet the language before the evidence, and the evidence stays one click away |
+| G-131 | open | The README is a gateway: thesis, one tested program, concrete advantages, install and run, and links; no journal, status matrix, benchmark notes, CLI manual, or disclaimers | G-008 | none yet | The README is substantially shorter and cannot drift from STATUS and this file |
+| G-132 | open | The homepage and tour lead with code: hero, program, three technical differences, compiler demo, call to action; no status banner or disclaimer | G-130 | none yet | Visitors meet the language before the evidence, and the evidence stays one click away |
 | G-133 | open | Contributor lanes exist before the reveal: fuzzing, transactions, runtime TCB, formal arguments, package security, drivers, native bindings, components, algorithms, docs, editors | G-117 | none yet | Every starter task is bounded, names files, tests, and an exit criterion, and has a maintainer response path |
 | G-139 | open | Hosted platform qualification: the host-dependent acceptance of M2 reruns on Windows and macOS, which the project can run only where hosted runners exist | G-073, G-077, G-081, G-098 | [ADR-0200](docs/decisions/0200-the-integrator-declares-m2-on-what-a-tier-runs.md) | The same package graph and the pinned standalone package without Rust (G-073), the native library loaders (G-077), the target matrix (G-081) and the runtime benchmark records (G-098) each pass on a Windows and a macOS runner at one revision, with the records retained |
 | G-136 | open | A six-reader semantic-predictability study: six fresh agent sessions predict calls, copies, moves, suspension, cleanup, authority, and UFCS resolution on unfamiliar snippets; the result shows whether agents predict Wizzy, not whether programmers do | G-030 | [ADR-0166](docs/decisions/0166-the-reader-study-gates-the-public-preview.md), [ADR-0218](docs/decisions/0218-the-integrator-holds-a-milestone-on-retained-evidence-and-fresh-agents-stand-in-for-outside-readers.md) | Six fresh agent sessions, each in a clean environment with only the snippets and the reader sheet, predict behavior on 16 unfamiliar snippets with fixed executable answer keys, first from source and then with normal tools, and their transcripts are retained; record calls, copies/moves, effects, suspension, cancellation, cleanup and transfer, confidence, reasoning and disagreements. Two independently repeated material misconceptions, or one reproducible unsafe conclusion surviving normal tooling, require a documented repair and follow-up before sign-off; prefer simpler defaults, diagnostics and hover, with semantic changes following the ADR process, or the migration law after the Foundation Baseline |
@@ -354,7 +352,7 @@ inheritance.
 
 ## Bedrock integration
 
-G-138 is a separate Wizard's OS track, not a requirement for M0–M5.
+G-138 is a separate Wizard's OS track, not a requirement for M0 to M5.
 Scalar Wasm emission is not evidence that a module runs on Bedrock.
 
 | ID | Status | Decision | Depends on | Record | Acceptance |

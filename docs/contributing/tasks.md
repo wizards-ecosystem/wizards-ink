@@ -9,8 +9,8 @@ the core team is working.
 To take one, open a [task claim](https://github.com/wizards-ecosystem/wizards-ink/issues/new?template=task.yml)
 naming the card, then follow [CONTRIBUTING.md](../../CONTRIBUTING.md), including its policy
 for AI-assisted work. Any answer to a claim comes in its issue, and the integrator reviews and
-merges pull requests ([GOVERNANCE.md](../../GOVERNANCE.md#delegation)). No reply is promised,
-and no time for one. You need not wait for an answer to start; if a claim or a pull request
+merges pull requests ([GOVERNANCE.md](../../GOVERNANCE.md#delegation)). You need not wait for an
+answer to start; if a claim or a pull request
 stays quiet, comment on it.
 
 Run every command from the checkout root in a POSIX shell. A corpus program is checked by the
@@ -203,7 +203,7 @@ another refusal comes first, change the project until this one is the one report
 
 ### drivers-1: Settle whether `wzi reduce` leaves a timed-out test's descendants running on Windows
 
-**Goal.** [STATUS.md](../../STATUS.md#known-defects-and-limitations) says that on Windows
+**Goal.** [STATUS.md](../../STATUS.md#native-libraries-and-simulation) says that on Windows
 `wzi reduce` kills only a timed-out test's own process, so a child the test started can
 outlive the run. The host driver now starts each child inside a Windows job object that
 `HostIo::finish` terminates whole, which suggests the limitation is stale. Find out on a real

@@ -8,11 +8,11 @@ Every Wizzy frontend, the `wzi` CLI, the language server and the MCP server, is 
 client of the queries in `wizc::api::Session`. Representation-aware code stays behind
 `Value` and `Heap`.
 
-The API is experimental and moves with the language. See the
+The API is versioned with the toolchain. See the
 [compiler architecture](https://github.com/wizards-ecosystem/wizards-ink/blob/main/docs/design/compiler-architecture.md)
 for its boundaries and
 [STATUS.md](https://github.com/wizards-ecosystem/wizards-ink/blob/main/STATUS.md) for
-implementation and release limits.
+what each part does and its evidence.
 
 Licensed under [MIT](LICENSE-MIT) OR [Apache-2.0](LICENSE-APACHE), at your option.
 [NOTICE](NOTICE) carries distribution attribution; the

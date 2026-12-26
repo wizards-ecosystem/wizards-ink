@@ -104,7 +104,7 @@ September record is not an isolated checker-regression measurement. The edit's
 `compiler_usage` covers candidate preparation and publication; its timed subsequent
 diagnostics query has a separate real request, recorded as `outcome.compiler_usage`.
 
-`Session` is currently not `Sync`. Concurrent clients therefore share one owner through
+`Session` is not `Sync`, so concurrent clients share one owner through
 a bounded channel; compiler queries execute serially on that owner. This measures actual
 shared-session queueing and response latency, not parallel compiler analysis. Each
 client has its own identifier and response channel; closed channels and worker panics

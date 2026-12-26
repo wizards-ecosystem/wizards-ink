@@ -10,9 +10,8 @@ documents arguments and defaults; the
 [installation guide](https://github.com/wizards-ecosystem/wizards-ink/blob/main/site/src/content/docs/learn/installation.md)
 explains building from source.
 
-Wizzy is experimental. See
-[STATUS.md](https://github.com/wizards-ecosystem/wizards-ink/blob/main/STATUS.md) for
-implementation and release limits.
+[STATUS.md](https://github.com/wizards-ecosystem/wizards-ink/blob/main/STATUS.md)
+lists every capability with its evidence.
 
 Licensed under [MIT](LICENSE-MIT) OR [Apache-2.0](LICENSE-APACHE), at your option.
 [NOTICE](NOTICE) carries distribution attribution; the

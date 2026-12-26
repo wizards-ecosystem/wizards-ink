@@ -25,4 +25,4 @@ with `Exit::Reentrant`.
 
 `emit` accepts the host's import and export names as data. A host can supply
 different names while keeping the same calling convention. The default names
-belong to Wizzy. An OS integration must verify its own mapping and behavior.
+belong to Wizzy. An OS integration maps its own names and tests the mapping.
