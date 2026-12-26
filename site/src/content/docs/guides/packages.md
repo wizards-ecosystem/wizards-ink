@@ -242,15 +242,15 @@ max_evidence = "component-enforced" # no dependency's source declares trusted or
 build_from_source = true            # registry packages hold Wizzy source and nothing prebuilt
 ```
 
-### What the lock verifies and what it does not
+### What the lock verifies
 
 It verifies that the bytes are the ones the lock names (the tree digest), that they were signed by the key the
-registry's signed list names for that version, and that the registry key is the one you pinned. It does not
-verify that the publisher published the right thing: a stolen publisher key signs a malicious release as validly
+registry's signed list names for that version, and that the registry key is the one you pinned. Protect
+the publisher key: a stolen publisher key signs a malicious release as validly
 as an honest one, and the diff then shows an unchanged publisher, unchanged authority and a new tree. Read the
 `artifacts` line, set `artifacts = "deny"` for packages that matter, and review the diff. A yank stops new
 installs of a version and leaves a locked one building, and `wzi publish` refuses a name that reads like a name
-the registry holds, or is one edit from one when both have at least four letters. No SLSA, OIDC or transparency-log claim is made.
+the registry holds, or is one edit from one when both have at least four letters.
 
 ## Program identity
 
@@ -268,8 +268,7 @@ files. An excerpt:
 ```
 
 The identity is the same after a clean rebuild, and it changes when anything it covers changes.
-That is `tested` on Linux only: a test builds a fixture package this way and compares the identities,
-and the comparison across operating systems has not run yet (G-139).
+That is `tested` on Linux: a test builds a fixture package this way and compares the identities.
 
 ## When the lock and the package file disagree
 

@@ -52,8 +52,7 @@ rest take the whole project.
 | `reduce`               | `wzi reduce <file-or-project> -- <test...>` keeps smaller copies for which the command exits 0. `{}` stands for the copy's path, appended if omitted. Files go to `<name>_reduced.wzi` or replace the input with `--in-place`. Projects run in the copied root and go to `<name>.reduced`. `--timeout` defaults to 10 seconds per run and `--max-runs` to 2,000 runs.                                                                          |
 
 The native build needs the pinned Rust toolchain's linker and a matching runtime archive.
-A program outside the object backend's supported instruction set is refused. See the
-[toolchain status](../../project/status/#implemented-but-experimental-or-incomplete).
+A program outside the object backend's supported instruction set is refused.
 
 A launch is _open_ with no `--allow` and no `--deny-all`, and _restricted_ with any of them.
 `--allow` takes a whole effect (`io`, `fs.read`) or a scoped one: `fs.read:<path>`,

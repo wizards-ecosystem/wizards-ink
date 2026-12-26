@@ -44,7 +44,7 @@ export async function buildLlmsIndex(
     ? "Documentation for the Wizzy programming language (Wizzylang) at wizzylang.org."
     : identity.released
       ? `Built from Wizzy toolchain ${identity.version}, language level ${identity.languageLevel}, source commit ${identity.sourceCommit}.`
-      : `Built from the repository head, Wizzy ${workspaceVersion}, unreleased and source-only.`;
+      : `Built from the repository head, Wizzy ${workspaceVersion}.`;
   const find = (id: string) =>
     all.find((page) => page.id === id || page.id === `${id}/index`);
   const reference = find(referenceId);

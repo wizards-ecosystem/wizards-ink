@@ -59,11 +59,11 @@ nothing in that test notices the failed read or write. The
 [CLI reference](../../reference/cli/#coverage-and-deterministic-faults) lists the simulation
 and limit options.
 
-### What the simulated network leaves out
+### How the simulated network behaves
 
 A world's `network` scripts host names, servers and clients, and a program that connects to its
-own listener reaches it as it would over loopback. The simulation is simpler than a real host,
-so a program that passes under it can still fail on one:
+own listener reaches it as it would over loopback. Test against a real host as well where your
+program depends on one of these differences:
 
 - Each read returns at most what one write sent; a real host may merge several writes into one read.
 - A peer that closes with unread data gives end of stream; a real host resets the connection.

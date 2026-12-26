@@ -35,7 +35,7 @@ tables.
 `std.json`, `std.http`, `std.crypto`, `std.date`, `std.unicode` and `std.math` are written in Wizzy
 and compiled with the program that imports them.
 
-## What the inventory does not say
+## Behavior to know
 
 - **JSON.** Every struct and enum declared in a module that imports `std.json`, and whose
   parts have an encoding, gets one; `as "key"` on a field names its key. Integers keep
@@ -51,16 +51,18 @@ and compiled with the program that imports them.
   `secrets.bytes(32)`. `crypto.ed25519_public_key(seed)` is its 32-byte public key and
   `crypto.ed25519_sign(seed, message)` its 64-byte signature, as RFC 8032 defines them, with no
   context or prehash; `ed25519_verify(key, message, signature)` checks one. The first two panic on a
-  seed of any other length. `std.crypto` makes no timing promise: signing is not constant-time, and
-  the seed's bytes, once read out of the `Secret` to sign, and the key material derived from
-  them are not zeroed.
+  seed of any other length. Signing is not constant-time, and
+  the seed's bytes, once read out of the `Secret` to sign, stay in memory without being zeroed, as
+  does the key material derived from them: sign where other parties cannot time the call or read
+  the process's memory.
 - **Network.** `net.host(caps, name)` names a host and never resolves it. A name never
   reaches a loopback, private or link-local address; write the address as the host to
   reach one. `net.read(&socket, max)` returns at most `max` bytes, and an empty read is the
-  end of the stream; `net.write` returns the count the host took. There is no TLS.
+  end of the stream; `net.write` returns the count the host took. Connections are plain TCP; put a TLS
+  proxy in front where you need encryption.
 - **HTTP.** `http.serve` answers each connection on its own task, and a handler that panics
-  answers 500 for that connection. A client follows a redirect only to the same host and
-  port, and never to `https`, since there is no TLS. `http.Error` is `RateLimited(retry_after_ms)`, `Timeout`, `Decode`,
+  answers 500 for that connection. The module speaks HTTP over plain TCP. A client follows a
+  redirect only to the same `http` host and port. `http.Error` is `RateLimited(retry_after_ms)`, `Timeout`, `Decode`,
   `Invalid` or `Denied`.
 - **Paths.** `fs.canonical(dir, path)` follows every link along `path` and answers where it
   leads, as names below `dir` joined by `/`, and `.` for `dir` itself. A link that leads
@@ -79,5 +81,5 @@ and compiled with the program that imports them.
   `Error` is a terminal, under the same `io` effect as reading or writing it. Output that is
   captured, as `wzi test` captures a test's, is never a terminal. A simulated host answers
   `false` unless its world lists the stream under `terminals`.
-- **Dates.** There are no time zones, locales or durations
+- **Dates.** Every date is civil UTC
   ([ADR-0201](../../design/decisions/0201-std-date-is-civil-utc-arithmetic/)).

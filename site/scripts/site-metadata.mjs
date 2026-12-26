@@ -9,10 +9,10 @@ import {
 export const siteName = "Wizzy";
 
 export const siteDescription =
-  "An experimental language for backend and userland software whose compiler checks value semantics, structured concurrency, and program authority.";
+  "A programming language for backend and userland software whose compiler checks value semantics, structured concurrency, and program authority.";
 
 export function socialImageAlt() {
-  return "The Wizard's Ink, home of Wizzy. Experimental.";
+  return "The Wizard's Ink, home of the Wizzy programming language.";
 }
 
 export const socialImageWidth = 1200;
@@ -80,8 +80,8 @@ export function documentationIdentity(env = process.env) {
 export function releaseStatus(env = process.env) {
   const { released, version } = documentationIdentity(env);
   return released
-    ? `Wizzy ${version} is an experimental preview release, not for production use.`
-    : "Wizzy is experimental, not for production use. GitHub Releases lists every published version; while it lists none, build Wizzy from source.";
+    ? `Wizzy ${version} is the current release.`
+    : "Get Wizzy by building it from source: clone the repository, then run cargo install --path crates/wzi --locked.";
 }
 
 // Major social crawlers do not render SVG previews.

@@ -81,8 +81,8 @@ A collaborator handed a `Dir` holds that directory and no root to widen it with.
   and every file or socket opened from it.
 
 The ambient forms, such as `fs.read_text(path)`, still reach the host in a program that
-takes no `Caps`. Narrowing bounds what a collaborator can reach; it is not an
-operating-system sandbox.
+takes no `Caps`. Narrowing bounds what a collaborator can reach; the
+[security model](../security-model/) covers child processes and native code.
 
 ## Native bindings
 

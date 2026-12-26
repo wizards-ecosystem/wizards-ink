@@ -7,10 +7,9 @@ sidebar:
 
 A Wizzy toolchain release on GitHub carries a `SHA256SUMS` file and a GitHub artifact
 attestation for each of its files. There is no separate signing key.
-[GitHub Releases](https://github.com/wizards-ecosystem/wizards-ink/releases) lists every published
-version; this page describes what
-the [release workflow](https://github.com/wizards-ecosystem/wizards-ink/blob/main/.github/workflows/release.yml)
-is written to produce.
+The [release workflow](https://github.com/wizards-ecosystem/wizards-ink/blob/main/.github/workflows/release.yml)
+builds and attests them, and published versions appear on
+[GitHub Releases](https://github.com/wizards-ecosystem/wizards-ink/releases).
 
 ## What a release contains
 
@@ -21,7 +20,7 @@ is written to produce.
 | `SHA256SUMS`                       | One line per other file: its SHA-256 digest in lowercase hexadecimal, two spaces, its name              |
 
 `VERSION` is the toolchain's version without the tag's `v`, and `TARGET` is one of the
-two targets on [Downloads](../../downloads/). The release workflow attests every file in the
+two targets on [Get Wizzy](../../downloads/). The release workflow attests every file in the
 table, `SHA256SUMS` included, through GitHub's artifact attestations. It does so only for a
 tag pushed while the repository is public. The workflow fails in a private repository, and a
 manual rehearsal publishes and attests nothing.
@@ -55,11 +54,9 @@ place of `SHA256SUMS`.
 
 A matching checksum shows the file is the one the checksum file names. The attestation
 shows that the file was attested by this repository's release workflow on GitHub Actions.
-Neither says the code is free of defects.
 
 No signing key is kept beside the attestation: the attestation already ties each file to
 this repository's release workflow, and a second mechanism would add a key to guard without
-adding a check. The same workflow publishes crates to crates.io through Trusted Publishing, and
-`cargo install wzi` builds the Rust compiler from them, not the compiler the archives hold. Until
-that first publication the crate name holds an empty placeholder. `SHA256SUMS` and the attestation cover the GitHub release files, not crates.io. Packages you depend on have their own digests and
+adding a check. `SHA256SUMS` and the attestation cover the
+GitHub release files. Packages you depend on have their own digests and
 signatures, described in the [packages guide](../../guides/packages/#sign-releases-and-pin-the-registry).

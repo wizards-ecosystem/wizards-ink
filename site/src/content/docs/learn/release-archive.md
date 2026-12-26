@@ -7,15 +7,15 @@ sidebar:
 
 A release archive is one directory holding the `wzi` toolchain for x86-64 Linux. You
 install it by extracting it and putting its `bin` directory on your `PATH`, and remove it by
-deleting the directory. [GitHub Releases](https://github.com/wizards-ecosystem/wizards-ink/releases)
-lists every published version; while it lists none, build from source as [Installation](../installation/#build-from-source) describes. This
-page describes the archives the [release workflow](https://github.com/wizards-ecosystem/wizards-ink/blob/main/.github/workflows/release.yml)
-builds.
+deleting the directory. The [release workflow](https://github.com/wizards-ecosystem/wizards-ink/blob/main/.github/workflows/release.yml)
+builds the archives, and published versions appear on
+[GitHub Releases](https://github.com/wizards-ecosystem/wizards-ink/releases). To install from the
+repository instead, [build from source](../installation/#build-from-source).
 
 ## What an archive contains
 
 There are two archives, one for `x86_64-unknown-linux-gnu` and one for
-`x86_64-unknown-linux-musl`. No archive exists for Arm64 Linux, macOS or Windows.
+`x86_64-unknown-linux-musl`.
 `wzi-VERSION-TARGET.tar.gz` unpacks into one directory of the same name:
 
 ```text
@@ -37,8 +37,8 @@ wzi-VERSION-TARGET/
 
 `bin/wzi` is the compiler written in Wizzy, compiled by itself, and it is the same static
 executable in both archives. The other programs are built for the archive's target. The linker
-is the pinned Rust distribution's and needs GNU libc in both, so `wzi build` does not work on a
-system that has only musl.
+is the pinned Rust distribution's and needs GNU libc in both, so run `wzi build` on a
+GNU libc system.
 
 ## Install
 
@@ -81,7 +81,7 @@ clear them.
 
 ## How the archives are checked
 
-The release workflow is written to check both archives before publishing them. The license,
+The release workflow checks both archives before publishing them. The license,
 notice and README files, the standard library and the agent skill must equal the repository's
 copies, and the programs must be present and executable. Each archive is then extracted on the
 machine that built it and used to create, format, check, test and run a new project, and to

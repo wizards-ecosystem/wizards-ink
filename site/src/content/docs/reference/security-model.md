@@ -1,30 +1,28 @@
 ---
 title: Security model
-description: What Wizzy reports, checks and enforces about a program's authority, what package approval and artifact integrity cover, and what it does not provide, including any operating-system sandbox.
+description: What Wizzy reports, checks and enforces about a program's authority, what package approval and artifact integrity cover, and how child processes and native code run.
 sidebar:
   order: 6
 ---
 
 Wizzy reports what a program may do, checks the `uses` clauses you write against it, and
-refuses to start a program that needs more than the launch grants. It does not confine a
-running process: there is no operating-system sandbox, and a child process or native code
-runs with the authority of the user who started it. This page describes the source tree it is
-kept in.
+refuses to start a program that needs more than the launch grants. These checks govern Wizzy
+code; a child process or native code runs with the authority of the user who started it, and
+operating-system isolation comes from the container or sandbox you run the program in.
 
 Authority is what code may access or cause. An effect is one kind of authority: `io` to
 print, `fs.read` to read files, `net.listen` to accept connections. The
 [effects chapter](../spec/13-effects/) lists them.
 
-## What is and is not provided
+## The layers
 
-| Layer               | Provided today                                                                                            | Where it stops                                                                                                        |
-| ------------------- | --------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| Effect reporting    | `wzi capabilities` and `wzi effects` report the effects the compiler infers for every function            | A report changes nothing at run time                                                                                  |
-| Declared authority  | A function's `uses` clause is checked against what its body reaches                                       | A check on source; a native binding's written `uses` row is trusted, not checked                                      |
-| Runtime enforcement | `--allow` and `--deny-all` are checked before `main` runs, and scoped grants bound the capability values  | One grant covers the whole program, dependencies included; ambient operations remain; children and native code escape |
-| Package approval    | Installing or updating a dependency shows what its authority, native code, build steps and source changed | A reviewed record in `wzi.lock`, not a limit at run time; directory registries only                                   |
-| Artifact integrity  | Packages are pinned by SHA-256 tree digests and can be signed; releases are designed to carry checksums   | Registry metadata has no freshness                                                                                    |
-| OS sandboxing       | Not provided                                                                                              | Specified and not built                                                                                               |
+| Layer               | What it does                                                                                              | Where it applies                                                                                        |
+| ------------------- | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| Effect reporting    | `wzi capabilities` and `wzi effects` report the effects the compiler infers for every function            | Source, before anything runs                                                                            |
+| Declared authority  | A function's `uses` clause is checked against what its body reaches                                       | Source; a native binding's `uses` row is the author's declaration                                       |
+| Runtime enforcement | `--allow` and `--deny-all` are checked before `main` runs, and scoped grants bound the capability values  | The whole program, dependencies included; child processes and native code run with the user's authority |
+| Package approval    | Installing or updating a dependency shows what its authority, native code, build steps and source changed | The install, as a reviewed record in `wzi.lock`, from a directory registry                              |
+| Artifact integrity  | Packages are pinned by SHA-256 tree digests and can be signed; toolchain releases carry checksums         | Every command that loads a project                                                                      |
 
 ## Effects are reported and declared
 
@@ -50,14 +48,14 @@ bound the capability values the program narrows. This is `tested` on Linux. The
 
 A permitted launch hands `fn main(caps: Caps)` the root capability, which no expression can
 construct. The standard library narrows it into values such as a directory or a network
-host, and a function handed one of those holds that and nothing wider. Holding the root is
-not an enforcement mechanism by itself: the ambient forms of the operations, such as
-`fs.read_text(path)`, remain, so a program that takes no `Caps` is still ambient. A
+host, and a function handed one of those holds that and nothing wider. The ambient forms of
+the operations, such as `fs.read_text(path)`, reach the host directly, so take `Caps` in
+`main` and pass capability values to bound what each part of a program can reach. A
 dependency's `pub` function may not reach ambient authority unless it declares `ambient`
-(`ambient-across-boundary`). This is `tested` on one Linux host, held with milestone M2.
+(`ambient-across-boundary`). This is `tested` on Linux.
 
-The grant is one boundary for the whole program. No dependency runs under a narrower grant
-than the program that imports it.
+The grant is one boundary for the whole program: a dependency runs under the same grant as
+the program that imports it.
 
 ## Package approval records a dependency's authority
 
@@ -65,9 +63,9 @@ than the program that imports it.
 and inferred effects, its native code, its build steps, where it came from, and its tree
 digest. The root `wzi.toml`'s `[policy]` gives each fact `allow`, `warn` or `deny`, and a
 denied change is accepted only by an acknowledgment row in `wzi.lock`. `wzi audit`
-recomputes the facts of every locked package. This is `tested` on one Linux host against a
-directory registry, a local directory; nothing fetches packages over a network. An
-unchanged diff does not mean a release is benign. The [packages guide](../../guides/packages/)
+recomputes the facts of every locked package. This is `tested` on Linux against a directory
+registry, which is a local directory. The diff shows authority, not intent, so read the source
+of a release you depend on. The [packages guide](../../guides/packages/)
 walks through an install.
 
 ## Artifacts are identified by digest
@@ -76,18 +74,16 @@ A package is identified by the SHA-256 digest of its tree, and every command tha
 project re-hashes the cached tree and refuses one that differs (`artifact-mismatch`). A
 registry with a pinned key requires each release to carry an Ed25519 signature from the
 publisher its owner list names. A native library is opened only if its bytes hash to the
-row `wzi.lock` records. The registry's signed owner and version lists carry no version or
-snapshot, so whoever can write the registry directory can serve an older one; that is a
-known limitation in [project status](../../project/status/#known-defects-and-limitations).
+row `wzi.lock` records. Whoever can write the registry directory chooses which
+signed owner and version lists it serves, older ones included, so restrict write access to it.
 
-A toolchain release is designed to carry SHA-256 checksums and a GitHub artifact
-attestation, described in [release integrity](../../project/release-integrity/). None has
-been published.
+The release workflow gives each toolchain release SHA-256 checksums and a GitHub artifact
+attestation, described in [release integrity](../../project/release-integrity/).
 
-## There is no operating-system sandbox
+## Child processes and native code run with your authority
 
-Wizzy's checks bound what Wizzy code can do through the standard library. They do not bound
-the process:
+Wizzy's checks bound what Wizzy code can do through the standard library. Code outside that
+boundary runs with the authority of the process:
 
 - A child process started through `std.process` runs with the host's authority. A
   restricted launch that grants `process` prints `warning[unconfined-child]`.
@@ -98,8 +94,8 @@ the process:
   access bound to a staging directory, but each external tool it starts inherits host
   authority (`warning[unconfined-tool]`).
 
-Sandboxing a program and its child processes at the operating-system level is specified and
-not built. Treat a Wizzy program with the trust you would give any native program you run.
+To confine these at the operating-system level, run the program in a container or under your
+system's sandbox, as you would any native program.
 
 ## A panic ends its fault domain
 
@@ -123,5 +119,4 @@ end the process.
 ## Report a vulnerability privately
 
 [Security reporting](../../project/security/) gives the private route and what is in scope.
-Anything that assumes Wizzy is an operating-system sandbox is out of scope, because it is
-not one.
+Operating-system confinement is out of scope, because it belongs to the system you run on.

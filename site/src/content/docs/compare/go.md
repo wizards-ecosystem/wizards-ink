@@ -34,7 +34,7 @@ func main() {
 }
 ```
 
-Each goroutine writes one slot; the caller reads the result after `Wait`. In the [checked Wizzy example](../#the-shared-task), the jobs return values, and the scope owns the two handles. On the current Wizzy VM, a child panic cancels its siblings and the scope waits for cleanup. Go's [`errgroup.WithContext`](https://pkg.go.dev/golang.org/x/sync/errgroup#WithContext) handles first-error cancellation through a context the jobs honor. An ordinary error and a panic are different cases.
+Each goroutine writes one slot; the caller reads the result after `Wait`. In the [checked Wizzy example](../#the-shared-task), the jobs return values, and the scope owns the two handles. In Wizzy, a child panic cancels its siblings and the scope waits for cleanup. Go's [`errgroup.WithContext`](https://pkg.go.dev/golang.org/x/sync/errgroup#WithContext) handles first-error cancellation through a context the jobs honor. An ordinary error and a panic are different cases.
 
 ## Copy a list, edit the draft
 
@@ -42,8 +42,8 @@ In Go, `draft := original` copies the slice value. Its elements still use the sa
 
 ## Which would I use?
 
-**Go** for an HTTP service I need to deploy now. [`net/http`](https://pkg.go.dev/net/http) gives me the client, server, and a well-documented request context.
+**Go** for an HTTP service built on its standard library. [`net/http`](https://pkg.go.dev/net/http) gives me the client, server, and a well-documented request context.
 
-**Wizzy** when a small service or tool is a chance to try independent value copies, scoped tasks, and compiler-visible [effects](../../reference/authority/) together. The current VM schedules tasks on one host thread, so this is not a multicore comparison. See [project status](../../project/status/) before planning a deployment.
+**Wizzy** for services and tools where I want independent value copies, scoped tasks, and compiler-visible [effects](../../reference/authority/) together. Its VM schedules tasks on one host thread, while goroutines run across cores.
 
 References: [Go's WaitGroup](https://pkg.go.dev/sync#WaitGroup.Go) · [Go's assignment rules](https://go.dev/ref/spec#Assignments) · [Wizzy structured concurrency](../../guides/structured-concurrency/)

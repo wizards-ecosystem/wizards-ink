@@ -7,8 +7,7 @@ database, hosted search, analytics, webfont, or runtime dependency on the compil
 ## Local development
 
 Use Node 24.20.0 and pnpm 11.25.0, matching production. The dependency floor is Node
-22.20; an older runtime is unsupported even if a check happens to pass. From the
-repository root:
+22.20. From the repository root:
 
 ```sh
 corepack enable
@@ -132,14 +131,11 @@ version URLs behind Cloudflare Access. For a private noindex build use
 `SITE_PUBLIC=0`; the separately approved signed release still uses
 `SITE_PUBLIC=1` and the [release runbook](../docs/launch/site-operations.md).
 
-## Publication timing and remaining manual work
+## Versioned releases
 
-Keep the versioned release site unpublished until
-[Gate 2](../docs/launch/readiness.md#gate-2-public-preview), after the Foundation and
-Bootstrap Baseline and the self-hosting fixed point. The
-[launch procedure](../docs/launch/site-operations.md#finish-the-launch) records the
-manual steps and approvals. Repository CI cannot perform the external account setup.
+A versioned release build follows the [launch readiness gates](../docs/launch/readiness.md)
+and the [site operations runbook](../docs/launch/site-operations.md), which record the manual
+steps and approvals.
 
-Add package, playground, news, binary-install, and release-download pages only when the
-underlying systems and public artifacts exist. GitHub Discussions stays off; the community page routes people to the contribution
-process and the support path.
+Give a package index, playground, news feed or installer a page when the artifact it describes
+is public. The community page routes people to the contribution process and the support path.
