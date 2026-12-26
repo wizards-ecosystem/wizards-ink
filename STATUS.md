@@ -195,6 +195,9 @@ separate from the public preview. Actors are designed, not built: [ADR-0232](doc
 has no spec chapter yet, and it lands at M6, after the first public preview
 ([ADR-0135](docs/decisions/0135-ordinary-concurrency-is-tasks-values-moves-and-actors.md)); see
 [Accepted and not yet specified](#accepted-and-not-yet-specified).
+[`[R-DEADLOCK]`](docs/formal/core.md#63-channels) in Wizzy Core says the deadlock panic carries the
+wait-for graph as data. Neither engine builds that graph: the panic's message is one fixed sentence
+that names no channel or task. Deadlock graphs are part of [G-097](ROADMAP.md#after-the-preview-m6).
 Tagged strings are deferred from active scope. The theory track's evidence classes are the
 [Proofs row](#wizzy-status) above.
 
@@ -285,6 +288,20 @@ plugins, `supervise` and graph domains.
   and the load is then excluded only by NTFS refusing to rename a directory that holds an open file
   (`assumed`; no test exercises it). A junction above the project root is outside the check.
 - Deadlock is a runtime error. The language offers no static liveness guarantee.
+- **Some host calls stop every task.** All tasks share one host thread. A [host
+  wait](docs/design/concurrency.md#host-waits), such as a timer or a socket read, parks only its own
+  task. Other calls hold the thread until they return, and no other task runs meanwhile: a file
+  operation, a write to standard output, closing a child process, a call into a native library or a
+  component and, on Windows, a read of standard input.
+- **Simulation does not run native libraries.** Under simulation a call to a native binding is answered
+  by the binding's [Wizzy twin](docs/spec/15-foreign-boundaries.md#calling-a-binding), and a call to a
+  binding with no twin is an error. A simulated run therefore exercises neither the library's code nor
+  any state it keeps. That includes the baseline and every case of `wzi test --fault-matrix`; only the
+  ordinary test run before them calls the library.
+- **At most 64 name lookups run at once in a process.** `net.connect` and `net.listen` resolve a host
+  name on a thread of its own, which counts until the system's resolver answers, even if the task has
+  stopped waiting. A lookup past the limit fails at once with `net.Error`'s `Other`. A literal address
+  needs no lookup.
 - `wzi reduce` stops a test run that passes its timeout by killing the run's process group on Unix; on
   Windows it kills only the test's own process, so a child the test started can outlive the run.
 - The WIR-M verifier, for image format 12, derives every register's type from the image's type table,
