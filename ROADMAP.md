@@ -379,6 +379,22 @@ before it can justify a language change.
   results, failures and cleanup after the caller changes. A native port would need
   its own evidence beyond G-109 and the Wasm comparison in G-138. The host still
   decides what the caller may use.
+- **What does a stopped task leave waiting?** `supervise` contains a panic, a
+  resource limit or a component trap and closes what the failed task owned. Its
+  [rule](docs/spec/07-errors.md#supervised-domains) does not mention a task outside
+  the boundary that was waiting to exchange an answer with the failed one. Take two
+  tasks and two channels of capacity 0. Stop a supervised task after its send is
+  accepted and before it receives the reply. Which tasks wait, and what does the run
+  report when it ends? What does a service report if it keeps listening? Deadlock
+  detection covers a run in which every task is blocked and no host operation is
+  outstanding. This question is about a wait that lasts while the program can still
+  go on.
+- **Through what can one task affect another?** Two tasks never own access to the
+  same mutable place (`specified` as T5), so they meet elsewhere: channels, scopes
+  and task handles, the memory budget, the schedule, revocation, process exit and
+  whatever the host shares. Can that list be written down and kept complete as
+  features arrive? Run a supervised task that allocates, first alone and then beside
+  a task that holds most of the memory budget. Compare what `supervise` returns.
 
 ## Theory track (parallel to all milestones, ADR-0023 as amended by ADR-0125, sequenced by ADR-0042)
 
