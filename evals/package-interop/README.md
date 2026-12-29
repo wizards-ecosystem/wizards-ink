@@ -9,12 +9,47 @@ puts every M2 boundary under one program.
 - `packages/` holds the sources of the three crucible packages. Each native package ships its binding, its error enum and its twin (a stored-block codec for zstd, one file per note for SQLite) so a simulated run never loads native code.
 - `notes/wzi.toml` pins the registry key, requires signed releases and denies new native facts; `notes/wzi.lock` holds the digests, trust classes, provenance and one acknowledgment per native fact. The `[[trust]]` and `[[library]]` rows hold this machine's compiler and library digests, so `wzi audit --trust` writes them and they are not committed.
 
-The C sources are the vendored zstd and SQLite amalgamations under `crates/wizc/tests/fixtures/native`; `notes/native/store/notes.c` is the 50-line SQLite shim. To run the crucible by hand, copy `sqlite3.c` and `sqlite3.h` from `fixtures/native/sqlite` to `notes/native/sqlite/` and `fixtures/native/zstd` to `notes/native/zstd/`, then in `notes/`:
+## Store and retrieve a note
 
-```text
+On x86-64 Linux, start at the root of a matching checkout with `wzi` and `cc` on
+`PATH`. Read the [build steps](notes/wzi.toml) first. The compiler runs with
+the host's authority. The trust step builds the vendored SQLite and zstd
+sources and pins the resulting libraries in a disposable copy of the lock.
+
+```sh
+root=$PWD
+demo=$(mktemp -d)
+git archive HEAD evals/package-interop/notes evals/package-interop/registry \
+  examples/v0.3/packages/wizzy_native_build | tar -x -C "$demo"
+cd "$demo/evals/package-interop/notes"
+mkdir native/sqlite out
+cp "$root"/crates/wizc/tests/fixtures/native/sqlite/sqlite3.[ch] native/sqlite/
+cp -R "$root/crates/wizc/tests/fixtures/native/zstd" native/
 wzi audit --trust
-wzi run --allow io --allow env --allow fs --allow native:sqlite_sys.sqlite_binding.sqlite --allow native:zstd_sys.zstd_binding.zstd -- notes.db out 'put:hello' 'get:<key>'
 ```
+
+First grant zstd alone. The launch fails before the program creates `notes.db`
+because the SQLite binding also needs an explicit grant.
+
+```sh
+wzi run --allow io --allow env --allow fs --allow native:zstd_sys.zstd_binding.zstd \
+  -- notes.db out 'put:hello'
+```
+
+Grant both bindings. Each runs with full host authority. The program formats
+`hello`, compresses and stores it, then reads it back by its SHA-256 key.
+
+```sh
+key=$(printf hello | sha256sum | cut -d' ' -f1)
+wzi run --allow io --allow env --allow fs --allow native:zstd_sys.zstd_binding.zstd \
+  --allow native:sqlite_sys.sqlite_binding.sqlite -- notes.db out 'put:hello' "get:$key"
+cd "$root"
+```
+
+The last line is `read hello`. The database and the updated lock remain under
+`$demo`.
+
+## Check the boundaries
 
 `notes/wzi.lock` pins the shipped `formatter.wasm`. The compiler interop tests substitute other components
 and their digests in the scratch workspace to exercise refusal cases.
