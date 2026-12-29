@@ -598,6 +598,54 @@ impl Session {
         self.collect_type_path(budget, index, segments, occurrences)
     }
 
+    fn pattern_binding(
+        &self,
+        budget: &dyn Budget,
+        index: usize,
+        id: PatId,
+        span: Span,
+    ) -> Result<Identity, CompilerError> {
+        let tables = &self.checked.module_tables[index];
+        for binding in &tables.bindings {
+            budget.work(1)?;
+            if binding.declaration == span {
+                return Ok(Identity::Binding(index, span));
+            }
+        }
+        budget.lookup(4)?;
+        let Some(PatRes::Binding(slot)) = tables.pattern_resolutions.get(&id) else {
+            return Ok(Identity::Binding(index, span));
+        };
+        let patterns = self.modules[index].lowered.module.written_pats();
+        let mut start = span.start;
+        for pat in patterns {
+            budget.work(1)?;
+            if matches!(pat.kind, ast::PatKind::Or(_)) && pat.span.end >= span.end {
+                start = start.min(pat.span.start);
+            }
+        }
+        let mut first = span;
+        for (i, pat) in patterns.iter().enumerate() {
+            budget.work(1)?;
+            if pat.span.start < start || pat.span.end > first.start {
+                continue;
+            }
+            let other = PatId(u32::try_from(i).map_err(|_| budget.overflow_error())?);
+            budget.lookup(4)?;
+            if let Some(PatRes::Binding(other_slot)) = tables.pattern_resolutions.get(&other)
+                && slot == other_slot
+                && let ast::PatKind::Path {
+                    segments,
+                    args: None,
+                } = &pat.kind
+                && let [name] = segments.as_slice()
+            {
+                first = name.span;
+            }
+        }
+        Ok(Identity::Binding(index, first))
+    }
+
     fn collect_pattern(
         &self,
         budget: &dyn Budget,
@@ -617,10 +665,8 @@ impl Session {
         };
         match resolution {
             PatRes::Binding(_) => {
-                if let [name] = segments.as_slice()
-                    && let Some(identity) =
-                        self.binding_identity(budget, index, &name.text, name.span.start)?
-                {
+                if let [name] = segments.as_slice() {
+                    let identity = self.pattern_binding(budget, index, id, name.span)?;
                     push_declaration(budget, occurrences, identity, index, name.span)?;
                 }
             }
@@ -1047,9 +1093,7 @@ impl Session {
             } = &module.pat(*pattern).kind
                 && let [explicit] = segments.as_slice()
             {
-                let binding = self
-                    .binding_identity(budget, index, &explicit.text, explicit.span.start)?
-                    .unwrap_or(Identity::Binding(index, explicit.span));
+                let binding = self.pattern_binding(budget, index, *pattern, explicit.span)?;
                 collect_shorthand(
                     budget,
                     occurrences,
