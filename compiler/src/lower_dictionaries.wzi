@@ -83,7 +83,7 @@ fn emit(
                     let actual = entail.arguments_of(l.world, ty)
                     let size = witnesses.len()
                     let mark = l.b.mark()
-                    let tuple = l.b.window(size)
+                    let tuple = if size == 0 { dst } else { l.b.window(size) }
                     pending.push(
                         Build.Pack(dst, tuple, size, wirm.ConformanceId(index: id), mark),
                     )

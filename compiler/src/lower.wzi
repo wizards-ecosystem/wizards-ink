@@ -727,7 +727,7 @@ fn frame(l: inout Lowering, root: NodeId, passing: List<Passing>) {
     }
     let result = l.b.temp()
     let _ = expr(&l, block, Into(result)) ?? return
-    lower_cleanup.close(&l, root, Some(block))
+    lower_cleanup.close(&l, root, if spawned { None } else { Some(block) })
     if l.b.reachable() {
         let _ = l.b.ret(result, at)
     }

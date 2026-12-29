@@ -2169,7 +2169,7 @@ fn infer_expr(
     }
     // An expression has no one-element tuple either: a refused `(e,)` is `e`.
     if view.kind(c.s, node) == ParenExpr
-        || (view.kind(c.s, node) == TupleExpr && view.children(c.s, node).len() == 1) {
+        || (view.kind(c.s, node) == TupleExpr && !view.generated(c.s, node) && view.children(c.s, node).len() == 1) {
         return match view.children(c.s, node).get(0) {
             Some(inner) => infer_expr(&c, inner, expected, what)
             None => c.world.types.failed()
@@ -7715,7 +7715,9 @@ fn finish_with_fallback(
                     .push(
                         report.error("ambiguous-call", member.start, member.end, message),
                     )
-                ignored(&c, args)
+                if first.written.is_some() {
+                    ignored(&c, args)
+                }
                 return c.world.types.failed()
             }
         }
