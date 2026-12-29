@@ -149,12 +149,20 @@ error: policy-denied: a `deny` policy refuses these changes until each is acknow
   wzi audit --acknowledge image_tools@2.1.0 inferred 7d2c...e0
 ```
 
-Running it records an `[[acknowledgment]]` in `wzi.lock` for that version and that value of the fact, so a
-version that gains more authority needs a new one. In a terminal, `wzi add` and `wzi update` ask instead;
-`--non-interactive` never asks, and a CI job never does, so the accepted lines stay in the repository you
-review. `wzi audit` prints the same report for the whole lock and exits 1 while a `deny` is unacknowledged.
-It lists [withdrawals recorded in the lock](#withdraw-a-version) and refuses a lock whose recorded facts differ from what the
-packages declare and exercise. A dependency whose public functions reach code that does not resolve cannot be assessed.
+Review the change before running the command. It records an `[[acknowledgment]]` in `wzi.lock`
+for that package, version, fact and digest. In a terminal, `wzi add` and `wzi update` can ask for
+approval. Use `--non-interactive` to get the commands without a prompt, as in CI.
+
+**Audit the whole lock after an update.** Suppose you set both `artifacts` and `provenance` to
+`"deny"`. A new version from the same publisher can change the code without changing its
+permissions. The update asks you to review the new tree. Once you accept it and repeat the
+update, `wzi audit --offline` also asks you to review the publisher for that version. The audit
+checks every fact as on a first install. Approval of the previous version stays with that version.
+
+The audit exits 1 while any `deny` lacks an acknowledgment. It lists
+[withdrawals recorded in the lock](#withdraw-a-version) and refuses a lock whose recorded
+facts differ from what the packages declare and exercise. A dependency whose public functions
+reach code that does not resolve cannot be assessed.
 
 ## Generate code with a build plugin
 
