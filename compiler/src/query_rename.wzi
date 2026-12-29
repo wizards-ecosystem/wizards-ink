@@ -195,9 +195,6 @@ pub fn at(
 ) -> Result<Change, String>
     uses env, fs.read
 {
-    if snapshot.modules[cursor.index].key.package != "" {
-        return Err("not-renamable: the selected name has no writable declaration")
-    }
     let occurrences = rename_index.collect(snapshot)
     let (id, class) =
         selection(occurrences, cursor, true)
