@@ -61,16 +61,18 @@ fn close(slow: Slow) {
     }
 }
 
-fn leaves(go: Channel<Int>) uses io {
+fn leaves(go: Channel<Int>, ready: Channel<Int>) uses io {
     let held = Held(name: "a cancelled close")
     scope {
         let slow = Slow(go: go)
+        ready.send(1)
     }
     print("not reached")
 }
 
-fn spins() uses io {
+fn spins(ready: Channel<Int>) uses io {
     let held = Held(name: "a cancelled loop")
+    ready.send(1)
     var turns = 0
     loop {
         turns += 1
@@ -94,15 +96,13 @@ fn main() uses io {
     let go: Channel<Int> = channel(0)
     let ready: Channel<Int> = channel(0)
     scope {
-        let task = spawn leaves(go)
-        let _ = spawn ready.send(1)
+        let task = spawn leaves(go, ready)
         let _ = ready.receive()
         task.cancel()
         go.send(1)
     }
     scope {
-        let task = spawn spins()
-        let _ = spawn ready.send(1)
+        let task = spawn spins(ready)
         let _ = ready.receive()
         task.cancel()
     }
