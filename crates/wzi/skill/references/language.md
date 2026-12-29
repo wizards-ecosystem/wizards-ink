@@ -20,8 +20,8 @@ Sections, by the line of this file each starts on:
 - 1262: Tests
 - 1303: Modules and packages
 - 1364: The standard library
-- 1522: The command line
-- 1538: Habits from other languages
+- 1554: The command line
+- 1570: Habits from other languages
 
 # Writing Wizzy
 
@@ -1430,20 +1430,24 @@ The [prelude inventory](https://github.com/wizards-ecosystem/wizards-ink/blob/ma
 the modules the compiler provides, with its effect. `std.crypto`, `std.date`, `std.http`,
 `std.json`, `std.math` and `std.unicode` are written in Wizzy and are not in it.
 
-`http.serve(listener, handler)` answers each connection on its own task and runs the handler
-under `supervise`, so a handler that panics answers 500 on its own connection and the service
-keeps serving. This service narrows its root into a listener and a secrets source:
+`http.serve(caps, listener, handler)` delegates the root to each connection task. The
+handler may read files or call another service, and its effects enter the caller's row.
+The two-argument form accepts an authority-free handler. Both forms run the handler under
+`supervise`, so a panic answers 500 on its own connection and the service keeps serving.
+This service narrows its root into a listener and a secrets source:
 
 ```wzi title="examples/v0.3/http_service.wzi"
 // A preview service. `std.http` runs every request under `supervise`, so a handler that
 // panics answers 500 for its connection and nothing else. The session token is minted once,
 // inside a supervised domain, from the one `secrets.Source` this program narrows from its root.
-// A listener is net.listen authority and nothing else, so the manifest says so.
 //
-//   wzi run examples/v0.3/http_service.wzi --allow io --allow secrets --allow net.listen:127.0.0.1:8080
+//   wzi run examples/v0.3/http_service.wzi --allow fs.read:. --allow io --allow secrets --allow net.listen:127.0.0.1:8080 --allow net.connect:127.0.0.1:8080
 //   curl 'http://127.0.0.1:8080/greet?name=Ada'
+//   curl 'http://127.0.0.1:8080/readme'
+//   curl 'http://127.0.0.1:8080/upstream'
 //   curl -H 'x-preview-token: <the token printed at start>' http://127.0.0.1:8080/preview
 
+import std.fs
 import std.http
 import std.json
 import std.net
@@ -1489,16 +1493,43 @@ fn preview(req: http.Request, session: Session) -> http.Response {
     }
 }
 
-fn route(req: http.Request, session: Session) -> http.Response {
+fn readme(root: Caps) -> http.Response uses fs.read {
+    match fs.read_only(root, ".") {
+        Ok(dir) => match dir.read_text("README.md") {
+            Ok(text) => http.ok(text)
+            Err(_) => http.respond(500, "reading README.md failed")
+        }
+        Err(_) => http.respond(500, "opening the read-only directory failed")
+    }
+}
+
+fn upstream(root: Caps) -> http.Response uses net.connect {
+    match net.host(root, "127.0.0.1") {
+        Ok(host) => match http.endpoint("http", host, 8080, "/") {
+            Ok(endpoint) => match http.get(endpoint, "/health") {
+                Ok(body) => http.ok("upstream: {body}")
+                Err(error) => http.respond(502, "upstream: {http.message(error)}")
+            }
+            Err(error) => http.respond(500, http.message(error))
+        }
+        Err(_) => http.respond(500, "the upstream host is unavailable")
+    }
+}
+
+fn route(req: http.Request, session: Session, root: Caps) -> http.Response
+    uses fs.read, net.connect
+{
     match req.path() {
         "/greet" => greet(req)
         "/health" => health(req)
+        "/readme" => readme(root)
+        "/upstream" => upstream(root)
         "/preview" => preview(req, session)
         _ => http.not_found()
     }
 }
 
-fn main(caps: Caps) uses io, net.listen, secrets {
+fn main(caps: Caps) uses fs.read, io, net, secrets {
     let source = secrets.source(caps)
     let session = match supervise {
         open_session(delegate(source), "preview")
@@ -1510,7 +1541,7 @@ fn main(caps: Caps) uses io, net.listen, secrets {
     let listener = net.listen(host, 8080).unwrap()
     print("listening on :{net.local_port(listener)}")
     print("preview token {secrets.expose(session.token).unwrap()}")
-    http.serve(listener, fn(req) { route(req, session) })
+    http.serve(caps, listener, fn(req, root) { route(req, session, root) })
 }
 ```
 
@@ -1518,6 +1549,7 @@ Started with the command in its header, it prints `listening on :8080` and the p
 `GET /greet?name=Ada%20L` answers 200 with `content-type: application/json` and the body
 `{"name":"Ada L","message":"Hello, Ada L!"}`, `/health` answers `up`, an unknown path 404, and
 `/preview` 401 unless the request's `x-preview-token` header carries the printed token.
+`/readme` reads `README.md`, and `/upstream` calls this service's `/health` route over HTTP.
 
 ## The command line
 
