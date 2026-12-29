@@ -216,7 +216,7 @@ selected test starts a new account. Saved REPL values keep their charges
 between entries.
 
 The engine charges guest objects at their layout size, buffers at capacity,
-task stacks and register frames, and each task's scheduler record and inherited
+task stacks and register frames, and each spawned task's scheduler record and inherited
 call trace while live. A scope's retained entry for each child is charged until
 it is removed or the scope ends. Shared storage costs its bytes once.
 Suspension retains the charges. Releasing storage returns its bytes to the same
