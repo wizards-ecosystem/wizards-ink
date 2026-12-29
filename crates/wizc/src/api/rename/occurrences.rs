@@ -302,6 +302,9 @@ impl Session {
             return Ok(());
         };
         let item = u32::try_from(item).map_err(|_| budget.overflow_error())?;
+        if self.marked_import(budget, index, &binding.text)? {
+            return Ok(());
+        }
         let identity = Identity::ImportBinding(index, item);
         let target = self.imported_item_identity(budget, index, import, &binding.text)?;
         let role = Role::Import {

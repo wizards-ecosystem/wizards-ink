@@ -329,7 +329,6 @@ impl Session {
         Ok(None)
     }
 
-    /// The project module a path's first segment names.
     /// The project module the root of a two-segment import names: never for a `std.` path.
     pub(super) fn project_module(
         &self,
@@ -685,6 +684,17 @@ impl Session {
             .get(item as usize)
     }
 
+    pub(super) fn marked_import(
+        &self,
+        budget: &dyn Budget,
+        index: usize,
+        name: &str,
+    ) -> Result<bool, CompilerError> {
+        let info = self.checked.world.module(checked_module_id(budget, index)?);
+        budget.lookup(u64_len(budget, name.len())?)?;
+        Ok(info.marked_imports.contains(name))
+    }
+
     /// The import of module `index` that binds `name`, with its item.
     fn bound_import(
         &self,
@@ -692,6 +702,9 @@ impl Session {
         index: usize,
         name: &str,
     ) -> Result<Option<(u32, &ast::Import)>, CompilerError> {
+        if self.marked_import(budget, index, name)? {
+            return Ok(None);
+        }
         for (item, written) in self.modules[index]
             .lowered
             .module
