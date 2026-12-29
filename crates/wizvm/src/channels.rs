@@ -116,6 +116,14 @@ impl Vm<'_> {
             return Ok(Some(value));
         };
         let current = self.current_key();
+        let scope = self.task_by_key(running).and_then(|task| task.scope);
+        if scope.is_none_or(|id| self.scope(id).owner != current) {
+            return Err(self.raise_boxed(
+                site.module,
+                site.span,
+                wizexec::scheduler::FOREIGN_JOIN.to_string(),
+            ));
+        }
         let target = self
             .task_by_key_mut(running)
             .expect("a running task handle names its live generation");

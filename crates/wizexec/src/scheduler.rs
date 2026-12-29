@@ -199,6 +199,8 @@ impl Ready {
     }
 }
 
+pub const FOREIGN_JOIN: &str = "only the task that owns the scope can wait for its child";
+
 #[derive(Clone, Debug)]
 pub enum TaskHandle {
     Heap(Heap<RefCell<TaskResult>>),

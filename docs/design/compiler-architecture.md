@@ -1222,9 +1222,11 @@ integer overflow and division by zero, call depth and memory admission. A frame'
 zeroed when its value moves and release skips a null one, so what native code frees does not
 depend on the ownership an image states.
 
-One fact is relied on and not checked: a task is joined only by the task that owns its scope.
-`Task<T>` crosses no task in the source language, and no verifier rule says so. An image that
-joins from another task may wait forever as native code and not on the VM.
+A child wakes its scope owner when it finishes. Before parking a joiner, both engines
+look up the live child by slot and generation and require its scope owner to be the
+current task. A foreign waiter gets a panic. Completed results need no wakeup and
+follow the handle's result state. The source checker additionally forbids a `Task<T>`
+from crossing to another task.
 
 ### Bounded semantic references
 

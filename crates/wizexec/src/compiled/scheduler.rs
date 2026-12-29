@@ -13,7 +13,7 @@ use corosensei::{Coroutine, CoroutineResult, Yielder};
 
 use crate::execution::{ExecutionProfile, FUEL, MemoryCharge, TaskKey};
 use crate::runtime::RuntimeDriver;
-use crate::scheduler::{Ready, TaskSlots};
+use crate::scheduler::{FOREIGN_JOIN, Ready, TaskSlots};
 
 use super::abi::{
     self, Closure, Context, LayoutId, ScopeAction, SiteId, SpawnEntry, Status, Task, TaskState,
@@ -760,7 +760,17 @@ impl Scheduler<'_, '_> {
                 // SAFETY: The joiner retains this handle until the request returns.
                 let handle = unsafe { handle.as_mut() };
                 let message = match handle.state {
-                    TaskState::Running => return Progress::Park,
+                    TaskState::Running => {
+                        let child = TaskKey {
+                            slot: handle.slot,
+                            generation: handle.generation,
+                        };
+                        let parent = self.tasks.get_task(child).and_then(|t| t.parent.as_ref());
+                        if parent.is_some_and(|p| p.owner == task.key) {
+                            return Progress::Park;
+                        }
+                        FOREIGN_JOIN
+                    }
                     TaskState::Done => {
                         handle.state = TaskState::Taken;
                         return Progress::Resume(Reply::Ready);
