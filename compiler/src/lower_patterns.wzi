@@ -862,11 +862,9 @@ fn load_binding(
     taking: Taking,
 ) -> Int? {
     let ty = l.typed.slots[slot]
-    let class = lower.class(&l, ty)
     let mode = match taking {
         Lent => Borrowed
-        Kept if class == Plain || class == Counted => Copied
-        Kept => Moved
+        Kept => lower.taken(&l, ty)
     }
     let place = wirm.Place(root: Local(from), path: wirm.path(&l.program, path))
     let at = lower.span(l, node)

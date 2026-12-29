@@ -198,7 +198,7 @@ fn optional_field(l: inout Lowering, node: NodeId, want: Want) -> Value? {
     let base = lower.first_child(l, node) ?? return lower.stop(&l, "an optional field")
     let ty =
         lower.type_of(l, base) ?? return lower.stop(&l, "an untyped optional receiver")
-    let borrowed = !copyable(&l, ty) && typed.is_place(l.s, l.typed, base)
+    let borrowed = lower.moves(&l, ty) && typed.is_place(l.s, l.typed, base)
     let dst = lower.target(&l, want)
     let mark = l.b.mark()
     let value = l.b.temp()
@@ -333,7 +333,7 @@ fn read(
     dst: Register,
 ) -> Value? {
     let ty = lower.type_of(l, node) ?? return lower.stop(&l, "an untyped place")
-    let copied = copyable(&l, ty)
+    let copied = !lower.moves(&l, ty)
     if !copied && want == ForEffect {
         return lower.stop(&l, "a moved value left unused")
     }

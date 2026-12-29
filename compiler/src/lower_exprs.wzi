@@ -798,7 +798,7 @@ fn or_else(l: inout Lowering, node: NodeId, want: Want) -> Value? {
     }
     let at = lower.span(l, node)
     let ty = lower.type_of(l, children[0]) ?? return lower.stop(&l, "an untyped operand")
-    let mode = if copied(&l, ty) { Copied } else { Moved }
+    let mode = lower.taken(&l, ty)
     let option =
         l.program.prelude.map(fn(found) { found.option })
             ?? return lower.stop(&l, "`??` before the image's prelude types")
@@ -982,7 +982,7 @@ pub fn closure_value(l: inout Lowering, node: NodeId, dst: Register) -> Bool {
         } else if !found.escaping || found.capture_cells.contains(index) {
             wirm.CaptureSource.Boxed(root)
         } else {
-            let mode = if lower.moves(&l, ty) { Moved } else { Copied }
+            let mode = lower.taken(&l, ty)
             wirm
                 .CaptureSource
                 .Snapshot(

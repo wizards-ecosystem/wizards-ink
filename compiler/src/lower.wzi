@@ -1102,6 +1102,10 @@ pub fn class(l: inout Lowering, ty: TypeId) -> Ownership {
     }
 }
 
+pub fn taken(l: inout Lowering, ty: TypeId) -> wirm.Mode {
+    if moves(&l, ty) { wirm.Mode.Moved } else { wirm.Mode.Copied }
+}
+
 /// Whether a value of a type as the definition writes it moves: a `resource T` moves at every
 /// instance, one whose values can be copied included.
 pub fn moves(l: inout Lowering, ty: TypeId) -> Bool {

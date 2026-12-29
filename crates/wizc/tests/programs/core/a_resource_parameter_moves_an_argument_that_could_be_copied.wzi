@@ -52,6 +52,32 @@ fn by_task<resource T: Transfer>(value: T) -> T {
     }
 }
 
+struct Bag<T> {
+    items: List<T>
+}
+
+fn field_grown<resource T>(bag: Bag<T>, item: T) -> List<T> {
+    var items = bag.items
+    items.push(item)
+    items
+}
+
+fn pattern_grown<resource T>(bag: Bag<T>, item: T) -> List<T> {
+    match bag {
+        Bag(items: held) => {
+            var items = held
+            items.push(item)
+            items
+        }
+    }
+}
+
+fn default_grown<resource T>(found: List<T>?, item: T) -> List<T> {
+    var items = found ?? List<T>()
+    items.push(item)
+    items
+}
+
 fn main() uses io {
     print("{passed([1], grown)}")
     let base = [1]
@@ -69,4 +95,7 @@ fn main() uses io {
     let lost: Result<List<Int>, List<String>> = Err(["lost"])
     print("{by_try(kept, grown)} {by_try(lost, grown)}")
     print("{grown(by_task([6]))}")
+    print("{field_grown(Bag(items: [[1]]), [2])}")
+    print("{pattern_grown(Bag(items: [[1]]), [2])}")
+    print("{default_grown(Some([[1]]), [2])}")
 }

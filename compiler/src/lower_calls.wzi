@@ -256,9 +256,9 @@ fn optional_call(
         None if value_type(found).is_some() => true
         None => return lower.stop(&l, "an optional call without a receiver")
     }
-    let linear = !lower_places.copyable(&l, ty)
     let located = typed.is_place(l.s, l.typed, base)
-    let borrowed = reads && linear && located
+    let borrowed = reads && located && lower.moves(&l, ty)
+    let linear = borrowed || !lower_places.copyable(&l, ty)
     let retained =
         reads && !located
             && (linear || (param.is_none() && lower_cleanup.needs_release(&l, ty)))
@@ -281,7 +281,13 @@ fn optional_call(
     let function = match param {
         Some(param) => {
             let seated = Register(index: window.index + param)
-            let mode = if !linear { Copied } else if reads { Borrowed } else { Moved }
+            let mode = if !reads {
+                lower.taken(&l, ty)
+            } else if linear {
+                Borrowed
+            } else {
+                Copied
+            }
             let path = wirm.path(&l.program, [ToPayload(0, 0)])
             let source = wirm.Operand(place: wirm.Place(root: Local(value), path), mode)
             let pc = l.b.load(seated, source, at)
@@ -420,13 +426,17 @@ fn item(
     if found.inouts.any(fn(passed) { passed.param == param }) {
         return Item(node, param, seat: Placed)
     }
-    if passing.get(param) == Some(Read) && is_linear(&l, node) {
-        if typed.is_place(l.s, l.typed, node) {
-            return Item(node, param, seat: Lent)
+    if passing.get(param) == Some(Read) {
+        if let Some(ty) = lower.type_of(l, node) {
+            if typed.is_place(l.s, l.typed, node) && lower.moves(&l, ty) {
+                return Item(node, param, seat: Lent)
+            }
+            if !lower_places.copyable(&l, ty) {
+                let offset = next_temp
+                next_temp += 1
+                return Item(node, param, seat: LentTemporary(offset))
+            }
         }
-        let offset = next_temp
-        next_temp += 1
-        return Item(node, param, seat: LentTemporary(offset))
     }
     Item(node, param, seat: Owned)
 }
@@ -902,7 +912,7 @@ fn rewrap(
     let copied = lower_places.copyable(&l, operand_ty)
     let source = wirm.Operand(
         place: wirm.Place(root: Local(value), path: payload),
-        mode: if copied { Copied } else { Moved },
+        mode: lower.taken(&l, operand_ty),
     )
     let pc = l.b.load(window, source, at)
     lower.writes(&l, pc, error)
