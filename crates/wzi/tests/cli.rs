@@ -391,6 +391,51 @@ fn write_main(root: &Path, source: &str) {
     std::fs::remove_file(root.join("tests/main_test.wzi")).unwrap();
 }
 
+#[test]
+fn projected_writes_are_not_fip() {
+    let root = project("projected-write-fip");
+    write_main(
+        &root,
+        "pub struct Box { value: Int }
+
+pub fn list_write(xs: List<Int>) -> List<Int> {
+    var out = xs
+    out[0] = 9
+    out
+}
+
+pub fn field_write(box: Box) -> Box {
+    var out = box
+    out.value = 9
+    out
+}
+
+pub fn scalar_write(x: Int) -> Int {
+    var out = x
+    out = 9
+    out
+}
+
+fn main() {}
+",
+    );
+    let output = wzi(&root, &["interface"]);
+    assert!(output.status.success(), "{}", text(&output));
+    let shown = text(&output);
+    for (name, badge) in [
+        ("list_write", "; not fip;"),
+        ("field_write", "; not fip;"),
+        ("scalar_write", "; fip;"),
+    ] {
+        let line = shown
+            .lines()
+            .find(|line| line.contains(&format!("fn {name}(")))
+            .unwrap();
+        assert!(line.contains(badge), "{line}");
+    }
+    let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
+}
+
 const MINTS: &str = "import std.secrets\n\nfn main() uses io, secrets {\n    let token = secrets.token(32)\n    print(\"minted {token}\")\n    print(secrets.expose(token).unwrap())\n}\n";
 
 #[test]

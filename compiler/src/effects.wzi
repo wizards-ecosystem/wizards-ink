@@ -1265,6 +1265,10 @@ fn bind_let(r: Reading, w: inout Walk, node: NodeId, frame: Int) {
 fn assign(r: Reading, w: inout Walk, node: NodeId, frame: Int) {
     for (target, value) in assigned(r.site.s, node) {
         w.joined += 1
+        let kind = view.kind(r.site.s, target)
+        if kind == FieldExpr || kind == IndexExpr {
+            absorb(&w, frame, allocation())
+        }
         let row = target.index - r.site.body.first
         let place = place_of(r.site, frame, r.site.body.names[row]) ?? continue
         // A slot no `let` bound, such as an `inout` parameter's, may still hold what it came with,

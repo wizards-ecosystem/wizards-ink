@@ -395,6 +395,7 @@ impl<'budget> Walk<'budget> {
         match &expression.kind {
             ExprKind::Name(_) => return self.schedule_assign_name(target, value, pending),
             ExprKind::Field { base, .. } => {
+                self.allocates()?;
                 if let Some(value) = value {
                     pending.push_value(value)?;
                 }
@@ -402,7 +403,7 @@ impl<'budget> Walk<'budget> {
                 pending.push_value(*base)?;
             }
             ExprKind::Index { base, index } => {
-                self.note_allocation(target, &expression.kind)?;
+                self.allocates()?;
                 if let Some(value) = value {
                     pending.push_value(value)?;
                 }

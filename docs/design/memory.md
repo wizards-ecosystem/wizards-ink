@@ -32,12 +32,14 @@ value is shared copy-on-write in today's runtime, and the multicore design deep-
 Only `Shared<T>`/actor construction atomically promotes an object graph, and neither has
 shipped.
 
-The compiler removes count operations through borrow and last-use inference and applies
-**drop-guided, frame-limited reuse analysis** (the ICFP 2022 algorithm, the original
-2021 Perceus reuse is explicitly superseded; it could inflate peak memory unboundedly):
-when a value is provably uniquely referenced, "functional" updates compile to in-place
-mutation. The same refcount answers copy-on-write's "am I unique?" question, so one
-mechanism serves reclamation, COW, in-place optimization, and deterministic release of
+The compiler removes count operations through borrow and last-use inference. The VM
+reuses dead exact-type allocations from a bounded pool owned by the active frame;
+the compiler sets that pool's capacity from the frame's instruction count. It does
+not run static drop-guided reuse analysis. The design calls for the frame-limited
+ICFP 2022 drop-guided algorithm rather than the original 2021 Perceus reuse, which
+could inflate peak memory unboundedly. A unique value can be updated in place;
+the same refcount answers copy-on-write's "am I unique?" question. This one
+mechanism serves reclamation, COW, in-place updates, and deterministic release of
 backing storage. Programmers do not manage reference counts or annotate lifetimes.
 Parameter modes declare whether a call takes its argument by value, reads it, or updates it.
 
