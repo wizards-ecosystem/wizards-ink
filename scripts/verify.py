@@ -1228,6 +1228,39 @@ def night(args: argparse.Namespace) -> int:
     return {"pass": 0, "interrupted": 130}.get(status, 1)
 
 
+def verify_passed(path: Path, part: dict, job: dict) -> None:
+    name = job["name"]
+    if not job["commands"]:
+        raise VerifyError(f"{path} records no commands for {name}")
+    for index, command in enumerate(job["commands"]):
+        log = f"logs/{name}-{index}.log"
+        if not command.get("argv") or command.get("exit") != 0:
+            raise VerifyError(f"{path} records no successful command for {log}")
+        if command.get("log") != log or log not in part["files"]:
+            raise VerifyError(f"{path} does not retain {log}")
+    if name == "seed":
+        if not {"seed/seed.json", "seed/replay.json"} <= part["files"].keys():
+            raise VerifyError(f"{path} does not retain the seed inputs manifest and receipt")
+        receipt = read_receipt(path.parent / "seed/replay.json")
+        if receipt.get("seed_sha256") != part["files"]["seed/seed.json"]:
+            raise VerifyError(f"{path} retains different seed inputs from its receipt")
+    if name != "bootstrap":
+        return
+    if "bootstrap/manifest.json" not in part["files"]:
+        raise VerifyError(f"{path} does not retain its bootstrap manifest")
+    out = path.parent / "bootstrap"
+    try:
+        manifest = bootstrap_artifacts.read_manifest(out / "manifest.json")
+        source = manifest["source"]
+        if source["revision"] != part["revision"] or source["dirty"] is not False:
+            raise ValueError("bootstrap is not from the clean revision under review")
+        bootstrap_artifacts.verify_products(out, manifest)
+        if manifest["artifacts"]["B"]["sha256"] not in part["compilers"]:
+            raise ValueError("compiler B differs from the retained bootstrap")
+    except (KeyError, OSError, TypeError, ValueError) as error:
+        raise VerifyError(f"{path}: {error}") from error
+
+
 def fixed_point(args: argparse.Namespace) -> int:
     """Decide each check from the parts of one revision's night; every result a part gives a job counts."""
     if args.dry:
@@ -1252,6 +1285,9 @@ def fixed_point(args: argparse.Namespace) -> int:
                 raise VerifyError(f"{kept} is not the file the run kept")
         if any(job["status"] == "pass" and job["name"] != "sweeps" for job in ran) and not part["compilers"]:
             raise VerifyError(f"{path} records no compiler B for its passing jobs")
+        for job in ran:
+            if job["status"] == "pass":
+                verify_passed(path, part, job)
         compilers.update(part["compilers"])
         replays += [path.parent / name for name in part["files"] if name == "seed/replay.json"]
         # A moved checkout or an interrupted run proves nothing its jobs passed.
@@ -1317,7 +1353,7 @@ def clean_replay(there: dict, replays: list[Path], revision: str, compilers: set
             return "fail", "the receipt names no workflow run"
         if there["run"] == here["run"]:
             return "fail", "the receipt is from the night's own workflow run"
-        differing = [name for name in ("kind", "source", "rust", "vendor_sha256", "hops") if there[name] != here[name]]
+        differing = [name for name in ("kind", "source", "rust", "vendor_sha256", "seed_sha256", "hops") if there[name] != here[name]]
         built, own_built = there["artifacts"], here["artifacts"]
         if here["source"]["revision"] != revision or here["source"]["dirty"] is not False:
             return "fail", "the seed did not rebuild the clean revision under review"

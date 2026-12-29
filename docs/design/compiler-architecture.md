@@ -1409,8 +1409,11 @@ holds them too, and `verify.py night --job NAME` runs one. `fixed-point` runs no
 parts, compares every retained file with its digest and prints `pass`, `fail` or `not run`
 for each check, which it writes with the commands behind it to
 `fixed-point-<commit>.json` beside the parts. Every part records the digest of each compiler B
-it built. A passing job that builds B must supply its digest, and different digests fail all the checks.
-Both seed replays must identify the clean revision under review and reproduce that same B.
+it built. Each passing job must retain its commands, successful exit codes and logs. The
+reader checks the bootstrap manifest against the retained inputs, tools and products.
+A passing job that builds B must supply its digest, and different digests fail all the checks.
+Both seed replays must name the retained input manifest, identify the clean revision under
+review and reproduce that same B.
 If a job ran twice, both results count.
 A part that was interrupted or whose checkout moved proves none. The night replays the seed on
 its own machine, so check 11 needs the receipt of
