@@ -64,7 +64,7 @@ pub struct FileRename {
     pub revision: u64,
 }
 
-#[derive(Clone, Debug, serde::Serialize)]
+#[derive(Clone, Debug, Default, serde::Serialize)]
 pub struct WorkspaceChange {
     pub edits: Vec<WorkspaceEdits>,
     pub renames: Vec<FileRename>,
@@ -470,10 +470,7 @@ impl Session {
             if changes.is_empty() {
                 admit_aggregate_owner(meter)?;
                 meter.poll()?;
-                return Ok(WorkspaceChange {
-                    edits: Vec::new(),
-                    renames: Vec::new(),
-                });
+                return Ok(WorkspaceChange::default());
             }
             let selection = request.copy_shared_text("canonical-name-change")?;
             let role = AnalysisRole {
@@ -529,7 +526,11 @@ impl Session {
                 &mut ordered_changes,
                 &mut ordered_changes_capacity,
             )?;
-            self.require_valid_new_names(meter, occurrences, &ordered_changes)?;
+            if !self.validate_renames(meter, occurrences, &ordered_changes)? {
+                admit_aggregate_owner(meter)?;
+                meter.poll()?;
+                return Ok(WorkspaceChange::default());
+            }
             if role.is_some() {
                 self.require_read_names(request, occurrences, &ordered_changes)?;
             }
@@ -621,15 +622,16 @@ impl Session {
         Ok(())
     }
 
-    fn require_valid_new_names(
+    fn validate_renames(
         &self,
         budget: &dyn Budget,
         occurrences: &[Occurrence],
         ordered_changes: &[(&Identity, &String)],
-    ) -> Result<(), RenameError> {
+    ) -> Result<bool, RenameError> {
+        let mut changed = false;
         for &(identity, new_name) in ordered_changes {
             budget.work(1)?;
-            let (_, class) = self.identity_name(budget, *identity)?.ok_or_else(|| {
+            let (old, class) = self.identity_name(budget, *identity)?.ok_or_else(|| {
                 failure(
                     budget,
                     "not-renamable",
@@ -658,8 +660,9 @@ impl Session {
                 return Err(failure_owned(budget, "invalid-rename", message));
             }
             self.require_writable(budget, occurrences, *identity)?;
+            changed = changed || !text_eq(budget, old, new_name)?;
         }
-        Ok(())
+        Ok(changed)
     }
 
     fn require_read_names(

@@ -1,6 +1,8 @@
 import crossing
 import diagnostics
 import effects.Summary
+import query_accounting.Request
+import query_inputs
 import query_inputs.Snapshot
 import report.Diagnostic
 import tree.NodeId
@@ -17,7 +19,26 @@ import world.World
 pub let reads_differently =
     "rename-collision: the rename would change what an existing reference means; the project was left unchanged"
 
-pub fn verify(before: Snapshot, after: Snapshot) -> Result<(), String> {
+/// Share the type interner so a different order of overload probes cannot renumber the same types.
+pub fn verify(
+    before: Snapshot,
+    texts: Map<Int, String>,
+    moves: Map<Int, (String, String)>,
+    request: inout Request,
+) -> Result<Snapshot, String> {
+    var basis = before
+    basis.language.world.types = before.analysis.program.world.types
+    let after = match query_inputs.recheck_workspace(
+        basis,
+        texts,
+        moves,
+        false,
+        &request,
+    ) {
+        Ok(after) => after
+        Err(why) if request.meter.stopped.is_some() => return Err(why)
+        Err(why) => return Err("rename-collision: {why}")
+    }
     let known = error_counts(before)
     let found = error_counts(after)
     for code in found.keys().sorted() {
@@ -28,7 +49,7 @@ pub fn verify(before: Snapshot, after: Snapshot) -> Result<(), String> {
     if !equivalent(before, after) {
         return Err(reads_differently)
     }
-    Ok(())
+    Ok(Snapshot(..after, language: before.language))
 }
 
 pub fn error_counts(snapshot: Snapshot) -> Map<String, Int> {
@@ -145,8 +166,6 @@ fn summary(found: Summary) -> Summary {
 
 fn same_world(left: World, right: World) -> Bool {
     left.hosts == right.hosts && left.main == right.main && left.lang == right.lang
-        && left.types.kinds == right.types.kinds
-        && left.types.parts == right.types.parts
         && left.defs.map(definition) == right.defs.map(definition)
         && left.fns.map(function) == right.fns.map(function)
         && left.consts.map(constant) == right.consts.map(constant)
