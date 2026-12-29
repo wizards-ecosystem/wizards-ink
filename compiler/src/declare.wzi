@@ -1276,7 +1276,7 @@ fn lower_param(
             "transfer-needs-fn",
             start,
             end,
-            "`transfer` applies only to a by-value function parameter",
+            "`transfer` is a contract for a function parameter",
         )
     }
     if transfer && default.is_some() {
@@ -1285,7 +1285,7 @@ fn lower_param(
             "transfer-default",
             start,
             end,
-            "a `transfer fn` parameter needs an argument so its captures can be checked",
+            "a `transfer fn` parameter needs an explicit argument to prove its captures",
         )
     }
     Param(

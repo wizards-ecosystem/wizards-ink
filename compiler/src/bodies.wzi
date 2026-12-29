@@ -4302,19 +4302,19 @@ fn refuse_value(
             node,
             "`{written}` has a read parameter, so it can only be called directly, not passed as a value: pass a closure that calls it",
         )
+    } else if transfer {
+        error_at(
+            &c,
+            "transfer-fn-value",
+            node,
+            "`{written}` has a `transfer fn` parameter, so it can only be called directly: a function value would lose its transfer contract",
+        )
     } else if bounded {
         error_at(
             &c,
             "bounded-fn-value",
             node,
             "`{written}` has an interface bound, so it can only be called directly, not passed as a value: pass a closure that calls it",
-        )
-    } else if transfer {
-        error_at(
-            &c,
-            "transfer-fn-value",
-            node,
-            "`{written}` has a `transfer fn` parameter, so it can only be called directly: an ordinary function type cannot preserve that argument contract",
         )
     }
 }

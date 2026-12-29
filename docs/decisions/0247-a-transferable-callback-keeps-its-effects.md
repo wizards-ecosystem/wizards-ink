@@ -35,9 +35,10 @@ capability. Its `fs.read` and `net.connect` calls enter the caller's inferred ro
 
 `transfer fn(A) -> B` is a by-value callback parameter contract. It has the same
 capture-polymorphic effect row as an ordinary top-level by-value `fn` parameter,
-but its argument must be safe to carry into a task. A closure literal qualifies
-when each of its captures is `Transfer`, or is another callback already proved by
-this contract. A named function with no environment qualifies. An unknown function
+but its argument must be safe to copy into a task. A closure literal qualifies
+when each of its captures is both `Copy` and `Transfer`, or is another callback already
+proved by this contract. An immutable alias to such a closure also qualifies.
+A named function with no environment qualifies. An unknown function
 value does not qualify. The proof travels through a declared parameter to its
 body, where `spawn` may capture that parameter; it does not change the callback's
 effect row or grant authority. A transferable callback has no default: each call

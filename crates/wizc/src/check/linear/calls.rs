@@ -63,7 +63,7 @@ impl Walk<'_> {
                     "transfer-capture",
                     span,
                     "this callback captures a value that cannot cross into a task",
-                    "pass the capability through `delegate(...)` as a separate argument to the task",
+                    "capture only `Copy + Transfer` data, and pass authority as a separately delegated argument",
                 )?;
             }
         }

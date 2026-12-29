@@ -232,7 +232,7 @@ fn transfer_callbacks(
             }
             let callback = value ?? continue
             if let Some(unsafe_value) = unsafe_callback(c, solved, callback, &meter) {
-                let direct = unsafe_value == callback
+                let direct = unsafe_value == view.unwrapped(c.s, callback)
                 let message = if direct {
                     "this callback has no proof that it can cross into a task"
                 } else {
@@ -241,7 +241,7 @@ fn transfer_callbacks(
                 let help = if direct {
                     "pass a closure that captures only transferable data, or forward a `transfer fn` parameter"
                 } else {
-                    "pass the capability through `delegate(...)` as a separate argument to the task"
+                    "capture only `Copy + Transfer` data, and pass authority as a separately delegated argument"
                 }
                 diagnostics.push(
                     report.with_fix(
@@ -311,7 +311,8 @@ fn unsafe_callback(
         match resolved {
             FunctionRef(_) | BuiltinRef(_) => {}
             LocalSlot(_) | CaptureIndex(_) => {
-                let place = storage.root(c.body, c.frames, row, resolved) ?? return Some(node)
+                let place =
+                    storage.root(c.body, c.frames, row, resolved) ?? return Some(node)
                 if proved_callback(c, place) {
                     continue
                 }
