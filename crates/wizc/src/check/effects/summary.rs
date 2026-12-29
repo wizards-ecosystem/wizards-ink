@@ -503,8 +503,9 @@ impl FnEffects {
             }
         }
         if !authority_only {
-            meter.work(1)?;
-            if !self.evidence.is_empty()
+            meter.work(2)?;
+            if !self.origins.is_empty()
+                || !self.evidence.is_empty()
                 || self
                     .facets
                     .iter()
