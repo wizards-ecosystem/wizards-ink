@@ -31,8 +31,8 @@ use wizexec::compiled::{
         wizzy_stack_exhausted, wizzy_suppress, wizzy_trace, wizzy_trap, wizzy_unwrap_failed,
     },
     stores::{
-        wizzy_retire_key, wizzy_store_advance, wizzy_store_at, wizzy_store_erase, wizzy_store_new,
-        wizzy_store_probe, wizzy_store_reserve,
+        wizzy_store_advance, wizzy_store_at, wizzy_store_erase, wizzy_store_new, wizzy_store_probe,
+        wizzy_store_reserve,
     },
     tasks::{wizzy_cancel, wizzy_join, wizzy_scope, wizzy_spawn},
     text::{
@@ -127,7 +127,6 @@ runtime! {
     store_probe: wizzy_store_probe(I64, I64, I64, I32, I32) -> I64;
     store_at: wizzy_store_at(I64, I64, I64, I32) -> I64;
     store_advance: wizzy_store_advance(I64, I64) -> I64;
-    retire_key: wizzy_retire_key(I64, I64, I64, I32) -> I32;
     store_erase: wizzy_store_erase(I64, I64, I64);
     column: wizzy_column(I64, I32, I64, I32) -> I64;
     set_combine: wizzy_set_combine(I64, I64, I64, I32) -> I64;

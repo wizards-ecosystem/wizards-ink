@@ -135,8 +135,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                     Walk::Replace if last => Probe::Put,
                     Walk::Take | Walk::Replace => Probe::Mutate,
                 };
-                target =
-                    self.map_target(target, key, probe, (exclusive && last).then_some(place))?;
+                target = self.map_target(target, key, probe)?;
                 continue;
             }
             let values = self.load_target(target)?;

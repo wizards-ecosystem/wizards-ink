@@ -9,7 +9,7 @@ use wizexec::compiled::{
     stores::{FAILED, MISSING, Probe},
 };
 use wizir::builtin::Builtin as B;
-use wizir::code::{Mode, Place, Reg, Writeback};
+use wizir::code::{Mode, Reg, Writeback};
 
 impl<M: Module> Emit<'_, '_, '_, M> {
     fn new_store(&mut self, layout: LayoutId, minimum: u32) -> Value {
@@ -122,7 +122,6 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         target: Target,
         key: Reg,
         mode: Probe,
-        selected: Option<Place>,
     ) -> Result<Target, String> {
         let initial = self.load_target(target)?[0];
         let exclusive = matches!(mode, Probe::Put | Probe::Mutate);
@@ -132,9 +131,6 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             self.trap_if(missing, abi::TrapKind::InvalidVariant);
         }
         let row = self.store_row(store, index);
-        if let Some(place) = selected {
-            self.remember_index(place, target.location, store, index);
-        }
         if exclusive {
             self.install_key(target.layout, row, key)?;
         }
