@@ -727,17 +727,18 @@ fn pinned(l: inout Lowering, written: wirm.Place, node: NodeId, ty: TypeId) -> B
     }
     let held = match written.root {
         Captured(_) => true
-        Local(reg) =>
+        Local(reg) => {
+            let owner = lower_cleanup.owner_of(l, reg.index)
             l.b.cells.contains(reg.index)
                 || l
                     .b
                     .bindings
                     .any(
                         fn(binding) {
-                            binding.slot == reg.index && binding.held
-                                && !binding.temporary
+                            binding.slot == owner && binding.held && !binding.temporary
                         },
                     )
+        }
     }
     held
         && holds.release(l.world, l.held, lower.closed(&l, ty)) != holds.Release.Unordered

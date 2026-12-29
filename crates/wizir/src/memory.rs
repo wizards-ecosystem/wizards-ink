@@ -468,8 +468,9 @@ pub fn strengthen_inout_seating(
             };
             let held = match root {
                 Root::Local(reg) => {
+                    let owner = shadow_in(&body.shadows, reg).unwrap_or(reg);
                     body.cells.contains(&reg)
-                        || (!classes[reg as usize].is_linear() && plan_held.before(pc, reg))
+                        || (!classes[reg as usize].is_linear() && plan_held.before(pc, owner))
                 }
                 Root::Capture(_) => true,
             };
