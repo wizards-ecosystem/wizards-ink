@@ -34,7 +34,7 @@ pub fn launch(caps: Caps, named: String?, command: String, words: tool_args.Invo
             let accepted = match command_spec(command) {
                 Some(found) => found
                 None => {
-                    tool_args.unknown("wzi <COMMAND>", command)
+                    tool_args.unknown("wzi <COMMAND>", command, words)
                     return
                 }
             }

@@ -44,7 +44,7 @@ pub fn subcommand(
         Arguments(args) => (args, false)
         Help(path) => (path, true)
     }
-    if words.len() == 0 && !describing {
+    if !describing && (words.len() == 0 || words == ["--"]) {
         io.eprint(help)
         exit(2)
     }
@@ -77,10 +77,22 @@ pub fn subcommand(
     Some((command, child))
 }
 
-pub fn unknown(usage: String, name: String) uses io, proc {
-    io.eprint(
-        "error: unrecognized subcommand '{diagnostics.visible(name)}'\n\nUsage: {usage}\n\nFor more information, try '--help'.\n",
-    )
+fn unexpected_option(word: String) -> String {
+    let name = if word.starts_with("--") {
+        word.split("=")[0]
+    } else {
+        word.chars()[0..2].join("")
+    }
+    diagnostics.visible(name)
+}
+
+pub fn unknown(usage: String, name: String, invocation: Invocation) uses io, proc {
+    let why = match invocation {
+        Arguments(_) if name.starts_with("-") && name != "-" =>
+            "unexpected argument '{unexpected_option(name)}' found"
+        _ => "unrecognized subcommand '{diagnostics.visible(name)}'"
+    }
+    io.eprint("error: {why}\n\nUsage: {usage}\n\nFor more information, try '--help'.\n")
     exit(2)
 }
 
@@ -130,7 +142,7 @@ pub fn parse_with(
         Arguments(words) => words
         Help(path) => {
             if let Some(extra) = path.get(0) {
-                unknown("wzi {accepted.command} {accepted.usage}", extra)
+                unknown("wzi {accepted.command} {accepted.usage}", extra, invocation)
             }
             io.write(accepted.help)
             io.flush()
@@ -149,12 +161,7 @@ pub fn parse_with(
         let word = words[at]
         at += 1
         if literal || word == "-" || !word.starts_with("-") {
-            let full = match accepted.tail {
-                End => positionals.len() == accepted.required.len()
-                One(_) => positionals.len() == accepted.required.len() + 1
-                Many => false
-            }
-            if full {
+            if !takes_positional(accepted, positionals.len()) {
                 refuse(
                     accepted,
                     "unexpected argument '{diagnostics.visible(word)}' found\n",
@@ -199,7 +206,7 @@ pub fn parse_with(
                     words[at - 1]
                 }
                 None if at < words.len() && !known_option(accepted, words[at]) => {
-                    unexpected(accepted, words[at])
+                    unexpected(accepted, words[at], positionals.len())
                     return None
                 }
                 None => ""
@@ -258,7 +265,7 @@ pub fn parse_with(
             flags.add(name)
             given.push(name)
         } else {
-            unexpected(accepted, word)
+            unexpected(accepted, word, positionals.len())
         }
     }
     for name in given {
@@ -404,8 +411,16 @@ fn closest_option(accepted: Spec, word: String) -> String? {
     best
 }
 
-fn unexpected(accepted: Spec, word: String) uses io, proc {
-    let shown = diagnostics.visible(word)
+fn takes_positional(accepted: Spec, count: Int) -> Bool {
+    match accepted.tail {
+        End => count < accepted.required.len()
+        One(_) => count <= accepted.required.len()
+        Many => true
+    }
+}
+
+fn unexpected(accepted: Spec, word: String, count: Int) uses io, proc {
+    let shown = unexpected_option(word)
     let why = "unexpected argument '{shown}' found"
     if let Some(name) = closest_option(accepted, word) {
         let option = shown_name(accepted, name)
@@ -415,6 +430,9 @@ fn unexpected(accepted: Spec, word: String) uses io, proc {
             accepted.usage.replace("[OPTIONS]", option)
         }
         refuse(accepted, "{why}\n\n  tip: a similar argument exists: '{name}'\n", usage)
+    }
+    if !takes_positional(accepted, count) {
+        refuse(accepted, "{why}\n", accepted.usage)
     }
     refuse(
         accepted,

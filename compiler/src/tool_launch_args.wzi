@@ -39,7 +39,7 @@ pub fn parse(command: String, words: tool_args.Invocation) -> (Action, Parsed)?
             Some((action, parsed))
         }
         _ => {
-            tool_args.unknown("wzi <COMMAND>", command)
+            tool_args.unknown("wzi <COMMAND>", command, words)
             None
         }
     }

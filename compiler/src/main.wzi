@@ -58,7 +58,7 @@ fn main(caps: Caps) uses env, fs, io, proc, process, random, secrets, time {
         }
         "internal" => match words {
             Arguments(args) => internal.run(caps, named, args)
-            Help(_) => tool_args.unknown("wzi <COMMAND>", command)
+            Help(_) => tool_args.unknown("wzi <COMMAND>", command, words)
         }
         "check" => tool_check.run(caps, named, words)
         "run" | "test" | "build" => tool_launch.run(caps, named, command, words)

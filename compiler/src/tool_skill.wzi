@@ -73,7 +73,7 @@ pub fn run(caps: Caps, named: String?, words: tool_args.Invocation)
     match command {
         "show" => show(caps, named, arguments)
         "install" => install(caps, named, arguments)
-        _ => tool_args.unknown("wzi skill <COMMAND>", command)
+        _ => tool_args.unknown("wzi skill <COMMAND>", command, arguments)
     }
 }
 
