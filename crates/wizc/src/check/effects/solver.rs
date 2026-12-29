@@ -933,7 +933,8 @@ fn settle_test(
             erased: _,
         } = walk_test(inputs, tables, analysis, index, slots, false, progress)?;
         replace_summary(budget, &mut analysis.tests[index], effects)?;
-        retire::finish(budget, sources, Ok(()))?;
+        let old = std::mem::replace(&mut analysis.test_sources[index], sources);
+        retire::finish(budget, old, Ok(()))?;
         slots = next_slots;
         discard_walk(budget, calls, diagnostics)?;
         if !slots_grew {
