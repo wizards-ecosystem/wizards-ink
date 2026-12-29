@@ -549,7 +549,9 @@ fn fields(unit: Unit, node: NodeId, id: Int, found: inout List<Occurrence>) {
         let payload = view.children_of(unit.syntax, variant, NodeKind.FieldDef)
         for field in 0..payload.len() {
             let label = view.first_word(unit.syntax, payload[field]) ?? continue
-            mark(unit, &found, Field(id, index, field), label, true, Plain, Snake)
+            if def.variants[index].labels.get(field) == Some(label.text) {
+                mark(unit, &found, Field(id, index, field), label, true, Plain, Snake)
+            }
         }
         index += 1
     }
