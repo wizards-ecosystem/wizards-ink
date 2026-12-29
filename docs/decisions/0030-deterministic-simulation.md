@@ -107,6 +107,15 @@ a milestone.
   coverage measured over abstract states derived from effect signatures — are ordinary
   ring libraries over this base, not part of it.
 
+## Bounded exploration
+
+Amended 2026-12-29 under ADR-0256. PCT applies to the finite choice horizon estimated
+by the FIFO run, then FIFO continues execution. Ordinary seeded simulation uses
+10,001 priority choices before FIFO continuation. The probabilistic exploration
+bound applies to the PCT prefix. It does not claim coverage of arbitrary executions
+after that prefix. This keeps a runnable canceller from being starved forever by a
+yielding task. Recorded decisions include the FIFO continuation and replay exactly.
+
 ## Revisit if
 
 The simulator requirement blocks a capability that is clearly worth having and genuinely

@@ -415,7 +415,7 @@ pub enum ScheduleStrategy {
     Fifo,
     Seeded,
     /// PCT (Burckhardt et al., ASPLOS 2010) from its own seed: `depth - 1` priority change points among decisions
-    /// 1 through `steps`, leaving the run's other randomness to the driver's seed.
+    /// 1 through `steps`, then FIFO. Other randomness uses the driver's seed.
     Pct {
         seed: u64,
         depth: u32,
@@ -1384,6 +1384,9 @@ impl SimulationDriver {
     }
 
     fn pct_index(&mut self, runnable: &[usize], event: u64, depth: u32, steps: u64) -> usize {
+        if event > steps {
+            return 0;
+        }
         if !self.pct_planned {
             self.pct_planned = true;
             for _ in 1..depth {
@@ -2236,6 +2239,44 @@ fn next_random(state: &mut u64) -> u64 {
 #[cfg(test)]
 mod recording_tests {
     use super::{HostPath, ProductionDriver, RuntimeDriver, SimulationDriver};
+
+    #[test]
+    fn seeded_and_pct_return_to_fifo_after_their_horizons_and_replay() {
+        for strategy in [
+            super::ScheduleStrategy::Seeded,
+            super::ScheduleStrategy::Pct {
+                seed: 7,
+                depth: 3,
+                steps: 4,
+            },
+        ] {
+            let horizon = match strategy {
+                super::ScheduleStrategy::Pct { steps, .. } => steps,
+                _ => 10_000,
+            };
+            let mut driver = SimulationDriver::new(7);
+            driver.strategy = strategy;
+            let mut twin = SimulationDriver::new(7);
+            twin.strategy = driver.strategy.clone();
+            for event in 0..horizon + 5 {
+                let mut runnable = [3, 7, 11];
+                runnable.rotate_left(event as usize % 3);
+                let choice = driver.choose_task(&runnable, event);
+                assert_eq!(choice, twin.choose_task(&runnable, event));
+                if event > horizon {
+                    assert_eq!(choice, 0, "event {event}, horizon {horizon}");
+                }
+            }
+            let mut replay = SimulationDriver::replay(driver.recording());
+            for event in 0..horizon + 5 {
+                let mut runnable = [3, 7, 11];
+                runnable.rotate_left(event as usize % 3);
+                replay.choose_task(&runnable, event);
+            }
+            assert_eq!(driver.decisions, replay.decisions);
+            assert!(replay.divergence.is_none());
+        }
+    }
 
     #[test]
     fn production_writes_replay_without_touching_the_host() {

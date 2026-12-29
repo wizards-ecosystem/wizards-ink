@@ -704,7 +704,10 @@ and cleanup. An existing file, link, or directory and a concurrent newcomer are 
 
 `wzi test --schedules N` admits the selected test blocks under the command's authority
 grant, then runs each against a simulated host. Each seed beginning with `--seed` runs
-a FIFO baseline to establish its horizon, then one depth-three PCT sample.
+a FIFO baseline to establish its horizon, then one depth-three PCT sample. After the
+horizon, FIFO continues the run so an indefinitely yielding task cannot prevent a runnable
+canceller from making progress. Ordinary seeded simulation uses a 10,001-choice horizon
+followed by the same FIFO continuation.
 Each PCT run replays its recorded decisions and effects. Assertions, runtime failures
 and replay divergence fail the command. Human output names the strategy and seed for
 each run; JSON results give both as fields. `--simulation FILE` supplies the same JSON

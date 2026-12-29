@@ -344,11 +344,14 @@ multicore is a decision for M6's design
 ([ADR-0182](../decisions/0182-scope-deterministic-leaves-the-language.md)). Replay and
 seeded schedule testing ([ADR-0030](../decisions/0030-deterministic-simulation.md),
 [ADR-0083](../decisions/0083-one-runtime-driver.md)) need no such promise: they fix or
-explore the order from outside the program.
+explore the order from outside the program. Ordinary seeded simulation uses a
+10,001-choice priority horizon and FIFO afterward, giving runnable tasks progress
+even when a higher-priority task keeps yielding.
 
 `wzi test --schedules N --seed S` runs each selected test in a simulated world under N
 seeded PCT schedules, beginning at seed S. A FIFO run at each seed sets that sample's
-choice horizon, and every sampled run is replayed with its decisions and effect trace. Each
+choice horizon. PCT controls choices through that horizon and FIFO continues afterward. Every
+sampled run is replayed with its decisions and effect trace. Each
 assertion is judged under its own schedule. A failure names its seed, so the same
 command with `--schedules 1 --seed S` repeats that sampled schedule. `--simulation FILE`
 loads the initial host world for these runs ([ADR-0256](../decisions/0256-test-samples-simulated-schedules.md)).
