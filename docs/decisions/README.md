@@ -273,6 +273,7 @@ decision instead.
 | [0260](0260-direct-host-observations-replay-at-their-effect-index.md) | File existence, terminal status and clock readings replay as typed observations |
 | [0261](0261-replaying-a-recording-preserves-its-observed-inputs.md) | A replay retains consumed inputs, including ordinary random draws |
 | [0262](0262-http-exchanges-bound-framing-and-keep-request-headers-on-one-hop.md) | HTTP exchanges bound framing and keep request headers on one hop |
+| [0263](0263-command-arguments-replay-at-their-observed-positions.md) | A command recording retains arguments only after a read |
 
 ## Researched and not taken
 
