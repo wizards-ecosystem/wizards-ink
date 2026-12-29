@@ -402,7 +402,8 @@ pub fn inside_resource(l: inout Lowering, node: NodeId) -> Bool {
     for step in steps {
         let base = lower.first_child(l, step) ?? continue
         let ty = lower.type_of(l, base) ?? continue
-        if let Nominal(def, _) = types.kind(l.world.types, lower.closed(&l, ty)) {
+        let instance = lower.closed(&l, ty)
+        if let Nominal(def, _) = types.kind(l.world.types, instance) {
             if l.world.defs[def].kind == ResourceDef {
                 return true
             }
@@ -514,7 +515,8 @@ fn assign(l: inout Lowering, node: NodeId) -> Value? {
         _ => None
     }
     if let Some(slot) = whole {
-        if copyable(&l, ty) && !reaches(l, value, slot) && !shadowed(l, slot) {
+        if !lower_cleanup.needs_release(&l, ty) && !reaches(l, value, slot)
+            && !shadowed(l, slot) {
             let _ = lower.expr(&l, value, Into(Register(index: slot))) ?? return None
             l.b.free_to(mark)
             return Some(Unwanted)

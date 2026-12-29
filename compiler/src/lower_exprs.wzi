@@ -368,7 +368,8 @@ fn referred(l: inout Lowering, node: NodeId, index: Int) -> wirm.FunctionId? {
         return Some(lower.function_id(&l, index, []))
     }
     let ty = lower.type_of(l, node) ?? return lower.stop(&l, "an untyped function value")
-    let (params, result) = match types.kind(l.world.types, lower.closed(&l, ty)) {
+    let instance = lower.closed(&l, ty)
+    let (params, result) = match types.kind(l.world.types, instance) {
         Callable(parts, result, _) => (types.items(l.world.types, parts), result)
         _ => return lower.stop(&l, "a function value of no function type")
     }

@@ -50,6 +50,7 @@ pub struct Loop {
     top: Label
     next: Label
     exit: Label
+    after_iterable: Label?
     latch: Latch
     base: Int
 }
@@ -182,7 +183,12 @@ fn while_loop(l: inout Lowering, node: NodeId, want: Want) -> Value? {
     let depth = if binds { l.scopes.len() - 1 } else { l.scopes.len() }
     let next = l.b.label()
     let walked =
-        passes(&l, body, Loop(depth, top, next, exit, latch: Again, base)) ?? return None
+        passes(
+            &l,
+            body,
+            Loop(depth, top, next, exit, after_iterable: None, latch: Again, base),
+        )
+            ?? return None
     if binds {
         lower_cleanup.close(&l, node)
     }
@@ -202,7 +208,15 @@ fn infinite_loop(l: inout Lowering, node: NodeId, want: Want) -> Value? {
     let next = l.b.label()
     let exit = l.b.label()
     let depth = l.scopes.len()
-    let found = Loop(depth, top, next, exit, latch: Again, base: l.b.mark())
+    let found = Loop(
+        depth,
+        top,
+        next,
+        exit,
+        after_iterable: None,
+        latch: Again,
+        base: l.b.mark(),
+    )
     let walked = passes(&l, body, found) ?? return None
     pass(&l, walked, at)
     l.b.bind(walked.exit)
@@ -260,10 +274,20 @@ fn statement(l: inout Lowering, want: Want, at: wirm.Span) -> Value? {
 fn leave_loop(l: inout Lowering, node: NodeId, want: Want, breaks: Bool) -> Value? {
     let found =
         l.loops.last() ?? return lower.stop(&l, "`break` or `continue` outside a loop")
-    lower_cleanup.unwind_to(&l, found.depth, node)
+    let depth = if breaks && found.after_iterable.is_some() {
+        found.depth - 1
+    } else {
+        found.depth
+    }
+    lower_cleanup.unwind_to(&l, depth, node)
     let at = lower.span(l, node)
     if l.b.reachable() {
-        let _ = l.b.jump(if breaks { found.exit } else { found.next }, at)
+        let _ = l
+            .b
+            .jump(
+                if breaks { found.after_iterable ?? found.exit } else { found.next },
+                at,
+            )
     }
     let dst = lower.target(&l, want)
     lower.delivered(want, dst)
@@ -285,7 +309,8 @@ fn for_loop(l: inout Lowering, node: NodeId, want: Want) -> Value? {
     let iterable_type =
         lower.type_of(l, iterable) ?? return lower.stop(&l, "an untyped iterable")
     let at = lower.span(l, node)
-    if types.kind(l.world.types, lower.closed(&l, iterable_type)) == Never {
+    let instance = lower.closed(&l, iterable_type)
+    if types.kind(l.world.types, instance) == Never {
         let _ = lower.expr(&l, iterable, ForEffect) ?? return None
         return statement(&l, want, at)
     }
@@ -304,6 +329,9 @@ fn for_loop(l: inout Lowering, node: NodeId, want: Want) -> Value? {
     let owner = lower_cleanup.owner_of(l, slot)
     let held = l.scopes.last().map(fn(leaving) { leaving.bound.contains(owner) }) ?? false
     lower_cleanup.close(&l, node)
+    if let Some(after) = done.after_iterable {
+        l.b.bind(after)
+    }
     if slot >= 0 && !held {
         let _ = l.b.release(Register(index: slot), at)
     }
@@ -500,7 +528,8 @@ fn head_for(
         }
         l.b.free_to(mark)
     }
-    Some(Loop(depth, top, next: l.b.label(), exit, latch, base))
+    let after_iterable = Some(l.b.label())
+    Some(Loop(depth, top, next: l.b.label(), exit, after_iterable, latch, base))
 }
 
 /// What a `for` walks, from the iterable as written and its type.

@@ -740,8 +740,7 @@ fn pinned(l: inout Lowering, written: wirm.Place, node: NodeId, ty: TypeId) -> B
                     )
         }
     }
-    held
-        && holds.release(l.world, l.held, lower.closed(&l, ty)) != holds.Release.Unordered
+    held && lower.release_of(&l, ty) != holds.Release.Unordered
 }
 
 /// A linear default lent to a read parameter stays in its caller until the call returns.

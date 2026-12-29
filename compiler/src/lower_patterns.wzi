@@ -335,7 +335,7 @@ fn match_arm(
         body = sibling
     }
     let _ = lower.expr(&l, body, lower.into(dst)) ?? return None
-    lower_cleanup.close(&l, arm)
+    lower_cleanup.close(&l, arm, Some(body))
     Some(next)
 }
 
@@ -1091,7 +1091,8 @@ fn reserve(l: inout Lowering, pos: inout DiscardPosition, class: Ownership) {
 /// The type arguments of the value a nominal pattern matches.
 fn arguments(l: inout Lowering, node: NodeId) -> List<TypeId>? {
     let ty = lower.type_of(l, node) ?? return lower.stop(&l, "an untyped pattern")
-    match types.kind(l.world.types, lower.closed(&l, ty)) {
+    let instance = lower.closed(&l, ty)
+    match types.kind(l.world.types, instance) {
         Nominal(_, run) => Some(types.items(l.world.types, run))
         _ => lower.stop(&l, "a nominal pattern over another type")
     }

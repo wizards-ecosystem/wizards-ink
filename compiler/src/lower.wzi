@@ -592,7 +592,7 @@ fn shadow_slots(l: inout Lowering) {
         if class(&l, ty) != Counted {
             continue
         }
-        let closed = holds.release(l.world, l.held, closed(&l, ty))
+        let closed = release_of(&l, ty)
         if closed == holds.Release.Tested
             || (
                 closed == holds.Release.Lexical
@@ -727,7 +727,7 @@ fn frame(l: inout Lowering, root: NodeId, passing: List<Passing>) {
     }
     let result = l.b.temp()
     let _ = expr(&l, block, Into(result)) ?? return
-    lower_cleanup.close(&l, root)
+    lower_cleanup.close(&l, root, Some(block))
     if l.b.reachable() {
         let _ = l.b.ret(result, at)
     }
@@ -950,7 +950,7 @@ pub fn writes(l: inout Lowering, pc: Int, ty: TypeId) {
     let written = shape(&l, ty)
     l.b.narrow(pc, written)
     if found == Counted {
-        let release = holds.release(l.world, l.held, closed(&l, ty))
+        let release = release_of(&l, ty)
         if release != holds.Release.Unordered {
             record_temporary(&l.b, pc, release)
         }
@@ -996,6 +996,11 @@ pub fn lends(l: inout Lowering, pc: Int, ty: TypeId) {
 /// A type of the body under the instance's substitution.
 pub fn closed(l: inout Lowering, ty: TypeId) -> TypeId {
     if l.subst.len() == 0 { ty } else { types.instantiate(&l.world.types, ty, l.subst) }
+}
+
+pub fn release_of(l: inout Lowering, ty: TypeId) -> holds.Release {
+    let instance = closed(&l, ty)
+    holds.release(l.world, l.held, instance)
 }
 
 /// The representation a value of a type of the body has in this instance (ADR-0228).

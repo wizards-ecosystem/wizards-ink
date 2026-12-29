@@ -45,9 +45,7 @@ pub fn pending(l: inout Lowering, node: NodeId) -> Bool {
 pub fn needs_release(l: inout Lowering, ty: TypeId) -> Bool {
     match lower.class(&l, ty) {
         Linear | Resource => true
-        Counted =>
-            holds.release(l.world, l.held, lower.closed(&l, ty))
-                != holds.Release.Unordered
+        Counted => lower.release_of(&l, ty) != holds.Release.Unordered
         Plain => false
     }
 }
@@ -165,12 +163,12 @@ pub fn discard(l: inout Lowering, reg: Register, ty: TypeId, node: NodeId) {
 
 /// Leaves the innermost scope, `node`'s, at its end: what it holds released, then its tasks
 /// joined.
-pub fn close(l: inout Lowering, node: NodeId) {
+pub fn close(l: inout Lowering, node: NodeId, site: NodeId? = None) {
     let leaving = l.scopes.pop() ?? panic("`{l.b.name}` closes a scope it never opened")
     if leaving.node != node {
         panic("`{l.b.name}` closes its scopes out of order")
     }
-    let at = lower.span(l, node)
+    let at = lower.span(l, site ?? node)
     release(&l, leaving.bound.reversed(), at)
     if leaving.tasks {
         let _ = l.b.bare("ScopeExit", at)
