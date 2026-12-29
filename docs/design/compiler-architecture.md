@@ -1584,11 +1584,13 @@ Without `--against` it rebuilds `HEAD` and records the digests for another host 
 
 #### Replaying on a clean machine
 
-Run the [seed replay workflow](../../.github/workflows/seed-replay.yml) on the tag. It
-starts a fresh GitHub-hosted runner, collects the archives from the tag's checkout,
-replays them and uploads `replay.json` with the address of the run. It runs only while
-the repository is public. Download the file from that run and give it with the parts of the
-night at the same commit. The file is not authenticated, so the command cannot tell an edited one.
+Run the [seed replay workflow](../../.github/workflows/seed-replay.yml) on the candidate
+revision, or name a tag to rebuild. A fresh GitHub-hosted runner collects the archives, then
+rebuilds from them as an unprivileged user in a new Linux network namespace with no external
+interface. The public repository's `seed-replay` artifact keeps the complete `inputs/` directory
+and `rebuilt/replay.json` with the address of the run. Download that receipt from the workflow
+and give it with the parts of the night at the same commit. The receipt is not authenticated,
+so the command cannot tell an edited one.
 
 ```sh
 python3 scripts/verify.py fixed-point ../parts --revision <full commit SHA> --replay ../replay.json

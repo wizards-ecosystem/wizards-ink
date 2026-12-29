@@ -355,8 +355,10 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--manifest", type=Path, required=True, help="seed inputs manifest")
     parser.add_argument("--manifest-sha256", required=True, help="independently retained SHA-256 of --manifest")
-    parser.add_argument("--against", type=Path, required=True, help="reference bootstrap manifest")
-    parser.add_argument("--against-sha256", required=True, help="independently retained SHA-256 of --against")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--against", type=Path, help="reference bootstrap manifest")
+    mode.add_argument("--record-only", action="store_true", help="retain a clean host's result for comparison elsewhere")
+    parser.add_argument("--against-sha256", help="independently retained SHA-256 of --against")
     parser.add_argument("--hop", nargs=4, action="append", default=[],
                         metavar=("INPUTS", "INPUTS_SHA256", "REFERENCE", "REFERENCE_SHA256"),
                         help="rebuild a successor using independently retained input and reference hashes")
@@ -364,11 +366,16 @@ def main() -> int:
                         help="record a new successor using its independently retained input hash")
     parser.add_argument("--out", type=Path, required=True, help="new replay directory")
     args = parser.parse_args()
+    if (args.against is None) != (args.against_sha256 is None):
+        parser.error("--against and --against-sha256 must be given together")
+    if args.record_only and (args.hop or args.record_hop):
+        parser.error("a hop needs --against and --against-sha256")
+    reference = PinnedManifest(args.against, args.against_sha256) if args.against else None
     hops = [(PinnedManifest(Path(path), pin), PinnedManifest(Path(ref), ref_pin))
             for path, pin, ref, ref_pin in args.hop]
     record = PinnedManifest(Path(args.record_hop[0]), args.record_hop[1]) if args.record_hop else None
     try:
-        replay(args.manifest, args.out, PinnedManifest(args.against, args.against_sha256),
+        replay(args.manifest, args.out, reference,
                manifest_sha256=args.manifest_sha256, hops=hops, record=record)
     except (OSError, ValueError, KeyError, tarfile.TarError, subprocess.CalledProcessError) as error:
         print(f"seed replay failed: {error}", file=sys.stderr)
