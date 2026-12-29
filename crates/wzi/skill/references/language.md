@@ -20,8 +20,8 @@ Sections, by the line of this file each starts on:
 - 1262: Tests
 - 1303: Modules and packages
 - 1364: The standard library
-- 1554: The command line
-- 1570: Habits from other languages
+- 1555: The command line
+- 1571: Habits from other languages
 
 # Writing Wizzy
 
@@ -202,7 +202,7 @@ another `inout` parameter. In dot form the receiver needs no `&`: `xs.push(7)` i
 ```wzi title="examples/v0.1/inout.wzi"
 // inout: a function that mutates its caller's variable: explicit at both ends.
 
-fn sort(list: inout List<Int>) {
+fn insertion_sort(list: inout List<Int>) {
     // Insertion sort, in place
     var i = 1
     while i < list.len() {
@@ -224,7 +224,7 @@ fn add_bonus(score: inout Int, bonus: Int) {
 fn main() uses io {
     var scores = [42, 7, 99, 13, 58]
 
-    sort(&scores) // the & says: this call mutates scores
+    insertion_sort(&scores) // the & says: this call mutates scores
     print("sorted: {scores}")
 
     var total = 90
@@ -234,7 +234,7 @@ fn main() uses io {
 
 test "sort works in place" {
     var xs = [3, 1, 2]
-    sort(&xs)
+    insertion_sort(&xs)
     assert xs == [1, 2, 3]
 }
 ```
@@ -1503,9 +1503,9 @@ fn readme(root: Caps) -> http.Response uses fs.read {
     }
 }
 
-fn upstream(root: Caps) -> http.Response uses net.connect {
+fn upstream(root: Caps, port: Int) -> http.Response uses net.connect {
     match net.host(root, "127.0.0.1") {
-        Ok(host) => match http.endpoint("http", host, 8080, "/") {
+        Ok(host) => match http.endpoint("http", host, port, "/") {
             Ok(endpoint) => match http.get(endpoint, "/health") {
                 Ok(body) => http.ok("upstream: {body}")
                 Err(error) => http.respond(502, "upstream: {http.message(error)}")
@@ -1516,14 +1516,14 @@ fn upstream(root: Caps) -> http.Response uses net.connect {
     }
 }
 
-fn route(req: http.Request, session: Session, root: Caps) -> http.Response
+fn route(req: http.Request, session: Session, root: Caps, port: Int) -> http.Response
     uses fs.read, net.connect
 {
     match req.path() {
         "/greet" => greet(req)
         "/health" => health(req)
         "/readme" => readme(root)
-        "/upstream" => upstream(root)
+        "/upstream" => upstream(root, port)
         "/preview" => preview(req, session)
         _ => http.not_found()
     }
@@ -1539,9 +1539,10 @@ fn main(caps: Caps) uses fs.read, io, net, secrets {
     }
     let host = net.host(caps, "127.0.0.1").unwrap()
     let listener = net.listen(host, 8080).unwrap()
-    print("listening on :{net.local_port(listener)}")
+    let port = net.local_port(listener)
+    print("listening on :{port}")
     print("preview token {secrets.expose(session.token).unwrap()}")
-    http.serve(caps, listener, fn(req, root) { route(req, session, root) })
+    http.serve(caps, listener, fn(req, root) { route(req, session, root, port) })
 }
 ```
 
@@ -1558,7 +1559,7 @@ Started with the command in its header, it prints `listening on :8080` and the p
 | `wzi new <name>` | Make a project directory with `wzi.toml`, `src/`, `tests/` and agent instructions |
 | `wzi run [file] [-- args]` | Run `main`. `--allow <effect>` (such as `fs.read`, `fs`, `fs.read:/tmp`, `net.connect:host:443`) and `--deny-all` grant less than the program declares, and the launch is refused before `main` if that is not enough; a native binding `main` reaches runs under them only with `--allow native:<module>.<binding>`, and only such a binding's library is loaded; `--seed <n>` fixes `std.random` |
 | `wzi check [file]` | Parse, resolve and type-check; `--deny-warnings` fails on warnings, `--format json` gives data |
-| `wzi test [file]` | Run the test blocks; `--filter <text>`, `--json`, and `run`'s authority flags |
+| `wzi test [file]` | Run the test blocks; `--filter <text>`, `--json`, `--schedules N`, and `run`'s authority flags |
 | `wzi fmt [path]` | Rewrite files in place into the canonical style; `--check` prints the diff instead |
 | `wzi fix [file]` | Apply the compiler's machine fixes, above all `uses` clauses, to the root package; `--check` only reports; `--to <level>` migrates the root package to the next language level |
 | `wzi capabilities [file]` | Report the authority of running the program, calling its public API and running its tests |

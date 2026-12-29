@@ -2,6 +2,11 @@
 {"name": "help for a launch command", "args": ["help", "run"]},
 {"name": "help never runs an extra launch argument", "args": ["help", "run", "sample.wzi"], "tree": true},
 {
+  "name": "a simulated schedule passes its seed through the test launcher",
+  "args": ["test", "{dir}/sample.wzi", "--deny-all", "--json", "--schedules", "1", "--seed", "17", "--simulation", "{dir}/world.json"],
+  "files": {"sample.wzi": "test \"hello\" { assert 1 + 1 == 2 }\n", "world.json": "{}\n"}
+},
+{
   "name": "a verified simulation image reaches test selection",
   "args": ["test", "{dir}/sample.wzi", "--offline", "--json", "--fault-matrix", "--simulation", "{dir}/world.json", "--filter", "absent"],
   "files": {"sample.wzi": "test \"hello\" { assert 1 + 1 == 2 }\n\ntest \"hello\" {}\n", "world.json": "{\"args\":[\"hello\"]}\n"}
@@ -146,6 +151,7 @@
     {"send": {"method": "initialize", "params": {"rootUri": "{uri}", "capabilities": {"workspace": {"workspaceEdit": {"documentChanges": true, "resourceOperations": ["rename"]}}}}, "id": "init", "jsonrpc": "2.0"}},
     {"send": {"method": "initialized", "params": {}, "jsonrpc": "2.0"}},
     {"send": {"method": "textDocument/didOpen", "params": {"textDocument": {"uri": "{uri}/src/main.wzi", "languageId": "wizzy", "version": 9, "text": "/// Revising 🌿\nimport terms\n\nfn main() {\n    let value = terms.answer(ready: 1)\n    let _ = value\n}\n"}}, "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/references", "params": {"textDocument": {"uri": "{uri}/src/main.wzi"}, "position": {"line": 4, "character": 23}, "context": {"includeDeclaration": true}}, "id": "references", "jsonrpc": "2.0"}},
     {"send": {"method": "textDocument/rename", "params": {"textDocument": {"uri": "{uri}/src/main.wzi"}, "position": {"line": 4, "character": 23}, "newName": "fetch"}, "id": "function", "jsonrpc": "2.0"}},
     {"send": {"method": "textDocument/rename", "params": {"textDocument": {"uri": "{uri}/src/main.wzi"}, "position": {"line": 1, "character": 8}, "newName": "items"}, "id": "module", "jsonrpc": "2.0"}},
     {"send": {"method": "shutdown", "params": {}, "id": "shutdown", "jsonrpc": "2.0"}},
@@ -365,7 +371,7 @@
 {
   "name": "the session refuses a declaration that changes a retained value",
   "args": ["repl"],
-  "stdin": "let n = sum([1, 2])\nfn sum(xs: List<Int>) -> String {\n    \"mine\"\n}\nprint(\"after\")\nprint(\"{n}\")\nlet f = fn() { any([1], fn(v) { v > 0 }) }\nfn any(xs: List<Int>, holds: fn(Int) -> Bool) -> Int { 7 }\nf()\nlet g = fn() { max(1, 2) }\nfn max(a: Int, b: Int) -> Int { 9 }\ng()\nfn twice() -> Int { min(4, 5) * 2 }\nlet h = fn() { twice() }\nfn min(a: Int, b: Int) -> Int { 0 }\nh()\nfn size(n: Int) -> Int { abs(n) }\nlet k = size\nlet kept = [Some((size, 1))]\nfn abs(n: Int) -> Int { 5 }\nk(-3)\nif let Some((run, _)) = kept[0] { print(\"{run(-4)}\") }\n:q\n"
+  "stdin": "let n = sum\nfn sum(xs: List<Int>) -> String {\n    \"mine\"\n}\nprint(\"after\")\nprint(\"{n([1, 2])}\")\nlet f = fn() { any([1], fn(v) { v > 0 }) }\nfn any(xs: List<Int>, holds: fn(Int) -> Bool) -> Int { 7 }\nf()\nlet g = fn() { max(1, 2) }\nfn max(a: Int, b: Int) -> Int { 9 }\ng()\nfn twice() -> Int { min(4, 5) * 2 }\nlet h = fn() { twice() }\nfn min(a: Int, b: Int) -> Int { 0 }\nh()\nfn size(n: Int) -> Int { abs(n) }\nlet k = size\nlet kept = [Some((size, 1))]\nfn abs(n: Int) -> Int { 5 }\nk(-3)\nif let Some((run, _)) = kept[0] { print(\"{run(-4)}\") }\n:q\n"
 },
 {
   "name": "the session accepts a declaration no retained closure calls",

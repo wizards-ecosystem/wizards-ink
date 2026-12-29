@@ -265,6 +265,9 @@ decision instead.
 | [0252](0252-task-records-share-the-guest-memory-budget.md) | Child task records, inherited call traces and scope entries share the guest memory budget |
 | [0253](0253-macos-process-identities-use-their-start-time-and-boot.md) | macOS process identities use a start time and boot token so a runner can check and terminate its live child |
 | [0254](0254-the-object-target-is-independent-of-the-build-host.md) | The object writer enables the target instruction set on every build host |
+| [0256](0256-test-samples-simulated-schedules.md) | `wzi test --schedules N` samples PCT schedules in a simulated world, replays each run and reports its seed |
+| [0257](0257-project-references-use-resolved-occurrences.md) | Find references uses resolved project occurrences and follows imported symbol bindings |
+| [0258](0258-a-program-graph-hash-binds-declarations-and-resolved-targets.md) | A whole-program graph key covers formatted modules, declarations and resolved function targets separately from the declaration hash |
 
 ## Researched and not taken
 

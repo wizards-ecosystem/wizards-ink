@@ -278,12 +278,17 @@ interface: the query answers a structured error naming the side.
 | `diffCertificate` | `wzi diff-certificate BASE FILE` | A bound, never a proof: *this diff cannot perform effects outside {...}, and no public signature changed* (or how many did). The set is the inferred authority of every function that is new or changed: its `def_hash`, the declarations its calls resolve to, or its inferred authority differs, so rebinding an import changes the functions that call through it. A hole or unresolved call in one of them, or a parameter it forwards a call through, leaves the diff without a bound, and the sentence says which. |
 | `versionCheck` | none; `wzi publish` makes the check | `base`, `file`, the `previous` version and the `proposed` one: the diff when the bump is large enough, else the `error[mislabelled-version]` refusal with the changed items, the version required and the certificate sentence. |
 | `defHash` | `wzi def-hash` | The `sha256` of every declaration's canonical formatted text, private ones included, tagged `scheme = "fmt-1"`. |
+| `graphHash` | `wzi query graphHash --file PATH` | One `graph-1` SHA-256 for canonical module source, checked non-host declarations and their resolved function calls and references in the program. |
 
 `def_hash` formats the declaration alone with the one canonical style, so reformatting
 never changes it and any edit to the declaration (a comment inside it included) does. A change of
 canonical form is a new scheme, never a silent change of hash. It serves caching and memoization and is not the
 storage model. A compiler-derived conformance has no text of its own, so its hash is that of the type
 declaration it is derived from.
+
+`graphHash` changes when a callee or another checked declaration changes. Combine it with the
+toolchain identity and external inputs when caching a whole-program test result. It does not
+identify one declaration or promise equivalent behavior for two programs with different inputs.
 
 Items are compared as a resolved model, never as the text they print: a type is a module-qualified
 name with its arguments, an effect a declaring module and a path, a generic parameter its position and bounds,
@@ -694,13 +699,22 @@ random create-new stage is synchronized before a no-clobber link, cleanup verifi
 stage's physical identity, and supported directory metadata is synchronized after install
 and cleanup. An existing file, link, or directory and a concurrent newcomer are never replaced.
 
+## Simulated schedule tests
+
+`wzi test --schedules N` admits the selected test blocks under the command's authority
+grant, then runs each against a simulated host. Each seed beginning with `--seed` runs
+a FIFO baseline to establish its horizon, then one depth-three PCT sample.
+Each PCT run replays its recorded decisions and effects. Assertions, runtime failures
+and replay divergence fail the command. Human output names the strategy and seed for
+each run; JSON results give both as fields. `--simulation FILE` supplies the same JSON
+world as the fault matrix. Coverage and the fault matrix each have their own run and
+report, so they do not combine with `--schedules`.
+
 ## Planned testing features
 
-None of these is a `wzi test` feature yet. In planned order: capability-value mocking (fake
-`time`/`random`/`net`, the tail-resumptive capability values of [effects.md](effects.md)),
-snapshot testing, property testing, deterministic-schedule concurrency tests (the library's
-simulation and replay already record and replay schedules, and `--fault-matrix` is their one
-CLI surface), and fuzzing.
+In planned order: capability-value mocking (fake `time`/`random`/`net`, the
+tail-resumptive capability values of [effects.md](effects.md)), snapshot testing,
+property testing and fuzzing.
 
 ## Design rules for all tooling
 
@@ -831,6 +845,9 @@ the site highlights code blocks with, so the two cannot drift apart.
 Visual Studio Code is the one reference integration until the public preview; other
 editors connect a generic Language Server Protocol client as explained in
 [editor setup](../../site/src/content/docs/guides/editor-setup.md).
+The server resolves find references through the compiler's semantic occurrence graph
+across a loaded project ([ADR-0257](../decisions/0257-project-references-use-resolved-occurrences.md)).
+The request can include declarations; a loose file cannot supply project-wide reverse uses.
 [STATUS.md](../../STATUS.md) owns release and implementation status.
 
 ## Distribution
