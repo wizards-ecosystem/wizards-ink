@@ -805,7 +805,7 @@ fn labeled_parameter(
                 checker.budget,
                 &mut message,
                 &mut capacity,
-                "built-in functions take positional arguments",
+                "this call takes only positional arguments",
             )?;
         }
         checker.error("unknown-label", label.span, &message)?;

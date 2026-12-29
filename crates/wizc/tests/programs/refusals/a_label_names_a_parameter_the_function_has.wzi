@@ -3,7 +3,12 @@ fn area(width: Int, height: Int) -> Int {
     width * height
 }
 
+fn first(value: Int, _: Int) -> Int {
+    value
+}
+
 fn main() uses io {
+    print("{first(1, _: 2)}") //~ ERROR missing-arg ERROR unknown-label
     let scores = [3, 1, 2]
     print("{area(width: 2, height: 3, depth: 4)}") //~ ERROR unknown-label
     print("{scores.get(0, at: 1)}") //~ ERROR unknown-label

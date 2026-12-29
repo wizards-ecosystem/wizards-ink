@@ -6388,7 +6388,7 @@ fn unknown_label(c: inout Checker, slots: List<Slot>, label: view.Word) {
         .filter(fn(slot) { slot.label.is_some() })
         .map(fn(slot) { slot.label ?? "" })
     let message = if named.len() == 0 {
-        "built-in functions take positional arguments"
+        "this call takes only positional arguments"
     } else {
         "no parameter named `{label.text}`. Parameters are: {named.join(", ")}"
     }
@@ -8698,18 +8698,12 @@ fn field_patterns(
             rest = true
             continue
         }
-        var inner = view.children(c.s, argument).get(0) ?? continue
-        while view.kind(c.s, inner) == TuplePat && view.children(c.s, inner).len() == 1 {
-            inner = view.children(c.s, inner)[0]
-        }
-        let words = view.words(c.s, inner)
+        let written = view.children(c.s, argument).get(0) ?? continue
+        let inner = view.bare_pattern(c.s, written)
         let label = if view.has_token(c.s, argument, Colon) {
             view.words(c.s, argument).get(0).map(fn(word) { word.text }) ?? ""
-        } else if view.kind(c.s, inner) == PathPat
-            && view.child(c.s, inner, PatArgList).is_none()
-            && words.len() == 1
-            && words[0].text != "_" {
-            words[0].text
+        } else if let Some(name) = view.pattern_label(c.s, inner) {
+            name
         } else {
             error_at(
                 &c,

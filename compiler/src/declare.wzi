@@ -1245,11 +1245,7 @@ fn lower_param(
         if view.is_pattern(kind) && label.is_none() {
             start = view.start(s, part)
             end = view.end(s, part)
-            let words = view.words(s, part)
-            if kind != ErrorTree && words.len() == 1
-                && view.child(s, part, PatArgList).is_none() {
-                label = Some(words[0].text)
-            }
+            label = view.pattern_label(s, view.bare_pattern(s, part))
         }
     }
     let default = if view.has_token(s, param, TokenKind.Eq) {

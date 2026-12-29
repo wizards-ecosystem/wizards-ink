@@ -140,7 +140,9 @@ pub fn check(
         undecided: false,
     )
     let arms = arms.map(
-        fn(arm) { Arm(..arm, pattern: arm.pattern.map(fn(node) { bare(s, node) })) },
+        fn(arm) {
+            Arm(..arm, pattern: arm.pattern.map(fn(node) { view.bare_pattern(s, node) }))
+        },
     )
     for arm in arms {
         if let Some(pattern) = arm.pattern {
@@ -241,15 +243,6 @@ fn marked(search: inout Search, pattern: NodeId) -> Bool {
         }
     }
     false
-}
-
-/// A pattern has no one-element tuple: a refused `(p)` is `p`.
-fn bare(s: Syntax, pattern: NodeId) -> NodeId {
-    var node = pattern
-    while view.kind(s, node) == TuplePat && view.children(s, node).len() == 1 {
-        node = view.children(s, node)[0]
-    }
-    node
 }
 
 fn literal(s: Syntax, node: NodeId) -> Ctor? {
@@ -363,7 +356,7 @@ fn normalize(search: inout Search, world: World, pattern: NodeId) -> Int {
     var values = List<Int>()
     var frames = List<(Ctor?, Int, Int, List<Int>)>()
     while let Some((written, done)) = pending.pop() {
-        let node = bare(s, written)
+        let node = view.bare_pattern(s, written)
         if done {
             let (ctor, start, arity, slots) = frames.pop() ?? continue
             var written = List<Int>()

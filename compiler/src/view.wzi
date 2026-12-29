@@ -201,6 +201,26 @@ pub fn arguments(s: Syntax, call: NodeId) -> List<Written> {
     found
 }
 
+pub fn bare_pattern(s: Syntax, pattern: NodeId) -> NodeId {
+    var node = pattern
+    while kind(s, node) == TuplePat {
+        let parts = children(s, node)
+        if parts.len() != 1 {
+            break
+        }
+        node = parts[0]
+    }
+    node
+}
+
+pub fn pattern_label(s: Syntax, node: NodeId) -> String? {
+    if kind(s, node) != PathPat || child(s, node, PatArgList).is_some() {
+        return None
+    }
+    let names = words(s, node)
+    if names.len() == 1 && names[0].text != "_" { Some(names[0].text) } else { None }
+}
+
 /// An expression without the parentheses around it.
 pub fn unwrapped(s: Syntax, node: NodeId) -> NodeId {
     var found = node
