@@ -346,37 +346,25 @@ impl Os {
             .enumerate()
         {
             let standard = [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE][index];
-            theirs.push(
-                match mode {
-                    Stdio::Inherit => inherited(standard),
-                    Stdio::Null => null_device(),
-                    Stdio::Piped => {
-                        let (server, client) = Self::pipe_pair(index != 0).map_err(|error| {
-                            io::Error::new(error.kind(), format!("child pipe {index}: {error}"))
-                        })?;
-                        ours[index] = Some(server);
-                        Ok(client)
-                    }
+            theirs.push(match mode {
+                Stdio::Inherit => inherited(standard)?,
+                Stdio::Null => null_device()?,
+                Stdio::Piped => {
+                    let (server, client) = Self::pipe_pair(index != 0)?;
+                    ours[index] = Some(server);
+                    client
                 }
-                .map_err(|error| {
-                    io::Error::new(error.kind(), format!("child stream {index}: {error}"))
-                })?,
-            );
+            });
         }
 
-        let port = self
-            .port()
-            .map_err(|error| io::Error::new(error.kind(), format!("child port: {error}")))?;
-        let job = kill_on_close_job(port)
-            .map_err(|error| io::Error::new(error.kind(), format!("child job: {error}")))?;
+        let port = self.port()?;
+        let job = kill_on_close_job(port)?;
 
         let mut inherited_handles: Vec<HANDLE> = theirs.iter().map(raw).collect();
         inherited_handles.sort_unstable();
         inherited_handles.dedup();
-        let mut storage = Vec::new();
-        let attributes = attribute_list(&mut storage, &inherited_handles, raw(&job))
-            .map_err(|error| io::Error::new(error.kind(), format!("child attributes: {error}")))?;
-        let list = attributes.0;
+        let jobs = [raw(&job)];
+        let mut attributes = attribute_list(&inherited_handles, &jobs)?;
 
         // SAFETY: plain data, zero is every field unset.
         let mut startup: STARTUPINFOEXW = unsafe { zeroed() };
@@ -385,7 +373,7 @@ impl Os {
         startup.StartupInfo.hStdInput = raw(&theirs[0]);
         startup.StartupInfo.hStdOutput = raw(&theirs[1]);
         startup.StartupInfo.hStdError = raw(&theirs[2]);
-        startup.lpAttributeList = list;
+        startup.lpAttributeList = attributes.as_mut_ptr();
         // SAFETY: plain data, filled by the call.
         let mut information: PROCESS_INFORMATION = unsafe { zeroed() };
         // SAFETY: every pointer names a NUL terminated buffer that outlives the call.
@@ -402,26 +390,16 @@ impl Os {
                 (&raw const startup).cast(),
                 &raw mut information,
             )
-        })
-        .map_err(|error| io::Error::new(error.kind(), format!("child creation: {error}")))?;
+        })?;
         drop(attributes);
-        let process = owned(information.hProcess)
-            .map_err(|error| io::Error::new(error.kind(), format!("child process: {error}")))?;
-        drop(
-            owned(information.hThread)
-                .map_err(|error| io::Error::new(error.kind(), format!("child thread: {error}")))?,
-        );
+        let process = owned(information.hProcess)?;
+        drop(owned(information.hThread)?);
         drop(theirs);
 
         let mut handles = [None; 3];
         let mut failure = None;
         for (index, server) in ours.into_iter().enumerate() {
-            match server
-                .map(|server| self.adopt_pipe(server))
-                .transpose()
-                .map_err(|error| {
-                    io::Error::new(error.kind(), format!("child pipe {index}: {error}"))
-                }) {
+            match server.map(|server| self.adopt_pipe(server)).transpose() {
                 Ok(handle) => handles[index] = handle,
                 Err(error) => {
                     failure.get_or_insert(error);
@@ -847,23 +825,24 @@ fn kill_on_close_job(port: HANDLE) -> io::Result<OwnedHandle> {
     Ok(job)
 }
 
-/// The attribute list that limits a child's inherited handles to `inherited` and starts it inside `job`; `storage` holds it and outlives the guard.
-fn attribute_list(
-    storage: &mut Vec<u64>,
-    inherited: &[HANDLE],
-    job: HANDLE,
-) -> io::Result<AttributeList> {
+fn attribute_list<'a>(
+    inherited: &'a [HANDLE],
+    jobs: &'a [HANDLE; 1],
+) -> io::Result<AttributeList<'a>> {
     let mut size = 0usize;
     // SAFETY: a null list asks for the size the two attributes need.
     unsafe { InitializeProcThreadAttributeList(null_mut(), 2, 0, &raw mut size) };
     if size == 0 || last_code() != ERROR_INSUFFICIENT_BUFFER {
         return Err(last_error());
     }
-    *storage = vec![0u64; size.div_ceil(size_of::<u64>())];
+    let mut storage = vec![0u64; size.div_ceil(size_of::<u64>())];
     let list = storage.as_mut_ptr().cast();
     // SAFETY: `list` has the size the system asked for, aligned to eight bytes.
     check(unsafe { InitializeProcThreadAttributeList(list, 2, 0, &raw mut size) })?;
-    let attributes = AttributeList(list);
+    let attributes = AttributeList {
+        storage,
+        values: std::marker::PhantomData,
+    };
     // SAFETY: the handle array outlives the process creation.
     check(unsafe {
         UpdateProcThreadAttribute(
@@ -876,14 +855,14 @@ fn attribute_list(
             null(),
         )
     })?;
-    // SAFETY: the job handle is copied into the list by the call.
+    // SAFETY: the job array, like the inherited handles, is borrowed until the list is deleted.
     check(unsafe {
         UpdateProcThreadAttribute(
             list,
             0,
             PROC_THREAD_ATTRIBUTE_JOB_LIST as usize,
-            (&raw const job).cast(),
-            size_of::<HANDLE>(),
+            jobs.as_ptr().cast(),
+            std::mem::size_of_val(jobs),
             null_mut(),
             null(),
         )
@@ -891,12 +870,23 @@ fn attribute_list(
     Ok(attributes)
 }
 
-struct AttributeList(*mut c_void);
+struct AttributeList<'a> {
+    storage: Vec<u64>,
+    values: std::marker::PhantomData<&'a [HANDLE]>,
+}
 
-impl Drop for AttributeList {
+impl AttributeList<'_> {
+    fn as_mut_ptr(&mut self) -> *mut c_void {
+        self.storage.as_mut_ptr().cast()
+    }
+}
+
+impl Drop for AttributeList<'_> {
     fn drop(&mut self) {
         // SAFETY: the list was initialized and is deleted once, before its storage drops.
-        unsafe { windows_sys::Win32::System::Threading::DeleteProcThreadAttributeList(self.0) };
+        unsafe {
+            windows_sys::Win32::System::Threading::DeleteProcThreadAttributeList(self.as_mut_ptr())
+        };
     }
 }
 
