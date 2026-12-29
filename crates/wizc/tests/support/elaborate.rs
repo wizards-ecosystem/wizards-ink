@@ -1707,7 +1707,7 @@ impl<'checked> Elaborator<'checked> {
                             result,
                             &mut std::iter::once(args).chain(body.instance.layers()),
                         )
-                        .filter(|ty| !has_param(ty))
+                        .filter(|ty| !matches!(ty, Ty::Param(_) | Ty::Error))
                         .map(|ty| self.flattens(ty))
                     };
                     let flattens = match body

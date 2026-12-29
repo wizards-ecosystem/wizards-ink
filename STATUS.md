@@ -54,7 +54,7 @@ The evidence words, such as `tested` and `argued`, are defined in
   and replays every distinct PCT schedule of the concurrent ones
   ([ADR-0224](docs/decisions/0224-a-core-machine-is-the-oracle-the-engines-are-checked-against.md)).
   The commit tier judges every program that claims a Core rule and a fixed third of the rest, and the
-  nightly sweep judges at least 545 corpus `run` programs.
+  nightly sweep judges at least 582 corpus `run` programs.
 - **Generated programs.** [Differential and metamorphic samples](crates/wizc/tests/differential.rs)
   compare the engines on programs a seeded generator writes, and the WIR-M verifier runs on every compiled
   program.
