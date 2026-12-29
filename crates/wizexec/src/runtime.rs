@@ -66,7 +66,7 @@ pub struct Recording {
     pub decisions: Vec<usize>,
     pub effects: Vec<EffectEvent>,
     profile: ExecutionProfile,
-    reads: Option<Vec<RecordedRead>>,
+    reads: Option<ReadLog>,
 }
 
 impl fmt::Debug for Recording {
@@ -77,8 +77,33 @@ impl fmt::Debug for Recording {
             .field("decisions", &self.decisions)
             .field("effects", &self.effects)
             .field("profile", &self.profile)
-            .field("read_count", &self.reads.as_ref().map(Vec::len))
+            .field(
+                "read_count",
+                &self.reads.as_ref().map(|log| log.answers.len()),
+            )
             .finish()
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct ReadLog {
+    answers: Vec<RecordedRead>,
+    arguments: Vec<String>,
+}
+
+impl ReadLog {
+    fn capture(answers: &[RecordedRead], arguments: &[String]) -> Self {
+        let observed = answers
+            .iter()
+            .any(|read| matches!(read.answer, ReadAnswer::Arguments));
+        Self {
+            answers: answers.to_vec(),
+            arguments: if observed {
+                arguments.to_vec()
+            } else {
+                Vec::new()
+            },
+        }
     }
 }
 
@@ -90,6 +115,7 @@ struct RecordedRead {
 
 #[derive(Clone, PartialEq, Eq)]
 enum ReadAnswer {
+    Arguments,
     Text(HostPath, Result<String, RecordedIoError>),
     Bytes(HostPath, Result<Vec<u8>, RecordedIoError>),
     Directory(HostPath, Result<Vec<String>, RecordedIoError>),
@@ -100,11 +126,11 @@ enum ReadAnswer {
     Draw(u64),
 }
 
-impl fmt::Debug for RecordedRead {
+impl fmt::Debug for ReadLog {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
-            .debug_struct("RecordedRead")
-            .field("index", &self.index)
+            .debug_struct("ReadLog")
+            .field("read_count", &self.answers.len())
             .finish_non_exhaustive()
     }
 }
@@ -625,7 +651,8 @@ impl<'stdout> ProductionDriver<'stdout> {
                     | ReadAnswer::Bytes(path, _)
                     | ReadAnswer::Directory(path, _)
                     | ReadAnswer::Exists(path, _) => path.to_str().is_ok(),
-                    ReadAnswer::Terminal(..)
+                    ReadAnswer::Arguments
+                    | ReadAnswer::Terminal(..)
                     | ReadAnswer::Wall(_)
                     | ReadAnswer::Monotonic(_)
                     | ReadAnswer::Draw(_) => true,
@@ -642,7 +669,7 @@ impl<'stdout> ProductionDriver<'stdout> {
             decisions: self.decisions.clone(),
             effects: effects.clone(),
             profile: self.profile,
-            reads: Some(recorded.clone()),
+            reads: Some(ReadLog::capture(recorded, &self.args)),
         })
     }
 
@@ -721,6 +748,7 @@ impl RuntimeDriver for ProductionDriver<'_> {
     }
 
     fn args(&mut self) -> &[String] {
+        self.record_read(|| ReadAnswer::Arguments);
         trace!(self, format!("env.args=>{} args", self.args.len()));
         &self.args
     }
@@ -1029,7 +1057,7 @@ pub struct SimulationDriver {
     decisions: Vec<usize>,
     replay_at: usize,
     expected_effects: Option<Vec<EffectEvent>>,
-    expected_reads: Option<Vec<RecordedRead>>,
+    expected_reads: Option<ReadLog>,
     replay_read_at: usize,
     divergence: Option<String>,
     faults: Vec<ScriptedFault>,
@@ -1140,7 +1168,7 @@ impl SimulationDriver {
             reads: self
                 .expected_reads
                 .as_ref()
-                .map(|reads| reads[..self.replay_read_at].to_vec()),
+                .map(|log| ReadLog::capture(&log.answers[..self.replay_read_at], &log.arguments)),
         }
     }
 
@@ -1148,12 +1176,19 @@ impl SimulationDriver {
         self.profile
     }
 
+    fn recorded_arguments(&self, observed: bool) -> &[String] {
+        match &self.expected_reads {
+            Some(log) if observed => &log.arguments,
+            _ => &[],
+        }
+    }
+
     fn replay_read<T>(
         &mut self,
         extract: impl FnOnce(&ReadAnswer) -> Option<T>,
         refused: impl FnOnce() -> T,
     ) -> Option<T> {
-        let expected = self.expected_reads.as_ref()?;
+        let expected = &self.expected_reads.as_ref()?.answers;
         let index = self.trace.len() as u64;
         let answer = expected
             .get(self.replay_read_at)
@@ -1558,8 +1593,18 @@ impl RuntimeDriver for SimulationDriver {
     }
 
     fn args(&mut self) -> &[String] {
-        self.event(format!("env.args=>{:?}", self.args));
-        &self.args
+        let Some(recorded) = self.replay_read(
+            |answer| matches!(answer, ReadAnswer::Arguments).then_some(true),
+            || false,
+        ) else {
+            self.event(format!("env.args=>{:?}", self.args));
+            return &self.args;
+        };
+        self.event(format!(
+            "env.args=>{} args",
+            self.recorded_arguments(recorded).len()
+        ));
+        self.recorded_arguments(recorded)
     }
 
     fn executable(&mut self) -> Option<String> {
@@ -2001,7 +2046,9 @@ impl RuntimeDriver for SimulationDriver {
             ));
             return Ok(());
         }
-        if let Some(expected) = &self.expected_reads
+        if let Some(ReadLog {
+            answers: expected, ..
+        }) = &self.expected_reads
             && self.replay_read_at < expected.len()
         {
             self.divergence = Some(format!(
@@ -2151,8 +2198,9 @@ mod recording_tests {
         let root_path = HostPath::from(root.to_str().unwrap());
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
-        let mut production =
-            ProductionDriver::new(Vec::new(), 17, &mut stdout, &mut stderr).recording_reads();
+        let arguments = vec!["private command argument".to_string()];
+        let mut production = ProductionDriver::new(arguments.clone(), 17, &mut stdout, &mut stderr)
+            .recording_reads();
         let names = vec!["answer.txt".to_string()];
         assert_eq!(production.fs_read_text(&file_path).unwrap(), content);
         assert_eq!(
@@ -2161,18 +2209,23 @@ mod recording_tests {
         );
         assert_eq!(production.fs_list_dir(&root_path).unwrap(), names);
         assert!(production.fs_exists(&file_path));
+        assert_eq!(production.args(), arguments);
         let draw = production.entropy();
+        assert_eq!(production.args(), arguments);
         let wall = production.now_ms();
         let monotonic = production.monotonic_ms();
         let terminal = production.is_terminal(super::Stream::Output);
         let recording = production.recording().unwrap();
         assert!(!format!("{recording:?}").contains(content));
+        assert!(!format!("{recording:?}").contains(&arguments[0]));
         std::fs::remove_file(&file).unwrap();
         std::fs::remove_dir(&root).unwrap();
 
         let mut replay = SimulationDriver::replay(recording.clone());
         assert_eq!(replay.fs_read_text(&file_path).unwrap(), content);
-        let mut prefix = SimulationDriver::replay(replay.recording());
+        let prefix = replay.recording();
+        assert!(prefix.reads.as_ref().unwrap().arguments.is_empty());
+        let mut prefix = SimulationDriver::replay(prefix);
         assert_eq!(prefix.fs_read_text(&file_path).unwrap(), content);
         prefix.finish().unwrap();
         assert_eq!(prefix.divergence(), None);
@@ -2182,7 +2235,9 @@ mod recording_tests {
         );
         assert_eq!(replay.fs_list_dir(&root_path).unwrap(), names);
         assert!(replay.fs_exists(&file_path));
+        assert_eq!(replay.args(), arguments);
         assert_eq!(replay.entropy(), draw);
+        assert_eq!(replay.args(), arguments);
         assert_eq!(replay.now_ms(), wall);
         assert_eq!(replay.monotonic_ms(), monotonic);
         assert_eq!(replay.is_terminal(super::Stream::Output), terminal);
@@ -2204,7 +2259,11 @@ mod recording_tests {
         let mut wrong = SimulationDriver::replay(clock.recording().unwrap());
         assert_eq!(wrong.entropy(), 0);
         assert!(wrong.divergence().is_some());
-        clock.args();
+        let mut wrong = SimulationDriver::replay(clock.recording().unwrap());
+        wrong.args = arguments;
+        assert!(wrong.args().is_empty());
+        assert!(wrong.divergence().is_some());
+        clock.executable();
         assert!(clock.recording().is_none());
     }
 }
