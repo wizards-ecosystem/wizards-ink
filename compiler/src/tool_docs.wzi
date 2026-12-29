@@ -99,8 +99,7 @@ fn collect(snapshot: Snapshot, private: Bool) -> List<Module> {
         for index in 0..items.kinds.len() {
             let generated = index >= items.nodes.len()
             let name = items.names[index]
-            if name == "" || (generated && items.hidden[index])
-                || !(private || items.public[index]) {
+            if name == "" || !(private || items.public[index]) {
                 continue
             }
             let docs = if generated {
