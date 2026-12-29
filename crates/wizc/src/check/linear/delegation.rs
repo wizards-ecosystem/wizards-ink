@@ -1,13 +1,13 @@
 //! A capability crosses into another task only as `delegate(...)` ([ADR-0184], [ADR-0211]).
 
 use crate::ast::{self, ExprKind, StmtKind};
-use crate::check::traits::TraitSet;
-use crate::check::traits::{self, Trait};
+use crate::check::traits::{self, Trait, TraitSet};
 use crate::check::transaction::retire;
 use crate::check::types::{Row, Ty};
 use crate::check::world::{Reach, World};
 use crate::check::{CallTarget, CaptureSource, ModuleTables, NameRes, PatRes};
 use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::u64_len;
 use wizir::builtin::{Builtin, CapOp};
 use wizir::ids::{ExprId, FnId, ModuleId};
 
@@ -258,6 +258,7 @@ impl Crossing<'_> {
         let result = (|| {
             while let Some(value) = pop_scalar(self.budget, &mut pending)? {
                 self.budget.work(1)?;
+                self.budget.work(u64_len(self.budget, seen.len())?)?;
                 if seen.contains(&value) {
                     continue;
                 }

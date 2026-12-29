@@ -69,6 +69,9 @@ pub fn list_layout(element: Element, count: Int) -> String? {
         }
         _ if count == 0 => None
         Parametric => Some("VM and native: a list whose storage follows its element type")
-        General => Some("VM: a list of {value_bytes}-byte values, one per element; native: a typed buffer with an element stride set by its type")
+        General =>
+            Some(
+                "VM: a list of {value_bytes}-byte values, one per element; native: a typed buffer with an element stride set by its type",
+            )
     }
 }
