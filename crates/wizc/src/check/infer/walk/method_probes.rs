@@ -17,6 +17,12 @@ type ContextDone<'checker> = Box<
         + 'checker,
 >;
 
+pub(super) enum MethodFallback {
+    Keep,
+    Select(CallTarget),
+    Ambiguous,
+}
+
 impl<'input> Walk<'input> {
     pub(super) fn map_place_receiver(
         &mut self,
@@ -98,12 +104,11 @@ impl<'input> Walk<'input> {
         name: String,
         receiver_ty: Ty,
         candidates: Vec<CallTarget>,
-        finish: impl FnOnce(&mut Checker<'input>, &mut Self, Option<CallTarget>) -> CheckResult<()>
-        + 'input,
+        finish: impl FnOnce(&mut Checker<'input>, &mut Self, MethodFallback) -> CheckResult<()> + 'input,
     ) -> CheckResult<()> {
         self.next(move |checker, walk| {
             if candidates.is_empty() || !checker.is_resolved(&receiver_ty)? {
-                finish(checker, walk, None)?;
+                finish(checker, walk, MethodFallback::Keep)?;
                 return Ok(());
             }
             let hidden = checker
@@ -119,7 +124,7 @@ impl<'input> Walk<'input> {
                 .for_checking();
             if hidden.is_empty() {
                 hidden.retire_in(checker.budget)?;
-                finish(checker, walk, None)?;
+                finish(checker, walk, MethodFallback::Keep)?;
                 return Ok(());
             }
             let hidden = calls::call_targets(checker.budget, hidden)?;
@@ -127,16 +132,24 @@ impl<'input> Walk<'input> {
                 input.copy_in(checker.budget)?,
                 candidates,
                 false,
-                move |checker, walk, visible| {
-                    if visible.iter().any(|(_, probe)| probe.is_possible()) {
-                        finish(checker, walk, None)?;
-                        return Ok(());
-                    }
+                move |_checker, walk, visible| {
+                    let visible_possible = visible.iter().any(|(_, probe)| probe.is_possible());
                     walk.candidates(input, hidden, false, move |checker, walk, probes| {
                         let viable = calls::possible_targets(checker.budget, &probes)?;
+                        if visible_possible {
+                            return finish(
+                                checker,
+                                walk,
+                                if viable.is_empty() {
+                                    MethodFallback::Keep
+                                } else {
+                                    MethodFallback::Ambiguous
+                                },
+                            );
+                        }
                         let selected = match viable.as_slice() {
-                            [target] => Some(*target),
-                            _ => None,
+                            [target] => MethodFallback::Select(*target),
+                            _ => MethodFallback::Keep,
                         };
                         finish(checker, walk, selected)?;
                         Ok(())

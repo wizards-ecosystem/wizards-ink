@@ -32,8 +32,15 @@ fn by(scaled: Scaled, n: Int) -> Int {
     scaled.base * n
 }
 
+fn get(xs: List<Int>, at: Int) -> Int? {
+    Some(xs.len() + at)
+}
+
 fn main() {
     let _ = Scaled(base: 1, by: fn(n: Int) -> Int { n }).by(2) //~ ERROR ambiguous-call
     let _ = 1.width(2 + 3) //~ ERROR ambiguous-call
+    let xs = [4, 5]
+    let _ = xs.get(0) //~ ERROR ambiguous-call
+    let _ = get(xs, 0) //~ ERROR ambiguous-call
     let _ = make().other(4) //~ ERROR cannot-infer ERROR unknown-method
 }

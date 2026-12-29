@@ -17,7 +17,8 @@ fn main() uses io {
     print("{scaled.by(1)} {scaled.by("ab")}")
 
     let xs = [4, 5]
-    print("{xs.get(3) ?? 0} {xs.get(300) ?? 0} {xs.get(-1) ?? 0}")
+    let three: Uint8 = 3
+    print("{xs.get(three) ?? 0} {xs.get(300) ?? 0} {xs.get(-1) ?? 0}")
 
     let least: Int8 = -(5)
     let half: Float32 = -(1.5)

@@ -193,7 +193,19 @@ impl<'input> Walk<'input> {
                     }
                 }
                 if possible {
-                    return finish(checker, walk, selected);
+                    walk.candidates(input, hidden, false, move |checker, walk, results| {
+                        let competing = results.iter().any(|(_, probe)| probe.is_possible());
+                        finish(
+                            checker,
+                            walk,
+                            if competing {
+                                UfcsSelection::MultipleFunctions
+                            } else {
+                                selected
+                            },
+                        )
+                    })?;
+                    return Ok(());
                 }
                 walk.candidates(input, hidden, false, move |checker, walk, results| {
                     let mut viable = Vec::new();

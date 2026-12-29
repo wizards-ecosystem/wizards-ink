@@ -5755,7 +5755,20 @@ fn choose(
                 flows: !arg.by_ref,
                 written: Some(arg),
             )
-            return finish_with_fallback(&c, matching, winner, rest, first, expected)
+            return finish_with_fallback(
+                &c,
+                matching,
+                winner,
+                rest,
+                first,
+                expected,
+                node,
+                view.Word(
+                    text: name,
+                    start: view.start(c.s, node),
+                    end: view.end(c.s, node),
+                ),
+            )
         }
     }
     let message =
@@ -6810,7 +6823,7 @@ fn dot_call(
         None if tiers.all(fn(tier) { tier.len() == 0 })
             && !infer.unsolved(c.infer, &c.world.types, receiver) =>
             return unknown_method(&c, member, receiver, args, Unmapped)
-        _ => tiered_call(&c, member, tiers, args, base, receiver, expected)
+        _ => tiered_call(&c, node, member, tiers, args, base, receiver, expected)
     }
     if !optional {
         return result
@@ -7600,6 +7613,7 @@ fn undo(c: inout Checker, to: Mark) {
 
 fn tiered_call(
     c: inout Checker,
+    node: NodeId,
     member: view.Word,
     tiers: List<List<Target>>,
     args: List<Argument>,
@@ -7620,7 +7634,7 @@ fn tiered_call(
         flows: false,
         written: None,
     )
-    finish_with_fallback(&c, tiers, winner, args, first, expected)
+    finish_with_fallback(&c, tiers, winner, args, first, expected, node, member)
 }
 
 fn first_matching_tier(tiers: List<List<Target>>) -> Int? {
@@ -7639,6 +7653,8 @@ fn finish_with_fallback(
     args: List<Argument>,
     first: First,
     expected: TypeId?,
+    node: NodeId,
+    member: view.Word,
 ) -> TypeId {
     let target = tiers[winner][0]
     var hidden = List<Target>()
@@ -7648,10 +7664,30 @@ fn finish_with_fallback(
     if hidden.len() == 0 || infer.unsolved(c.infer, &c.world.types, first.ty) {
         return finish_call(&c, target, args, Some(first), expected)
     }
+    if accepts(&c, node, target, args, Some(first)).is_some() {
+        for other in hidden {
+            if accepts(&c, node, other, args, Some(first)).is_some() {
+                let name = member.text
+                let message = if first.written.is_none() {
+                    "`{name}` matches more than one in-scope function: qualify the call"
+                } else {
+                    let shown = shown_resolved(&c, first.ty)
+                    "`{name}` is several functions here, and more than one takes {shown} first"
+                }
+                c
+                    .diagnostics
+                    .push(
+                        report.error("ambiguous-call", member.start, member.end, message),
+                    )
+                return c.world.types.failed()
+            }
+        }
+        return finish_call(&c, target, args, Some(first), expected)
+    }
     let before = mark(c)
     var arg_types = List<TypeId>()
     let ty = call_typed(&c, target, args, Some(first), expected, &arg_types)
-    if arg_types.len() != args.len() || settled_since(c, before) {
+    if arg_types.len() != args.len() {
         return ty
     }
     var possible = List<Target>()

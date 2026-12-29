@@ -8,6 +8,7 @@ use crate::diagnostics::{Applicability, Diagnostic, Severity};
 use wizir::ids::ExprId;
 use wizir::span::Span;
 
+use super::method_probes::MethodFallback;
 use super::methods::{Method, MethodInput};
 use super::{Walk, calls};
 
@@ -54,10 +55,24 @@ impl<'input> Walk<'input> {
             copy_text(checker.budget, &state.input.name.text)?,
             checker.copy_ty(&state.receiver_ty)?,
             materialize::sequence(checker.budget, &state.candidates, |target| Ok(*target))?,
-            move |checker, walk, shadowed| {
-                if let Some(target) = shadowed {
-                    state.candidates =
-                        materialize::sequence(checker.budget, &[target], |target| Ok(*target))?;
+            move |checker, walk, fallback| {
+                match fallback {
+                    MethodFallback::Ambiguous => {
+                        checker.error(
+                            "ambiguous-call",
+                            state.input.name.span,
+                            format_args!(
+                                "`{}` matches more than one in-scope function: qualify the call",
+                                state.input.name.text
+                            ),
+                        )?;
+                        return walk.result(materialize::error_type(checker.budget)?);
+                    }
+                    MethodFallback::Select(target) => {
+                        state.candidates =
+                            materialize::sequence(checker.budget, &[target], |target| Ok(*target))?;
+                    }
+                    MethodFallback::Keep => {}
                 }
                 walk.method_selected(checker, state, field)
             },
