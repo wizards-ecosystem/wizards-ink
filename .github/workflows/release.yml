@@ -447,17 +447,12 @@ jobs:
           fi
           if draft=$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft 2> /dev/null); then
             previous=$(mktemp -d)
-            # A run that stopped while uploading leaves a draft: nobody has seen its files, so they are replaced.
             if [ "$draft" = false ]; then
-              if ! gh release download "$RELEASE_TAG" --pattern SHA256SUMS --dir "$previous"; then
-                echo "existing release has no verifiable checksum manifest" >&2
-                exit 1
-              fi
-              if ! cmp --silent dist/SHA256SUMS "$previous/SHA256SUMS"; then
-                echo "existing release assets do not match this build" >&2
-                exit 1
-              fi
+              gh release download "$RELEASE_TAG" --dir "$previous"
+              diff -qr dist "$previous"
+              exit 0
             fi
+            test "$draft" = true
             find dist -maxdepth 1 -type f -printf '%f\n' | sort > "$previous/expected"
             gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name' \
               | sort > "$previous/actual"
@@ -468,15 +463,23 @@ jobs:
               exit 1
             fi
             gh release upload "$RELEASE_TAG" dist/* --clobber
-            if [ "$draft" = true ]; then
-              gh release edit "$RELEASE_TAG" --draft=false
-            fi
+            gh release edit "$RELEASE_TAG" --draft=false
           else
+            notes=$(cat <<'NOTES'
+          Wizzy for x86-64 Linux ships in GNU libc and musl archives. [Verify your download](https://wizzylang.org/project/release-integrity/) before installing.
+
+          [Report security concerns privately](https://github.com/wizards-ecosystem/wizards-ink/security/advisories/new). The maintainer handles reports, fixes accepted issues on `main` and in the latest release, and publishes a GitHub security advisory once a fix exists.
+
+          [Machine-readable documentation](https://wizzylang.org/llms.txt) and [full export](https://wizzylang.org/llms-full.txt)
+
+          Install the Wizzy skill with `wzi skill install --claude` or `wzi skill install --codex`.
+          NOTES
+            )
             gh release create "$RELEASE_TAG" dist/* \
               --title "$RELEASE_TAG" \
               --generate-notes \
-              --notes $'Machine-readable documentation: https://wizzylang.org/llms.txt\n\nFull export: https://wizzylang.org/llms-full.txt\n\nGive a coding agent the Wizzy skill: wzi skill install --claude, or --codex' \
-              --target "${{ needs.metadata.outputs.commit }}" \
+              --notes "$notes" \
+              --verify-tag \
               "${flags[@]}"
           fi
 

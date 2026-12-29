@@ -420,6 +420,7 @@ Create a retained launch record beside the release notes. It must contain:
 | Repository gate | commands, exit status, platform, and complete logs |
 | Corpus gate | enumerated `examples/` roots, formatter result, checker result with warnings denied |
 | Release artifacts | artifact names, target triples, checksums, attestations, signing identity |
+| Security | private reporting route, supported versions, disclosure process and response owner under [SECURITY.md](../../SECURITY.md) |
 | Authority demo | package graph, before/after summaries, approval record, permit/deny transcripts |
 | Runtime tests | VM/native/backend matrix and unsupported paths |
 | Benchmarks | retained raw records and links, with no headline aggregate |

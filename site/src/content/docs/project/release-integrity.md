@@ -29,9 +29,9 @@ On a public tag the workflow refuses to attest or publish unless every archive i
 byte the archive the release candidate was rehearsed with, and unless the compiler in it is the
 one a retained [bootstrap](../../learn/release-archive/#how-the-archives-are-checked) of the
 same commit reproduced. Archives are built with a fixed
-member order, ownership, permissions and timestamps so a rebuild can be compared. If the
-release already exists, the workflow refuses to change it unless its `SHA256SUMS` is
-identical.
+member order, ownership, permissions and timestamps so a rebuild can be compared. A retry can finish a draft. For a published release it downloads every asset and
+compares the complete set with the rebuild. Any difference stops the workflow. A retry
+leaves all published files in place.
 
 ## Verify a download
 
