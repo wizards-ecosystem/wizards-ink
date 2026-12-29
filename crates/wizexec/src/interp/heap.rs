@@ -100,7 +100,7 @@ pub struct RuntimeCounters {
     pub unbudgeted_drained: u64,
     /// `Arena` values released by their last owner, a `Graph`'s two included ([ADR-0206]).
     pub domains_retired: u64,
-    /// Slots of released arenas whose slot table entered the drain with them.
+    /// Slots of released arenas reached by the drain cursor.
     pub domain_slots_reclaimed: u64,
     /// Values cleanup looked inside to find the resources an abandoned value holds.
     pub cleanup_visits: u64,
@@ -1961,23 +1961,27 @@ unsafe fn drop_value<T>(ptr: NonNull<u8>) {
     unsafe { ManuallyDrop::drop(&mut ptr.as_mut().value) };
 }
 
-/// A released `Arena` retires one domain, and its slots are reclaimed with it unless another copy
-/// still holds them.
+/// A released `Arena` retires one domain and leaves its slots to the drain cursor.
 fn count_released_domain(header: &BlockHeader, fields: &[Value]) {
-    if header.kind != BLOCK_STRUCT || !tracking() {
+    if header.kind != BLOCK_STRUCT {
         return;
     }
+    let measured = tracking();
     let _ = engine(|engine| {
         let Some(domain) = engine.domain.filter(|domain| domain.arena == header.id) else {
             return;
         };
-        engine.counters.domains_retired += 1;
-        if let Some(Value::List(slots)) = fields.get(domain.values)
-            && slots.is_unique()
-        {
-            engine.counters.domain_slots_reclaimed += slots.len() as u64;
+        if measured {
+            engine.counters.domains_retired += 1;
+        }
+        if let Some(Value::List(slots)) = fields.get(domain.values) {
+            slots.mark_domain_slots();
         }
     });
+}
+
+pub(super) fn domain_slot_reclaimed() {
+    count(|counters| counters.domain_slots_reclaimed += 1);
 }
 
 fn count(record: impl FnOnce(&mut RuntimeCounters)) {
@@ -2205,6 +2209,50 @@ fn offer_to_frame(key: ReuseKey, block: FreeBlock) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::interp::value::WzList;
+
+    #[test]
+    fn arena_slots_are_reclaimed_as_the_deferred_cursor_advances() {
+        const SLOTS: usize = 1100;
+        let _machine = RunningMachine::new(Some(DomainLayout {
+            arena: 7,
+            values: 0,
+        }));
+        let _task = TaskContext::new(TaskActivation::Active);
+        reset_counters();
+        let slot = |value| Value::Enum(Block::new(BLOCK_ENUM, 8, 0, [value].into_iter()));
+        let arena = |slots| {
+            Value::Struct(Block::new(
+                BLOCK_STRUCT,
+                7,
+                0,
+                [Value::List(slots)].into_iter(),
+            ))
+        };
+        let slots = WzList::new(
+            (0..SLOTS)
+                .map(|index| slot(Value::Int(index as i64)))
+                .collect(),
+        );
+        let alias = slots.slice(2, 3);
+        drop(arena(slots));
+        assert_eq!(counters().domains_retired, 1);
+        assert_eq!(counters().domain_slots_reclaimed, 0);
+        drop(alias);
+        assert!(counters().domain_slots_reclaimed < SLOTS as u64);
+        assert!(deferred_pending());
+        crate::interp::value::drain_deferred(256);
+        assert!(!deferred_pending());
+        assert_eq!(counters().domain_slots_reclaimed, SLOTS as u64);
+
+        drop(arena(WzList::new(vec![slot(arena(WzList::new(vec![])))])));
+        let reclaimed = counters();
+        stop_counters();
+        assert_eq!(reclaimed.domains_retired, 3);
+        assert_eq!(reclaimed.domain_slots_reclaimed, SLOTS as u64 + 1);
+        assert!(reclaimed.max_deferred_batch <= 256);
+        assert_eq!(reclaimed.unbudgeted_drained, 0);
+    }
 
     #[test]
     fn a_host_result_can_be_retried_after_partial_admission() {

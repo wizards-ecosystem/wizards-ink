@@ -151,12 +151,12 @@ would pass the maximum retires. Allocation is canonical, lowest vacant slot firs
 state, and therefore its equality and its encoded slot table, does not depend on the order of
 earlier removals.
 
-**Where the work goes.** Releasing a domain's last owner retires it in one step and counts
-`domains_retired` and, when no copy still shares the slot list, its slots in `domain_slots_reclaimed`.
-On the VM the payloads then drain through the per-task deferred queue as any list's do, on scheduler turns and
-ADR-0140's synthetic turns alike; ADR-0206's per-slot cursor, which would count each slot as it is
-reclaimed, is not built. A linear domain closes its live payloads in descending slot order when it is
-abandoned.
+**Where the work goes.** The VM counts `domains_retired` when a domain loses its last owner.
+When the last copy of its slot list goes, the drain visits the slots from highest to lowest
+and counts each one in `domain_slots_reclaimed`. The rest of the list stays on the work stack
+as a cursor. Work beyond the immediate drain continues on scheduler turns and the synthetic
+turns of ADR-0140. A value that reaches a channel still drains at release under ADR-0209.
+A linear domain closes its live payloads in descending slot order when abandoned.
 
 **Persistence.** `snapshot()` turns a domain into plain records, its tag and every slot with its
 generation and, when live, its payload, which `std.json` encodes as any derived struct; `restore()`

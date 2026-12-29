@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::cmp::Ordering;
 use std::mem::size_of;
 use std::ops::Range;
@@ -198,7 +199,7 @@ impl Words {
 /// A list's storage: general values, or one scalar kind flat at its width.
 #[derive(Clone, Debug)]
 enum Elements {
-    Values(Vec<Value>),
+    Values(Vec<Value>, Cell<bool>),
     Flat(Scalar, Words),
 }
 
@@ -206,20 +207,20 @@ impl Elements {
     fn empty(flat: Option<Scalar>, capacity: usize) -> Self {
         match flat {
             Some(kind) => Self::Flat(kind, kind.words(capacity)),
-            None => Self::Values(Vec::with_capacity(capacity)),
+            None => Self::Values(Vec::with_capacity(capacity), Cell::new(false)),
         }
     }
 
     fn flat(&self) -> Option<Scalar> {
         match self {
             Self::Flat(kind, _) => Some(*kind),
-            Self::Values(_) => None,
+            Self::Values(_, _) => None,
         }
     }
 
     fn capacity(&self) -> usize {
         match self {
-            Self::Values(values) => values.capacity(),
+            Self::Values(values, _) => values.capacity(),
             Self::Flat(_, words) => words.capacity(),
         }
     }
@@ -234,7 +235,7 @@ impl Elements {
 
     fn append(&mut self, mut source: Self) {
         match (self, &mut source) {
-            (Self::Values(to), Self::Values(from)) => to.append(from),
+            (Self::Values(to, _), Self::Values(from, _)) => to.append(from),
             (Self::Flat(to_kind, to), Self::Flat(from_kind, from)) if to_kind == from_kind => {
                 match (to, from) {
                     (Words::W1(to), Words::W1(from)) => to.append(from),
@@ -255,14 +256,14 @@ impl Elements {
 
     fn len(&self) -> usize {
         match self {
-            Self::Values(values) => values.len(),
+            Self::Values(values, _) => values.len(),
             Self::Flat(_, words) => words.len(),
         }
     }
 
     fn get(&self, at: usize) -> Cow<'_, Value> {
         match self {
-            Self::Values(values) => Cow::Borrowed(&values[at]),
+            Self::Values(values, _) => Cow::Borrowed(&values[at]),
             Self::Flat(kind, words) => Cow::Owned(kind.value(words.get(at))),
         }
     }
@@ -271,7 +272,7 @@ impl Elements {
     fn fit(&mut self, value: &Value) -> Option<&mut Words> {
         let wanted = Scalar::of(value);
         match self {
-            Self::Values(values) if values.is_empty() && values.capacity() == 0 => {
+            Self::Values(values, _) if values.is_empty() && values.capacity() == 0 => {
                 if let Some(kind) = wanted {
                     *self = Self::Flat(kind, kind.words(0));
                 }
@@ -281,17 +282,17 @@ impl Elements {
                     let capacity = words.capacity();
                     *self = match wanted {
                         Some(kind) => Self::Flat(kind, kind.words(capacity)),
-                        None => Self::Values(Vec::with_capacity(capacity)),
+                        None => Self::Values(Vec::with_capacity(capacity), Cell::new(false)),
                     };
                 } else {
                     self.generalize();
                 }
             }
-            Self::Values(_) | Self::Flat(..) => {}
+            Self::Values(_, _) | Self::Flat(..) => {}
         }
         match self {
             Self::Flat(_, words) => Some(words),
-            Self::Values(_) => None,
+            Self::Values(_, _) => None,
         }
     }
 
@@ -300,7 +301,7 @@ impl Elements {
             let values = (0..words.len())
                 .map(|at| kind.value(words.get(at)))
                 .collect();
-            *self = Self::Values(values);
+            *self = Self::Values(values, Cell::new(false));
         }
     }
 
@@ -309,7 +310,7 @@ impl Elements {
             words.set(at, Scalar::bits(&value));
             return;
         }
-        let Self::Values(values) = self else {
+        let Self::Values(values, _) = self else {
             unreachable!("a list that does not fit a value is general")
         };
         values[at] = value;
@@ -320,7 +321,7 @@ impl Elements {
             words.push(Scalar::bits(&value));
             return;
         }
-        let Self::Values(values) = self else {
+        let Self::Values(values, _) = self else {
             unreachable!("a list that does not fit a value is general")
         };
         values.push(value);
@@ -328,7 +329,7 @@ impl Elements {
 
     fn push_prepared(&mut self, value: Value) {
         match self {
-            Self::Values(values) => values.push(value),
+            Self::Values(values, _) => values.push(value),
             Self::Flat(kind, words) => {
                 assert_eq!(Scalar::of(&value), Some(*kind));
                 words.push(Scalar::bits(&value));
@@ -338,35 +339,35 @@ impl Elements {
 
     fn remove(&mut self, at: usize) -> Value {
         match self {
-            Self::Values(values) => values.remove(at),
+            Self::Values(values, _) => values.remove(at),
             Self::Flat(kind, words) => kind.value(words.remove(at)),
         }
     }
 
     fn pop(&mut self) -> Option<Value> {
         match self {
-            Self::Values(values) => values.pop(),
+            Self::Values(values, _) => values.pop(),
             Self::Flat(kind, words) => words.pop().map(|bits| kind.value(bits)),
         }
     }
 
     fn take(&mut self, at: usize) -> Value {
         match self {
-            Self::Values(values) => std::mem::replace(&mut values[at], Value::unit()),
+            Self::Values(values, _) => std::mem::replace(&mut values[at], Value::unit()),
             Self::Flat(kind, words) => kind.value(words.get(at)),
         }
     }
 
     fn window(&self, range: Range<usize>) -> Self {
         match self {
-            Self::Values(values) => Self::Values(values[range].to_vec()),
+            Self::Values(values, _) => Self::Values(values[range].to_vec(), Cell::new(false)),
             Self::Flat(kind, words) => Self::Flat(*kind, words.window(range)),
         }
     }
 
     fn truncate_front(&mut self, start: usize, len: usize) {
         match self {
-            Self::Values(values) => {
+            Self::Values(values, _) => {
                 values.truncate(start + len);
                 values.drain(..start);
             }
@@ -416,7 +417,7 @@ impl Elements {
             }
             self.generalize();
         }
-        let Self::Values(values) = self else {
+        let Self::Values(values, _) = self else {
             unreachable!("incompatible list storage uses general values")
         };
         drop(values.splice(range, replacement));
@@ -424,7 +425,7 @@ impl Elements {
 
     fn into_values(self) -> Vec<Value> {
         match self {
-            Self::Values(values) => values,
+            Self::Values(values, _) => values,
             Self::Flat(kind, words) => (0..words.len())
                 .map(|at| kind.value(words.get(at)))
                 .collect(),
@@ -435,14 +436,20 @@ impl Elements {
 impl HeapPayload for Elements {
     fn drain_into(&mut self, work: &mut Vec<Value>) {
         match self {
-            Self::Values(values) => work.append(values),
+            Self::Values(values, slots) if slots.get() && !values.is_empty() => {
+                let cursor = Self::Values(std::mem::take(values), Cell::new(true));
+                work.push(Value::List(WzList::from_elements(cursor)));
+            }
+            Self::Values(values, _) => work.append(values),
             Self::Flat(_, words) => words.clear(),
         }
     }
 
     fn reset(&mut self, value: Self) {
         let fits = match (&*self, &value) {
-            (Self::Values(old), Self::Values(new)) => buffer_fits(old.capacity(), new.len()),
+            (Self::Values(old, _), Self::Values(new, slots)) => {
+                !slots.get() && buffer_fits(old.capacity(), new.len())
+            }
             (Self::Flat(old_kind, old), Self::Flat(new_kind, new)) => {
                 old_kind == new_kind && buffer_fits(old.capacity(), new.len())
             }
@@ -453,7 +460,10 @@ impl HeapPayload for Elements {
             return;
         }
         match (self, value) {
-            (Self::Values(old), Self::Values(new)) => old.extend(new),
+            (Self::Values(old, slots), Self::Values(new, _)) => {
+                slots.set(false);
+                old.extend(new);
+            }
             (Self::Flat(_, old), Self::Flat(_, new)) => match (old, new) {
                 (Words::W1(old), Words::W1(new)) => old.extend(new),
                 (Words::W2(old), Words::W2(new)) => old.extend(new),
@@ -484,7 +494,7 @@ pub struct WzList {
 impl WzList {
     pub(super) fn host_fields(&self) -> &[Value] {
         if !self.storage.admitted()
-            && let Elements::Values(values) = &*self.storage
+            && let Elements::Values(values, _) = &*self.storage
         {
             return values;
         }
@@ -539,7 +549,7 @@ impl WzList {
             }
             Self::from_elements(Elements::Flat(kind, words))
         } else {
-            Self::from_elements(Elements::Values(values))
+            Self::from_elements(Elements::Values(values, Cell::new(false)))
         }
     }
 
@@ -579,7 +589,7 @@ impl WzList {
     /// The elements as values, for a list whose element type is not a scalar.
     pub fn general(&self) -> &[Value] {
         match &*self.storage {
-            Elements::Values(values) => &values[self.start..self.start + self.len],
+            Elements::Values(values, _) => &values[self.start..self.start + self.len],
             Elements::Flat(..) if self.len == 0 => &[],
             Elements::Flat(..) => unreachable!("a list of scalars was read as general values"),
         }
@@ -589,7 +599,7 @@ impl WzList {
     /// channel answer covers; a flat list holds none.
     pub fn stored(&self) -> &[Value] {
         match &*self.storage {
-            Elements::Values(values) => values,
+            Elements::Values(values, _) => values,
             Elements::Flat(..) => &[],
         }
     }
@@ -606,7 +616,7 @@ impl WzList {
     pub fn flat(&self) -> Option<Scalar> {
         match &*self.storage {
             Elements::Flat(kind, _) => Some(*kind),
-            Elements::Values(_) => None,
+            Elements::Values(_, _) => None,
         }
     }
 
@@ -717,7 +727,7 @@ impl WzList {
         self.detach_visible_if_shared();
         let start = self.start;
         match self.storage.make_mut() {
-            Elements::Values(values) => values.get_mut(start + at),
+            Elements::Values(values, _) => values.get_mut(start + at),
             Elements::Flat(..) => None,
         }
     }
@@ -794,7 +804,7 @@ impl WzList {
         self.detach_visible_if_shared();
         let range = self.start..self.start + self.len;
         match self.storage.make_mut() {
-            Elements::Values(values) => values[range].sort_by(compare),
+            Elements::Values(values, _) => values[range].sort_by(compare),
             Elements::Flat(kind, words) => {
                 let kind = *kind;
                 each_width!(words, items => items[range].sort_by(|left, right| {
@@ -812,7 +822,7 @@ impl WzList {
         self.detach_visible_if_shared();
         let start = self.start;
         match self.storage.make_mut() {
-            Elements::Values(values) => values.swap(start + a, start + b),
+            Elements::Values(values, _) => values.swap(start + a, start + b),
             Elements::Flat(_, words) => words.swap(start + a, start + b),
         }
     }
@@ -876,8 +886,30 @@ impl WzList {
         self.storage.strong_count()
     }
 
-    pub(super) fn drain_into(self, work: &mut Vec<Value>) {
-        self.storage.drain_into(work);
+    pub(in crate::interp) fn mark_domain_slots(&self) {
+        if let Elements::Values(_, slots) = &*self.storage {
+            slots.set(true);
+        }
+    }
+
+    pub(super) fn drain_into(mut self, work: &mut Vec<Value>) {
+        if self.is_unique() && matches!(&*self.storage, Elements::Values(_, slots) if slots.get()) {
+            if let Some(slot) = self.storage.make_mut().pop() {
+                crate::interp::heap::domain_slot_reclaimed();
+                if self.storage.len() != 0 {
+                    self.start = 0;
+                    self.len = self.storage.len();
+                    work.push(Value::List(self));
+                }
+                if let Value::Enum(fields) = slot {
+                    fields.drain_into(work);
+                } else {
+                    work.push(slot);
+                }
+            }
+        } else {
+            self.storage.drain_into(work);
+        }
     }
 
     /// The flat `Int` elements of a list whose window is its whole storage.
