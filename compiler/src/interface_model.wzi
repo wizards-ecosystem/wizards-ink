@@ -181,80 +181,90 @@ pub fn definition(found: World, def: world.Def, s: Syntax, written: NodeId?) -> 
     if def.sealed {
         return empty()
     }
-    let shape = definition_shape(found, def)
-    let node = written ?? return shape
-    var names = List<(String, String)>()
-    if def.kind == world.DefKind.EnumDef {
-        for variant in view.children_of(s, node, VariantDef) {
-            let prefix =
-                view.first_word(s, variant).map(fn(word) { "{word.text}." }) ?? ""
-            names.extend(renamed_keys(s, variant, prefix))
-        }
+    let node = written ?? return definition_shape(found, def)
+    let wire = if def.kind == world.DefKind.EnumDef {
+        view.children_of(s, node, VariantDef).map(fn(variant) { field_keys(s, variant) })
     } else {
-        names = renamed_keys(s, node, "")
+        [field_keys(s, node)]
     }
-    let keys = names.map(fn((name, key)) { encode("wire", [name, key]) })
-    let text = if names.len() == 0 {
-        shape.text
-    } else {
-        let shown = names.map(fn((name, key)) { "{name} as \"{key}\"" }).join("; ")
-        "{shape.text} {shown}"
-    }
-    form("definition", text, [shape.key, encode("wire-names", keys)])
+    definition_shape_with_keys(found, def, wire)
 }
 
-fn renamed_keys(s: Syntax, written: NodeId, prefix: String) -> List<(String, String)> {
-    var names = List<(String, String)>()
-    for field in view.children_of(s, written, FieldDef) {
-        let external = view.child(s, field, StringExpr) ?? continue
-        let name = view.first_word(s, field).map(fn(word) { word.text }) ?? ""
-        let key = string_text.plain(s, external)
-        if key != name {
-            names.push(("{prefix}{name}", key))
-        }
-    }
-    names
+fn field_keys(s: Syntax, written: NodeId) -> List<String> {
+    view
+        .children_of(s, written, FieldDef)
+        .map(
+            fn(field) {
+                let name = view.first_word(s, field).map(fn(word) { word.text }) ?? ""
+                view
+                    .child(s, field, StringExpr)
+                    .map(fn(external) { string_text.plain(s, external) })
+                    ?? name
+            },
+        )
+}
+
+fn wire_key(
+    rows: List<List<String>>,
+    variant: Int,
+    field: Int,
+    fallback: String,
+) -> String {
+    let row = rows.get(variant) ?? return fallback
+    row.get(field) ?? fallback
 }
 
 pub fn definition_shape(found: World, def: world.Def) -> Form {
+    definition_shape_with_keys(found, def, [])
+}
+
+fn definition_shape_with_keys(
+    found: World,
+    def: world.Def,
+    wire: List<List<String>>,
+) -> Form {
     if def.kind == world.DefKind.EnumDef {
-        let variants = def
-            .variants
-            .map(
-                fn(variant) {
-                    let payload = (0..variant.payload.len()).map(
-                        fn(index) {
-                            let ty = type_form(found, variant.payload[index], [])
-                            let label =
-                                variant.labels.get(index).map(fn(name) { "{name}: " })
-                                    ?? ""
-                            form("payload", "{label}{ty.text}, ", [label, ty.key])
-                        },
-                    )
-                    let text = if payload.len() == 0 {
-                        variant.name
+        var variants = List<Form>()
+        for at in 0..def.variants.len() {
+            let variant = def.variants[at]
+            let payload = (0..variant.payload.len()).map(
+                fn(index) {
+                    let ty = type_form(found, variant.payload[index], [])
+                    let name = variant.labels.get(index) ?? ""
+                    let label = if name == "" { "" } else { "{name}: " }
+                    let key = wire_key(wire, at, index, name)
+                    let alias = if name != "" && key != name {
+                        " as \"{key}\""
                     } else {
-                        "{variant.name}({payload.map(fn(part) { part.text }).join("")})"
+                        ""
                     }
-                    var fields = [variant.name]
-                    fields.extend(keys(payload))
-                    form("variant", "{text}; ", fields)
+                    form("payload", "{label}{ty.text}{alias}, ", [label, ty.key, key])
                 },
             )
+            let text = if payload.len() == 0 {
+                variant.name
+            } else {
+                "{variant.name}({payload.map(fn(part) { part.text }).join("")})"
+            }
+            var fields = [variant.name]
+            fields.extend(keys(payload))
+            variants.push(form("variant", "{text}; ", fields))
+        }
         return form(
             "variants",
             variants.map(fn(part) { part.text }).join(""),
             keys(variants),
         )
     }
-    let fields = def
-        .fields
-        .map(
-            fn(field) {
-                let ty = type_form(found, field.ty, [])
-                form("field", "{field.name}: {ty.text}; ", [field.name, ty.key])
-            },
-        )
+    let fields = (0..def.fields.len()).map(
+        fn(index) {
+            let field = def.fields[index]
+            let ty = type_form(found, field.ty, [])
+            let key = wire_key(wire, 0, index, field.name)
+            let alias = if key == field.name { "" } else { " as \"{key}\"" }
+            form("field", "{field.name}: {ty.text}{alias}; ", [field.name, ty.key, key])
+        },
+    )
     form("fields", fields.map(fn(part) { part.text }).join(""), keys(fields))
 }
 
