@@ -26,7 +26,7 @@ The [release workflow](https://github.com/wizards-ecosystem/wizards-ink/blob/mai
 | Linux  | x86-64, GNU libc  | `x86_64-unknown-linux-gnu`  | `.tar.gz` | First project and build |
 | Linux  | x86-64, musl libc | `x86_64-unknown-linux-musl` | `.tar.gz` | First project and build |
 
-The archives carry the compiler written in Wizzy, compiled by itself ([ADR-0244](../design/decisions/0244-the-first-preview-offers-x86-64-linux-only/)).
+The archives carry the compiler written in Wizzy. It can compile a subset of Wizzy that includes its own source. Rust verifies the compiler image, generates native code and links the executable ([ADR-0244](../design/decisions/0244-the-first-preview-offers-x86-64-linux-only/)).
 
 The release workflow builds both archives on Ubuntu 24.04, extracts them there and runs the [first project](../learn/first-project/) with each. "Build" means the check also links a standalone executable with `wzi build`. `wzi build` needs GNU libc with either archive; the GNU archive needs glibc 2.39 or newer.
 
