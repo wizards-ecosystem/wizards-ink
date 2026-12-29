@@ -1047,7 +1047,7 @@ impl<'program> Machine<'program> {
             Term::Loop(kind, body, _) => {
                 self.fire(Rule::RControl);
                 match kind {
-                    Loop::Iterate(_, iterable) => {
+                    Loop::Iterate { iterable, .. } => {
                         self.frames.push(Frame::IterStart(Rc::clone(term)));
                         self.control = Control::Eval(Rc::clone(iterable));
                     }
@@ -2580,12 +2580,15 @@ impl<'program> Machine<'program> {
 
     fn pass(&mut self, term: &T, mut iter: Iter) -> Stepped {
         self.fire(Rule::RControl);
+        let Term::Loop(Loop::Iterate { pat, linear, .. }, body, _) = &**term else {
+            unreachable!("an iteration frame holds its loop")
+        };
         let mut last_value = false;
         let item = match &mut iter {
             Iter::List { items, next } if *next < items.len() => {
                 let at = *next;
                 *next += 1;
-                if items.get(at).is_some_and(owns_leaf) {
+                if *linear {
                     items
                         .get_mut(at)
                         .map(|item| std::mem::replace(item, Value::Hole))
@@ -2636,9 +2639,6 @@ impl<'program> Machine<'program> {
                 Pending::Value(Value::unit()),
             );
             return Ok(());
-        };
-        let Term::Loop(Loop::Iterate(pat, _), body, _) = &**term else {
-            unreachable!("an iteration frame holds its loop")
         };
         let Term::Block(_, _, site) = **body else {
             unreachable!("a loop's body is a block")

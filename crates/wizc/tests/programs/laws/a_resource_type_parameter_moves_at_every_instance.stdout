@@ -12,6 +12,10 @@ paths join
 kept
 closed not passed
 paths join
+used
+closed iterated
+leaving the loop
+closed remaining
 closed passed down
 bottom
 back 0
@@ -34,6 +38,10 @@ paths join
 kept
 closed not passed
 paths join
+used
+closed iterated
+leaving the loop
+closed remaining
 closed passed down
 bottom
 back 0
@@ -56,6 +64,10 @@ paths join
 kept
 closed not passed
 paths join
+used
+closed iterated
+leaving the loop
+closed remaining
 closed passed down
 bottom
 back 0

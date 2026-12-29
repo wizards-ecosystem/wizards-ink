@@ -163,7 +163,7 @@ pub enum Stmt {
 
 #[derive(Debug)]
 pub enum Loop {
-    Iterate(Pat, T),
+    Iterate { pat: Pat, iterable: T, linear: bool },
     Pretest(T),
     Infinite,
 }

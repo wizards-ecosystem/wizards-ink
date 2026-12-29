@@ -2622,6 +2622,7 @@ impl<'checked> Elaborator<'checked> {
                                 );
                             }
                         }
+                        let linear = !self.copy(body, Self::written(body, *iterable));
                         let mut iterable = self.operand(body, *iterable)?;
                         if let Some(entries) = entries {
                             let args = vec![Arg {
@@ -2632,7 +2633,15 @@ impl<'checked> Elaborator<'checked> {
                         }
                         let pat = self.pattern(body, *pat)?;
                         let inner = self.expr(body, *inner)?;
-                        Term::Loop(Loop::Iterate(pat, iterable), inner, site)
+                        Term::Loop(
+                            Loop::Iterate {
+                                pat,
+                                iterable,
+                                linear,
+                            },
+                            inner,
+                            site,
+                        )
                     }
                     ast::LoopKind::While {
                         condition,

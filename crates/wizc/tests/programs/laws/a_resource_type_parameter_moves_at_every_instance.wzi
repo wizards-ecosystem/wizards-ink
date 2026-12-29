@@ -113,6 +113,11 @@ fn every<resource T>(made: fn(String) -> T uses io, use: fn(T) uses io) uses io 
     parted((made("first"), made("second")), use)
     on_one_path(made("passed"), true, use)
     on_one_path(made("not passed"), false, use)
+    for item in [made("iterated"), made("remaining")] {
+        use(item)
+        print("leaving the loop")
+        break
+    }
     down(made("passed down"), 1)
     let outcome = supervise {
         stopped(made("before the panic"), made("at the panic"), use)
