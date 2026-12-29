@@ -163,11 +163,13 @@ def standalone(root: Path) -> str | None:
 
 
 def identity(root: Path) -> str | None:
-    """Every host's `standalone` job printed the same program identity; one host shows nothing about the others."""
-    seen = {path.read_text(encoding="utf-8").strip() for path in IDENTITIES.rglob("*.txt")}
-    hosts = len(list(IDENTITIES.rglob("*.txt")))
-    if hosts < 2:
-        return f"{hosts} host identity found: a cross-host comparison needs two"
+    paths = sorted(IDENTITIES.rglob("*.txt"))
+    hosts = sorted(path.stem for path in paths)
+    if hosts != ["darwin", "linux", "windows"]:
+        return f"expected one macOS, Linux and Windows program identity each, found {hosts}"
+    seen = {path.read_text(encoding="utf-8").strip() for path in paths}
+    if not all(re.fullmatch(r"[0-9a-f]{64}", digest) for digest in seen):
+        return "a program identity is not a SHA-256 digest"
     return None if len(seen) == 1 else f"the hosts printed different identities: {sorted(seen)}"
 
 
