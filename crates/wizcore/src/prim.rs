@@ -1932,7 +1932,9 @@ fn percent(magnitude: f64, precision: Option<u32>) -> String {
     match precision {
         Some(precision) => {
             let precision = precision as usize;
-            let source = format!("{magnitude:.*}", precision + 2);
+            // Every finite binary64 value is a multiple of 2^-1074.
+            let digits = (precision + 2).min(1074);
+            let source = format!("{magnitude:.digits$}");
             let (integer, fraction) = source
                 .split_once('.')
                 .expect("percent source has two fractional digits");
@@ -1945,6 +1947,7 @@ fn percent(magnitude: f64, precision: Option<u32>) -> String {
             if precision > 0 {
                 shifted.push('.');
                 shifted.push_str(&fraction[2..]);
+                shifted.extend(std::iter::repeat_n('0', precision + 2 - digits));
             }
             shifted
         }

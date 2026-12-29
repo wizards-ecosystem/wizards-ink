@@ -1,0 +1,7 @@
+// run
+// rules: E-SUGAR
+fn main() {
+    let ratio = 0.125
+    let zeros = "0".repeat(65534)
+    assert "{ratio:.65535%}" == "12.5{zeros}%"
+}

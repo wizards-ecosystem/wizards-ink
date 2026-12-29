@@ -676,7 +676,9 @@ fn group_thousands(core: &str) -> String {
 fn render_percent_fixed(magnitude: f64, precision: u32) -> String {
     let precision = precision as usize;
     // Rounding x at p + 2 places is rounding 100x at p places.
-    let source = format!("{magnitude:.*}", precision + 2);
+    // Every finite binary64 value is a multiple of 2^-1074.
+    let digits = (precision + 2).min(1074);
+    let source = format!("{magnitude:.digits$}");
     let (integer, fraction) = source
         .split_once('.')
         .expect("percent source has two fractional digits");
@@ -689,6 +691,7 @@ fn render_percent_fixed(magnitude: f64, precision: u32) -> String {
     if precision > 0 {
         shifted.push('.');
         shifted.push_str(&fraction[2..]);
+        shifted.extend(std::iter::repeat_n('0', precision + 2 - digits));
     }
     shifted
 }
