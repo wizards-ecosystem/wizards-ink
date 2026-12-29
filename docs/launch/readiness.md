@@ -182,7 +182,9 @@ level is not a supported level.
 
 ## Gate 2: public preview
 
-Gate 2 closes milestone M5. Every item must hold for one immutable candidate source SHA.
+Gate 2 governs the first public preview (G-115). M5 also requires the paired agent
+comparison (G-137) and hosted platform qualification (G-139). Every item below must
+hold for one immutable candidate source SHA.
 The [agent rehearsal](../../evals/agents/README.md) tests that source and retains its
 evidence in a separate later commit; the evidence commit does not replace the release
 source. A waiver requires a written, publicly visible limitation and cannot waive
@@ -312,9 +314,9 @@ Visibility follows the checklist of [ADR-0235](../decisions/0235-the-repository-
   and follow-up are recorded
   ([ADR-0166](../decisions/0166-the-reader-study-gates-the-public-preview.md),
   [ADR-0218](../decisions/0218-the-integrator-holds-a-milestone-on-retained-evidence-and-fresh-agents-stand-in-for-outside-readers.md)).
-  The result shows whether agents predict Wizzy, not whether programmers do. Before the first
-  counted session, this gate decides how many distinct models make the six independent, how the
-  protocol's reader rules read for an agent, and what wording the result supports.
+  Six sessions ran on 2026-12-19 under the [agent reader rules](../../evals/predictability/protocol.md#agent-readers).
+  Report counts by model and complete the [follow-up](../../evals/predictability/protocol.md#follow-up-in-three-steps)
+  before sign-off. These results describe the named models only.
 
 ### Contributor and community readiness
 

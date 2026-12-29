@@ -27,9 +27,10 @@ The owner may overturn any holding by a record.
 - G-121 is a standing row ([ADR-0239](decisions/0239-seven-corrections-close-the-gate-1-audit.md)):
   the Gate 1 record cites its `argued` cases, and the theory track starts when Core stops moving at
   M4 (ADR-0234).
-- G-136: the study's readers are six fresh agent sessions, and Gate 2 first decides how the
-  protocol's reader rules read for an agent
-  ([ADR-0166](decisions/0166-the-reader-study-gates-the-public-preview.md), ADR-0218).
+- G-136: six sessions ran on 2026-12-19 under the
+  [agent reader rules](../evals/predictability/protocol.md#agent-readers).
+  The repairs require [follow-up](../evals/predictability/protocol.md#follow-up-in-three-steps)
+  before sign-off ([ADR-0166](decisions/0166-the-reader-study-gates-the-public-preview.md), ADR-0218).
 - G-137: the agent comparison runs on the rehearsal's hosts and models, which the owner
   operates.
 - G-111: the baseline is a gate record the integrator holds under ADR-0218.

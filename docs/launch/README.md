@@ -1,7 +1,7 @@
 # Wizzy launch strategy
 
-This directory holds the plan for presenting Wizzy to the public: positioning, claims, readiness
-and site operations. Contacting anyone is the owner's act, and [ADR-0235](../decisions/0235-the-repository-goes-public-when-a-checklist-holds-and-work-lands-on-main-continuously.md) governs publishing the repository.
+The repository is public. This directory sets out when to announce the first release,
+which claims the evidence supports and how to promote the site. The owner handles outreach.
 
 [STATUS.md](../../STATUS.md) owns implementation state and
 [ROADMAP.md](../../ROADMAP.md#program-map) owns sequence and acceptance. The
@@ -84,4 +84,4 @@ The strategy makes the following recommendations. Each remains the maintainer's 
 | ATTN-16 | What is the zero-install first touch if the browser playground is not ready at Beat 1? | A tested broken-program exercise repository in the Ziglings style. The playground remains strongly preferred and must run the release it claims to demonstrate. |
 | ATTN-17 | What agent enablement ships at Beat 1? | The linked `llms.txt`, Markdown doc routes, template `AGENTS.md`, and the agent primer; the MCP guide ships only if its transcript passes the release gate. |
 | ATTN-18 | May Wizzy claim that coding agents write it well? | Only with a published eval set and per-release pass rates, as a supporting story in its own later post. Never "AI-native" positioning. |
-| ATTN-19 | What funding surface exists at launch? | GitHub Sponsors from the first public day, plain-terms funding transparency, and a corporate anchor treated as an earned goal, not a claim. |
+| ATTN-19 | How should the project handle funding? | Open GitHub Sponsors at the first release and explain how the project uses the funds. Name a corporate sponsor only after it commits. |

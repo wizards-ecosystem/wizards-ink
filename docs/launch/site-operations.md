@@ -45,14 +45,15 @@ further routing change before making it.
 
 ### 1. Rehearse the candidate
 
-1. Make the repository public if it is not: the release workflow, a rehearsal included, stops in
-   its first job while it is private. Dispatch the manual release workflow at C with the intended tag. Download
-   `release-rehearsal-v<version>` and `wizzy-site-preview` from that run.
+1. Confirm the repository is public. Dispatch the manual [release workflow](../../.github/workflows/release.yml)
+   at C with the intended tag. Download `release-rehearsal-v<version>` and `wizzy-site-preview`
+   from that run within seven days, before the rehearsal bundle expires.
 2. Complete the installation and agent rehearsals using those exact archives, and run
    `python3 scripts/verify.py bootstrap --out <new-directory>` at C from a clean checkout on
    x86-64 Linux. Retain the original `dist/SHA256SUMS`, `candidate-build.json` and the
    bootstrap's `manifest.json` with the evidence in E.
-   Review the prompts, transcripts, project snapshots, and graders before pushing E.
+   Obtain the owner's approval to publish the prompts, transcripts, project snapshots and
+   graders before pushing E.
 3. Dispatch the workflow again at C with the same tag and `evidence_commit` set to the full SHA of
    E. This run validates E and requires every rebuilt archive to equal the rehearsed one, which a
    tag would otherwise try first in public.
@@ -66,18 +67,19 @@ further routing change before making it.
 
 ### 2. Approve the public archive
 
-1. Restrict GitHub's `production` environment to `main` and `v*`. Add the release owner
-   as required reviewer and disable administrator bypass when available. Create the
-   `release` environment used by crates.io Trusted Publishing with a required reviewer: a pushed
-   tag fails in its first job without one.
+1. Check both GitHub environments before pushing the tag. Confirm that `production` accepts
+   only the `main` branch and `v*` tags and requires the release owner to review deployments.
+   Confirm that `release` accepts only `v*` tags and requires a reviewer for crates.io Trusted
+   Publishing. Verify that administrator bypass is disabled wherever available.
 2. Set `WIZZY_AGENT_EVIDENCE_COMMIT` to the full SHA of E. Verify that E binds the tag
    to C, to the exact rehearsal archives and to the bootstrap of C.
 3. Push the signed tag at C. GitHub compares the complete rebuilt native and skill
    archive set with the rehearsal manifest before public attestation and publication.
-   Review and approve the `approve-site` job after the GitHub Release and crates.io
-   jobs finish and the candidate preview passes. This job attests and retains
-   `wizzy-site`. The archives pass between jobs as artifacts that last one day, so after that
-   re-run all jobs: "Re-run failed jobs" finds no inputs.
+   Review and approve `crates-io` in `release` after the GitHub Release is published.
+   Once that job and the candidate preview pass, review and approve `approve-site`
+   in `production`. This job attests and retains `wizzy-site` for 30 days.
+   If a retry needs the native or skill archives after their one-day retention period,
+   choose **Re-run all jobs** to rebuild them.
 
 ### 3. Upload and probe the exact archive
 
@@ -119,7 +121,7 @@ node site/scripts/probe-deployment.mjs --origin "$preview" \
      --redirect-origin https://www.wizzylang.org
    ```
 
-3. Confirm the preview URL still requires Access. Set the repository homepage to
+3. Confirm the preview URL still requires Access and the repository homepage points to
    `https://wizzylang.org`. Retain the promoted and preceding version IDs, tested
    source SHA, deployment time, and probe results in the launch record.
 
