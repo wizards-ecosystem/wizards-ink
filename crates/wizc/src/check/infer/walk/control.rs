@@ -612,14 +612,17 @@ impl Walk<'_> {
                 }
                 checker.bind_binder_pattern(param.pat, ty, false, true, Some(root))?;
             }
-            let expected = if checker.names_numeric_domain(&return_type)? {
+            let contextual = checker.names_numeric_domain(&return_type)?;
+            let expected = if contextual {
                 Some(checker.copy_ty(&return_type)?)
             } else {
                 None
             };
             walk.next(move |checker, walk| {
                 let body_ty = walk.take()?;
-                checker.check_body_result(function.body, &body_ty, &return_type)?;
+                if !contextual {
+                    checker.check_body_result(function.body, &body_ty, &return_type)?;
+                }
                 retire::finish(checker.budget, (body_ty, return_type), Ok(()))?;
                 checker.settle_rejected_frame(&frame)?;
                 checker.pop_body()?;
