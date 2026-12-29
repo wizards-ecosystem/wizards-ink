@@ -206,15 +206,30 @@ fn repo() -> &'static Path {
 }
 
 fn normalized(text: &str) -> String {
+    normalized_root(
+        &text
+            .replace("\r\n", "\n")
+            .replace(
+                &format!("toolchain {}", env!("CARGO_PKG_VERSION")),
+                "toolchain <toolchain>",
+            )
+            .replace(&format!("reads {}", Level::listed()), "reads <levels>"),
+    )
+}
+
+fn normalized_root(text: &str) -> String {
     let root = repo().display().to_string();
-    text.replace("\r\n", "\n")
-        .replace(
-            &format!("toolchain {}", env!("CARGO_PKG_VERSION")),
-            "toolchain <toolchain>",
-        )
-        .replace(&format!("reads {}", Level::listed()), "reads <levels>")
+    let ordinary = root.strip_prefix(r"\\?\").unwrap_or(&root);
+    let replaced = text
         .replace(&root, "<repo>")
-        .replace(&root.replace('\\', "/"), "<repo>")
+        .replace(&root.replace('\\', "/"), "<repo>");
+    if ordinary == root {
+        replaced
+    } else {
+        replaced
+            .replace(ordinary, "<repo>")
+            .replace(&ordinary.replace('\\', "/"), "<repo>")
+    }
 }
 
 fn read(path: &Path) -> String {
@@ -369,7 +384,11 @@ fn header(source: &str) -> Header {
 }
 
 fn label_of(path: &Path) -> String {
-    path.strip_prefix(repo())
+    let path = path.to_string_lossy();
+    let root = repo().to_string_lossy();
+    let path = Path::new(path.strip_prefix(r"\\?\").unwrap_or(&path));
+    let root = Path::new(root.strip_prefix(r"\\?\").unwrap_or(&root));
+    path.strip_prefix(root)
         .unwrap_or(path)
         .display()
         .to_string()
@@ -746,10 +765,7 @@ fn normalized_bytes(bytes: &[u8]) -> Vec<u8> {
     let Ok(text) = std::str::from_utf8(bytes) else {
         return bytes.to_vec();
     };
-    let root = repo().display().to_string();
-    text.replace(&root, "<repo>")
-        .replace(&root.replace('\\', "/"), "<repo>")
-        .into_bytes()
+    normalized_root(text).into_bytes()
 }
 
 fn blessed(path: &Path, actual: &[u8], default: &[u8], bless: bool) -> Option<String> {

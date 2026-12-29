@@ -78,13 +78,15 @@ pub fn outline(modules: &[ModuleData], root: &str) -> Result<String, CompilerErr
             continue;
         }
         let path = module.path.strip_prefix(root).unwrap_or(&module.path);
+        let path = path.trim_start_matches(['/', '\\']);
+        let path = if cfg!(windows) {
+            std::borrow::Cow::Owned(path.replace('\\', "/"))
+        } else {
+            std::borrow::Cow::Borrowed(path)
+        };
         line(
             &mut text,
-            format_args!(
-                "module {} {}",
-                module.name,
-                quoted(path.trim_start_matches(['/', '\\']))
-            ),
+            format_args!("module {} {}", module.name, quoted(&path)),
         );
         let ast = module.ast();
         for (at, item) in ast.items.iter().enumerate() {

@@ -346,25 +346,36 @@ impl Os {
             .enumerate()
         {
             let standard = [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE][index];
-            theirs.push(match mode {
-                Stdio::Inherit => inherited(standard)?,
-                Stdio::Null => null_device()?,
-                Stdio::Piped => {
-                    let (server, client) = Self::pipe_pair(index != 0)?;
-                    ours[index] = Some(server);
-                    client
+            theirs.push(
+                match mode {
+                    Stdio::Inherit => inherited(standard),
+                    Stdio::Null => null_device(),
+                    Stdio::Piped => {
+                        let (server, client) = Self::pipe_pair(index != 0).map_err(|error| {
+                            io::Error::new(error.kind(), format!("child pipe {index}: {error}"))
+                        })?;
+                        ours[index] = Some(server);
+                        Ok(client)
+                    }
                 }
-            });
+                .map_err(|error| {
+                    io::Error::new(error.kind(), format!("child stream {index}: {error}"))
+                })?,
+            );
         }
 
-        let port = self.port()?;
-        let job = kill_on_close_job(port)?;
+        let port = self
+            .port()
+            .map_err(|error| io::Error::new(error.kind(), format!("child port: {error}")))?;
+        let job = kill_on_close_job(port)
+            .map_err(|error| io::Error::new(error.kind(), format!("child job: {error}")))?;
 
         let mut inherited_handles: Vec<HANDLE> = theirs.iter().map(raw).collect();
         inherited_handles.sort_unstable();
         inherited_handles.dedup();
         let mut storage = Vec::new();
-        let attributes = attribute_list(&mut storage, &inherited_handles, raw(&job))?;
+        let attributes = attribute_list(&mut storage, &inherited_handles, raw(&job))
+            .map_err(|error| io::Error::new(error.kind(), format!("child attributes: {error}")))?;
         let list = attributes.0;
 
         // SAFETY: plain data, zero is every field unset.
@@ -391,16 +402,26 @@ impl Os {
                 (&raw const startup).cast(),
                 &raw mut information,
             )
-        })?;
+        })
+        .map_err(|error| io::Error::new(error.kind(), format!("child creation: {error}")))?;
         drop(attributes);
-        let process = owned(information.hProcess)?;
-        drop(owned(information.hThread)?);
+        let process = owned(information.hProcess)
+            .map_err(|error| io::Error::new(error.kind(), format!("child process: {error}")))?;
+        drop(
+            owned(information.hThread)
+                .map_err(|error| io::Error::new(error.kind(), format!("child thread: {error}")))?,
+        );
         drop(theirs);
 
         let mut handles = [None; 3];
         let mut failure = None;
         for (index, server) in ours.into_iter().enumerate() {
-            match server.map(|server| self.adopt_pipe(server)).transpose() {
+            match server
+                .map(|server| self.adopt_pipe(server))
+                .transpose()
+                .map_err(|error| {
+                    io::Error::new(error.kind(), format!("child pipe {index}: {error}"))
+                }) {
                 Ok(handle) => handles[index] = handle,
                 Err(error) => {
                     failure.get_or_insert(error);

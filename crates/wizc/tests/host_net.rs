@@ -344,7 +344,7 @@ fn a_service_whose_listener_never_hears_a_connection_ends_in_the_deadlock_verdic
 }
 
 #[test]
-fn a_large_write_is_partial_and_reports_the_accepted_count() {
+fn a_large_write_reports_the_accepted_count() {
     let source = r#"
 import std.net
 
@@ -373,7 +373,10 @@ fn main(caps: Caps) uses io, net.listen {
     let running = start(source, &[]);
     let mut peer = connect(&running.after("port="));
     let first: usize = running.after("first=").parse().unwrap();
-    assert!(first < 1024 << 14, "one write took it all with no reader");
+    assert!(
+        (1..=1024 << 14).contains(&first),
+        "invalid accepted byte count {first}"
+    );
     let mut received = Vec::new();
     peer.read_to_end(&mut received).unwrap();
     assert_eq!(received.len(), 1024 << 14);

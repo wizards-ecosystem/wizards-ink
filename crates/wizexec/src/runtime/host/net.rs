@@ -7,9 +7,15 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
 use rustix::event::{PollFd, PollFlags};
+use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
 use rustix::io::Errno;
-use rustix::net::{AddressFamily, SocketFlags, SocketType, connect, socket_with};
-use rustix::pipe::{PipeFlags, pipe_with};
+#[cfg(target_vendor = "apple")]
+use rustix::io::{FdFlags, fcntl_getfd, fcntl_setfd};
+#[cfg(target_vendor = "apple")]
+use rustix::net::socket;
+use rustix::net::{AddressFamily, SocketType, connect};
+#[cfg(not(target_vendor = "apple"))]
+use rustix::net::{SocketFlags, socket_with};
 
 use super::resolve::{CONNECT_LIMIT, Resolved, Waker, admit_all, resolve, timed_out};
 use super::{Completion, HostOp, OpId, Reply};
@@ -108,12 +114,20 @@ fn open(address: SocketAddr) -> io::Result<TcpStream> {
     } else {
         AddressFamily::INET6
     };
+    #[cfg(not(target_vendor = "apple"))]
     let fd = socket_with(
         family,
         SocketType::STREAM,
         SocketFlags::CLOEXEC | SocketFlags::NONBLOCK,
         None,
     )?;
+    #[cfg(target_vendor = "apple")]
+    let fd = {
+        let fd = socket(family, SocketType::STREAM, None)?;
+        fcntl_setfd(&fd, fcntl_getfd(&fd)? | FdFlags::CLOEXEC)?;
+        fcntl_setfl(&fd, fcntl_getfl(&fd)? | OFlags::NONBLOCK)?;
+        fd
+    };
     match connect(&fd, &address) {
         Ok(()) | Err(Errno::INPROGRESS) => Ok(TcpStream::from(fd)),
         Err(error) => Err(error.into()),
@@ -123,7 +137,11 @@ fn open(address: SocketAddr) -> io::Result<TcpStream> {
 impl Net {
     fn waker(&mut self) -> io::Result<Waker> {
         if self.wake.is_none() {
-            let (read, write) = pipe_with(PipeFlags::CLOEXEC | PipeFlags::NONBLOCK)?;
+            let (read, write) = io::pipe()?;
+            let (read, write): (OwnedFd, OwnedFd) = (read.into(), write.into());
+            for fd in [&read, &write] {
+                fcntl_setfl(fd, fcntl_getfl(fd)? | OFlags::NONBLOCK)?;
+            }
             self.wake = Some(Wake {
                 read,
                 write: Arc::new(write),
