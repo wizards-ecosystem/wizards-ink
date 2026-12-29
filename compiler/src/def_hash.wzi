@@ -127,8 +127,7 @@ pub fn graph(snapshot: Snapshot, side: String) -> Result<String, String> {
         let function = found.fns[id]
         function_ids[(function.module, function.item)] = id
     }
-    for index in 0..snapshot.count {
-        let module = snapshot.modules[index]
+    for module in snapshot.modules {
         let name = resolve.qualified(module.key)
         let sha256 = try digest(
             name,
