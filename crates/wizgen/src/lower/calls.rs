@@ -15,6 +15,10 @@ impl<M: Module> Emit<'_, '_, '_, M> {
     }
 
     pub(super) fn link_caller(&mut self) -> Option<Value> {
+        self.link_caller_at(self.pc)
+    }
+
+    pub(super) fn link_caller_at(&mut self, pc: usize) -> Option<Value> {
         if !self.compiler.tasks || self.guest.is_none() {
             return None;
         }
@@ -31,7 +35,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             self.ctx,
             abi::CONTEXT_CALLER,
         );
-        let site = self.site();
+        let site = self.site_at(pc);
         let frame = self.b.ins().stack_addr(types::I64, slot, 0);
         self.b.ins().store(
             MemFlagsData::trusted(),

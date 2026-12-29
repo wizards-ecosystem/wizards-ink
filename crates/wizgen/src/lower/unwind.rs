@@ -8,11 +8,15 @@ use super::body::Emit;
 
 impl<M: Module> Emit<'_, '_, '_, M> {
     pub(super) fn site(&mut self) -> Value {
+        self.site_at(self.pc)
+    }
+
+    pub(super) fn site_at(&mut self, pc: usize) -> Value {
         self.b.ins().iconst(
             types::I32,
             i64::from(
                 self.guest
-                    .map_or(abi::SiteId::CALLER.0, |guest| guest.sites + self.pc as u32),
+                    .map_or(abi::SiteId::CALLER.0, |guest| guest.sites + pc as u32),
             ),
         )
     }
@@ -156,12 +160,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             .brif(pending, check, &[], done, carried.as_slice());
         self.b.switch_to_block(check);
         self.b.set_cold_block(check);
-        let previous = released.and_then(|released| {
-            let pc = std::mem::replace(&mut self.pc, released);
-            let previous = self.link_caller();
-            self.pc = pc;
-            previous
-        });
+        let previous = released.and_then(|pc| self.link_caller_at(pc));
         let call = self.b.ins().call(self.runtime.collect, &[self.ctx]);
         let status = self.b.inst_results(call)[0];
         self.unlink_caller(previous);
@@ -169,16 +168,19 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             let next = self.merge_status(failed, status);
             self.b.ins().jump(done, &[next.into()]);
         } else {
-            let refused = self.failure_block();
-            self.b.ins().brif(status, refused, &[], done, &[]);
+            let trace = self.b.create_block();
+            self.b.ins().brif(status, trace, &[], done, &[]);
+            self.b.switch_to_block(trace);
+            let site = self.site_at(released.expect("a release between instructions"));
+            self.b.ins().call(self.runtime.trace, &[self.ctx, site]);
+            self.propagate();
         }
         self.b.switch_to_block(done);
         failed.map(|_| self.b.block_params(done)[0])
     }
 
     fn scope_call(&mut self, action: abi::ScopeAction, pc: usize) -> Value {
-        let location = self.guest().sites + pc as u32;
-        let site = self.b.ins().iconst(types::I32, i64::from(location));
+        let site = self.site_at(pc);
         let action = self.b.ins().iconst(types::I32, action as i64);
         let call = self
             .b
