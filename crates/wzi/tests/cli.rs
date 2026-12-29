@@ -156,6 +156,16 @@ fn main() {
 #[test]
 fn a_query_uses_diagnostic_positions_and_keeps_ranked_fits_in_brief_answers() {
     let root = project("query");
+    let graph = |source: &str| {
+        std::fs::write(root.join("src/main.wzi"), source).unwrap();
+        let output = wzi(&root, &["query", "graphHash", "--file", "src/main.wzi"]);
+        assert!(output.status.success(), "{}", text(&output));
+        serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()
+    };
+    let first = graph("fn main() {}\n");
+    assert_eq!(first["scheme"], "graph-1");
+    assert_eq!(first, graph("fn  main() { }\n"));
+    assert_ne!(first, graph("fn main() { let _ = 1 }\n"));
     write_main(&root, "fn main() {\n    let _: Int = ???\n}\n");
     let ask = |question, column, flags: &[&str]| {
         let mut args = vec![

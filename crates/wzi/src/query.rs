@@ -20,6 +20,7 @@ const QUESTIONS: &[&str] = &[
     "holes",
     "fits",
     "contextFor",
+    "graphHash",
 ];
 
 #[derive(clap::Args)]
@@ -106,12 +107,9 @@ impl Args {
             ));
         }
         let position = self.line.zip(self.column).zip(self.file.as_deref());
-        let params = match (question.params.is_empty(), position) {
-            (false, Some(((line, column), file))) => {
-                json!({ "file": file, "line": line - 1, "column": column - 1 })
-            }
-            (true, None) if self.file.is_none() || self.root.is_none() => json!({}),
-            (true, _) => {
+        let params = match (question.params, position) {
+            ([], None) if self.file.is_none() || self.root.is_none() => json!({}),
+            ([], _) => {
                 return Err(request_error(
                     request,
                     format_args!(
@@ -120,7 +118,19 @@ impl Args {
                     ),
                 ));
             }
-            (false, None) => {
+            ([param], _) if param.name == "file" => {
+                let (Some(file), None) = (self.file.as_deref(), position) else {
+                    return Err(request_error(
+                        request,
+                        format_args!("`{}` needs `--file` and no position", question.name),
+                    ));
+                };
+                json!({ "file": file })
+            }
+            (_, Some(((line, column), file))) => {
+                json!({ "file": file, "line": line - 1, "column": column - 1 })
+            }
+            (_, None) => {
                 return Err(request_error(
                     request,
                     format_args!(
