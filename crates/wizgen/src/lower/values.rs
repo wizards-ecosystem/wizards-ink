@@ -1,5 +1,5 @@
-use cranelift::codegen::ir::{FuncRef, MemFlagsData};
-use cranelift::module::Module;
+use cranelift::codegen::ir::{FuncRef, GlobalValueData, MemFlagsData};
+use cranelift::module::{DataId, FuncId, Module};
 use cranelift::prelude::FunctionBuilder;
 use cranelift::prelude::{Block, InstBuilder, IntCC, Type as Machine, Value, Variable, types};
 use wizexec::compiled::abi::{self, LayoutId};
@@ -10,14 +10,38 @@ use super::layouts::Form;
 use super::signatures::parts;
 
 impl<M: Module> Emit<'_, '_, '_, M> {
+    // JIT code and data can be mapped more than 2 GiB apart. A pointer, unlike a call, cannot use a veneer.
+    pub(super) fn function_address(&mut self, target: FuncId) -> Value {
+        let function = self
+            .compiler
+            .module
+            .declare_func_in_func(target, self.b.func);
+        if matches!(self.compiler.placement, super::Placement::Independent) {
+            self.b.func.dfg.ext_funcs[function].colocated = false;
+        }
+        self.b.ins().func_addr(types::I64, function)
+    }
+
+    pub(super) fn data_address(&mut self, target: DataId) -> Value {
+        let data = self
+            .compiler
+            .module
+            .declare_data_in_func(target, self.b.func);
+        if matches!(self.compiler.placement, super::Placement::Independent)
+            && let GlobalValueData::Symbol { colocated, .. } = &mut self.b.func.global_values[data]
+        {
+            *colocated = false;
+        }
+        self.b.ins().symbol_value(types::I64, data)
+    }
+
     pub(super) fn static_value(
         &mut self,
         layout: LayoutId,
         literal: super::Static,
     ) -> Result<Value, String> {
         let data = self.compiler.data(layout, literal)?;
-        let data = self.compiler.module.declare_data_in_func(data, self.b.func);
-        let pointer = self.b.ins().symbol_value(types::I64, data);
+        let pointer = self.data_address(data);
         self.retain(pointer);
         Ok(pointer)
     }

@@ -134,7 +134,7 @@ impl Executable {
 pub fn load(program: &Program, launch: &Launch, optimized: bool) -> Result<Executable, String> {
     let mut module = JitCode(ManuallyDrop::new(super::jit_module(optimized)?));
     let verified = VerifiedLaunch::new(program, launch).map_err(|error| error.to_string())?;
-    let code = lower(verified, &mut *module)?;
+    let code = lower(verified, &mut *module, Placement::Independent)?;
     module
         .finalize_definitions()
         .map_err(|error| error.to_string())?;
@@ -217,7 +217,14 @@ enum Static {
     Function(FuncId),
 }
 
+#[derive(Clone, Copy)]
+enum Placement {
+    Independent,
+    Linked,
+}
+
 struct Compiler<'module, M> {
+    placement: Placement,
     program: &'module Program,
     module: &'module mut M,
     runtime: Runtime<FuncId>,
@@ -235,7 +242,11 @@ struct Compiler<'module, M> {
     adapter_frame: usize,
 }
 
-fn lower(verified: VerifiedLaunch<'_>, module: &mut impl Module) -> Result<Code, String> {
+fn lower(
+    verified: VerifiedLaunch<'_>,
+    module: &mut impl Module,
+    placement: Placement,
+) -> Result<Code, String> {
     let (program, types) = verified.into_parts();
     let main = program.main.ok_or("native program needs a main function")?;
     let id = program.fns[main.function.0 as usize];
@@ -243,6 +254,7 @@ fn lower(verified: VerifiedLaunch<'_>, module: &mut impl Module) -> Result<Code,
     analysis.types.replace(types.clone());
     let runtime = Runtime::declare(module)?;
     let mut compiler = Compiler {
+        placement,
         program,
         module,
         runtime,

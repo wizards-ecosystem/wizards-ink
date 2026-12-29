@@ -22,11 +22,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         let layout = self.compiler.layouts.environment(program, instance)?;
         let fields = self.compiler.layouts.layout(layout).fields.clone();
         let target = self.compiler.declare_instance(instance)?;
-        let function = self
-            .compiler
-            .module
-            .declare_func_in_func(target, self.b.func);
-        let code = self.b.ins().func_addr(types::I64, function);
+        let code = self.function_address(target);
         let object = self.fixed_block(layout);
         self.allocated(object);
         self.b

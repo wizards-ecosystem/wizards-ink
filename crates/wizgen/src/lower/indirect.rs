@@ -76,11 +76,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             self.compiler.dispatch.insert(key, table);
             table
         };
-        let data = self
-            .compiler
-            .module
-            .declare_data_in_func(table, self.b.func);
-        let base = self.b.ins().symbol_value(types::I64, data);
+        let base = self.data_address(table);
         let slot = self.b.ins().load(
             types::I64,
             MemFlagsData::trusted(),

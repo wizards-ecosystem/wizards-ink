@@ -31,7 +31,7 @@ pub fn object(
         .encode(record.profile, policy)
         .map_err(|error| format!("cannot build an executable: {error}"))?;
     let mut module = object_module(target)?;
-    let code = lower(verified, &mut module)?;
+    let code = lower(verified, &mut module, super::Placement::Linked)?;
     let mut metadata = Metadata::unlinked(&code.layouts, &program.world)?;
     let mut closers = Vec::new();
     for &(index, target) in &metadata.closers {

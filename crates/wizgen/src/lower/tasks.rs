@@ -102,11 +102,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             self.compiler.task_entries.insert(closure_ty, adapter);
             adapter
         };
-        let adapter = self
-            .compiler
-            .module
-            .declare_func_in_func(adapter, self.b.func);
-        Ok(self.b.ins().func_addr(types::I64, adapter))
+        Ok(self.function_address(adapter))
     }
 
     pub(super) fn task_handle(&mut self, dst: Reg, source: Reg, join: bool) -> Result<(), String> {
