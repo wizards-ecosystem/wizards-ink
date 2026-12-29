@@ -521,7 +521,14 @@ fn exchange(port: &str, request: &str) -> String {
 #[test]
 fn the_http_service_example_serves_greet_and_health_and_answers_bad_requests() {
     let source = SERVICE.replace("net.listen(host, 8080)", "net.listen(host, 0)");
-    let flags = ["io", "secrets", "net.listen"].map(str::to_string);
+    let flags = [
+        "io",
+        "secrets",
+        "fs.read:.",
+        "net.listen:127.0.0.1",
+        "net.connect:127.0.0.1",
+    ]
+    .map(str::to_string);
     let running = start(&source, &flags);
     let port = running.after("listening on :");
     let token = running.after("preview token ");
@@ -540,6 +547,8 @@ fn the_http_service_example_serves_greet_and_health_and_answers_bad_requests() {
     );
     let health = get("/health", "");
     assert!(health.starts_with("HTTP/1.1 200 OK\r\n") && health.ends_with("up"));
+    let upstream = get("/upstream", "");
+    assert!(upstream.starts_with("HTTP/1.1 200 OK\r\n") && upstream.ends_with("upstream: up"));
     assert!(get("/nope", "").starts_with("HTTP/1.1 404 Not Found\r\n"));
     let posted = exchange(
         &port,

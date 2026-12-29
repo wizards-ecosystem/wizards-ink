@@ -322,7 +322,7 @@ fn repl(args: &[&str], input: &str) -> std::process::Output {
 fn a_retained_local_keeps_its_type() {
     let output = repl(
         &[],
-        "let n = sum([1, 2])\nfn sum(xs: List<Int>) -> String {\n    \"mine\"\n}\nprint(\"after\")\nprint(\"{n}\")\n:q\n",
+        "let n = sum\nfn sum(xs: List<Int>) -> String {\n    \"mine\"\n}\nprint(\"after\")\nprint(\"{n([1, 2])}\")\n:q\n",
     );
     assert!(output.status.success(), "{}", text(&output));
     let answer = String::from_utf8_lossy(&output.stdout);

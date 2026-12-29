@@ -65,9 +65,9 @@ fn readme(root: Caps) -> http.Response uses fs.read {
     }
 }
 
-fn upstream(root: Caps) -> http.Response uses net.connect {
+fn upstream(root: Caps, port: Int) -> http.Response uses net.connect {
     match net.host(root, "127.0.0.1") {
-        Ok(host) => match http.endpoint("http", host, 8080, "/") {
+        Ok(host) => match http.endpoint("http", host, port, "/") {
             Ok(endpoint) => match http.get(endpoint, "/health") {
                 Ok(body) => http.ok("upstream: {body}")
                 Err(error) => http.respond(502, "upstream: {http.message(error)}")
@@ -78,14 +78,14 @@ fn upstream(root: Caps) -> http.Response uses net.connect {
     }
 }
 
-fn route(req: http.Request, session: Session, root: Caps) -> http.Response
+fn route(req: http.Request, session: Session, root: Caps, port: Int) -> http.Response
     uses fs.read, net.connect
 {
     match req.path() {
         "/greet" => greet(req)
         "/health" => health(req)
         "/readme" => readme(root)
-        "/upstream" => upstream(root)
+        "/upstream" => upstream(root, port)
         "/preview" => preview(req, session)
         _ => http.not_found()
     }
@@ -101,7 +101,8 @@ fn main(caps: Caps) uses fs.read, io, net, secrets {
     }
     let host = net.host(caps, "127.0.0.1").unwrap()
     let listener = net.listen(host, 8080).unwrap()
-    print("listening on :{net.local_port(listener)}")
+    let port = net.local_port(listener)
+    print("listening on :{port}")
     print("preview token {secrets.expose(session.token).unwrap()}")
-    http.serve(caps, listener, fn(req, root) { route(req, session, root) })
+    http.serve(caps, listener, fn(req, root) { route(req, session, root, port) })
 }
