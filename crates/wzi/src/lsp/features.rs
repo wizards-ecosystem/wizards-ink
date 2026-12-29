@@ -454,6 +454,43 @@ pub(super) fn rename_at(
         .map_err(|error| wizc::service::rename_query_error(request, error))
 }
 
+pub(super) fn references_at(
+    request: &CompilerRequest,
+    service: &Service,
+    params: &Value,
+) -> Result<Vec<Location>, QueryError> {
+    let position = lsp_position(request, params)?;
+    let include_declaration = params
+        .pointer("/context/includeDeclaration")
+        .and_then(Value::as_bool)
+        .ok_or_else(|| {
+            request_error(
+                request,
+                format_args!("references need context.includeDeclaration"),
+            )
+        })?;
+    let (session, offset) = selected_position(request, service, &position)?;
+    session
+        .references_with_request(request, &position.path, offset, include_declaration)
+        .map_err(|error| wizc::service::rename_query_error(request, error))
+}
+
+pub(super) fn reference_locations(
+    request: &CompilerRequest,
+    service: &Service,
+    document_uris: &HashMap<String, String>,
+    locations: &[Location],
+) -> Result<Vec<DefinitionReply>, QueryError> {
+    let mut output = Vec::new();
+    let mut capacity = 0;
+    for location in locations {
+        request.work(1)?;
+        let reply = definition_location(request, service, document_uris, location)?;
+        request.push_vec(&mut output, &mut capacity, reply)?;
+    }
+    Ok(output)
+}
+
 pub(super) fn lsp_position(
     request: &CompilerRequest,
     params: &Value,

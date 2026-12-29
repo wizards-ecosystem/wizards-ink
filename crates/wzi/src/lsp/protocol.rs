@@ -346,6 +346,8 @@ struct ServerCapabilities {
     completion_provider: CompletionOptions,
     #[serde(rename = "definitionProvider")]
     definition_provider: bool,
+    #[serde(rename = "referencesProvider")]
+    references_provider: bool,
     #[serde(rename = "documentFormattingProvider")]
     document_formatting_provider: bool,
     #[serde(rename = "hoverProvider")]
@@ -497,6 +499,7 @@ pub(super) fn initialize_result(capabilities: ClientCapabilities) -> InitializeR
                 trigger_characters: ["."],
             },
             definition_provider: true,
+            references_provider: true,
             document_formatting_provider: true,
             hover_provider: true,
             position_encoding: "utf-16",

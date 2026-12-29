@@ -506,6 +506,7 @@ pub(super) fn request_method(method: &str) -> bool {
             | "shutdown"
             | "textDocument/hover"
             | "textDocument/definition"
+            | "textDocument/references"
             | "textDocument/rename"
             | "textDocument/completion"
             | "textDocument/codeAction"

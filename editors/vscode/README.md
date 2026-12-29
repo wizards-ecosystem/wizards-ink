@@ -1,7 +1,7 @@
 # Wizzy for Visual Studio Code
 
 Open a `.wzi` file for highlighting and live compiler diagnostics. The extension uses
-`wzi lsp` for hover, completion, definitions, formatting, rename, and compiler quick
+`wzi lsp` for hover, completion, definitions, references, formatting, rename, and compiler quick
 fixes. Set an untitled buffer's language mode to **Wizzy** to try a standalone program.
 
 ## Build and install

@@ -404,6 +404,7 @@ fn classify(method: String) -> Method {
             "textDocument/completion" |
             "textDocument/hover" |
             "textDocument/definition" |
+            "textDocument/references" |
             "textDocument/rename" |
             "textDocument/formatting" => Method.Feature
         _ => Method.Other
@@ -651,6 +652,7 @@ fn initialize(
                 ),
             ),
             tool_json.member("definitionProvider", json.Value.Bool(true)),
+            tool_json.member("referencesProvider", json.Value.Bool(true)),
             tool_json.member("hoverProvider", json.Value.Bool(true)),
             tool_json.member("renameProvider", json.Value.Bool(true)),
             tool_json.member("documentFormattingProvider", json.Value.Bool(true)),
@@ -919,6 +921,44 @@ fn feature(
             ),
         )
         return failed(workspace_edit(server, snapshot, change))
+    }
+    if method == "textDocument/references" {
+        let context = tool_json.get(params, "context") ?? json.Value.Null
+        let include_declaration = match tool_json.get(context, "includeDeclaration") {
+            Some(json.Value.Bool(include)) => include
+            _ => return Err((-32602, "references need context.includeDeclaration"))
+        }
+        let (snapshot, sites) = try invalid(
+            query_service.references(
+                server.service,
+                path,
+                at,
+                Units.Utf16,
+                include_declaration,
+            ),
+        )
+        var locations = List<json.Value>()
+        for (index, start, end) in sites {
+            let source = snapshot.units[index]
+            let location = Location(source, start: start, end: end)
+            locations.push(
+                tool_json.object(
+                    [
+                        tool_json.member(
+                            "uri",
+                            json
+                                .Value
+                                .Text(document_uri(server, snapshot.modules[index].path)),
+                        ),
+                        tool_json.member(
+                            "range",
+                            tool_locations.range(location, Units.Utf16),
+                        ),
+                    ],
+                ),
+            )
+        }
+        return Ok(json.Value.Array(locations))
     }
     let (snapshot, cursor) = try invalid(
         query_service.selection(server.service, path, at, Units.Utf16),

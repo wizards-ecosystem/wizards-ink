@@ -31,7 +31,7 @@ use documents::{
 use features::{
     CompletionOwners, FormattedDocument, code_actions, completion_items, definition_location,
     formatted_document, formatted_edit, lsp_position, member_context, nameable_completion_owners,
-    prefix_at, rename_at, selected_position, workspace_edit,
+    prefix_at, reference_locations, references_at, rename_at, selected_position, workspace_edit,
 };
 use identity::{
     document_version_with_request, document_with_request, root_path_with_request,
@@ -118,6 +118,7 @@ impl<'output> Server<'output> {
             "textDocument/didClose" => self.did_close(request, params)?,
             "textDocument/hover" => self.hover(request, id, params)?,
             "textDocument/definition" => self.definition(request, id, params)?,
+            "textDocument/references" => self.references(request, id, params)?,
             "textDocument/rename" => self.rename(request, id, params)?,
             "textDocument/completion" => self.completion(request, id, params)?,
             "textDocument/codeAction" => self.code_action(request, id, params)?,
@@ -429,6 +430,28 @@ impl<'output> Server<'output> {
                         change,
                     )?;
                     prepare_reply(request, id, &edit)
+                })
+            }
+            Err(error) => publish_invalid_params(self.output, request, id, error),
+        }
+    }
+
+    fn references(
+        &mut self,
+        request: &CompilerRequest,
+        id: Option<Value>,
+        params: &Value,
+    ) -> std::io::Result<()> {
+        match references_at(request, &self.service, params) {
+            Ok(locations) => {
+                publish_temporary_reply(self.output, request, id, locations, |locations, id| {
+                    let replies = reference_locations(
+                        request,
+                        &self.service,
+                        &self.documents.document_uris,
+                        locations,
+                    )?;
+                    prepare_reply(request, id, &replies)
                 })
             }
             Err(error) => publish_invalid_params(self.output, request, id, error),

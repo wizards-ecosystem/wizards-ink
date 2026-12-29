@@ -13,14 +13,17 @@ use std::hash::Hash;
 use std::path::Path;
 use std::sync::Arc;
 
+use crate::api::Location;
+use crate::api::projection::Projection;
 use crate::api::retirement::charge_collection_retirement_walk;
+use crate::api::retirement::retire_location;
 use crate::check::effects::EffectId;
 use crate::check::types::InterfaceId;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
     COLLECTION_ELEMENT_RETIREMENT_WORK, admit_aggregate_owner, copy_prepaid_text, finish_owned,
-    format_prepaid_text, retire_aggregate_owner, retire_collection, retire_owned_text, retire_text,
-    text_eq, u64_len,
+    format_prepaid_text, push_admitting_shell, retire_aggregate_owner, retire_collection,
+    retire_owned_text, retire_text, text_eq, u64_len,
 };
 use crate::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
 use crate::db::{AnalysisPurpose, AnalysisRole};
@@ -238,6 +241,129 @@ impl<'values> SelectedBuckets<'values> {
 }
 
 impl Session {
+    pub fn references_with_request(
+        &self,
+        request: &CompilerRequest,
+        file: &str,
+        offset: u32,
+        include_declaration: bool,
+    ) -> Result<Vec<Location>, RenameError> {
+        let meter = request.control();
+        self.require_complete_project(
+            meter,
+            "find references needs the complete project, including files that may contain reverse uses",
+        )?;
+        let index = self
+            .index_of_with_request(request, file)?
+            .ok_or_else(|| failure(meter, "unknown-file", file))?;
+        let occurrences = self.semantic_occurrences(meter)?;
+        let found = (|| -> Result<Vec<Location>, CompilerError> {
+            let Some(identity) = target_at(meter, &occurrences.values, index, offset)? else {
+                return Ok(Vec::new());
+            };
+            let imports = self.imported_reference_identities(meter, identity)?;
+            let sites = selected_reference_sites(
+                meter,
+                &occurrences.values,
+                identity,
+                &imports,
+                include_declaration,
+            );
+            let sites = finish_owned(meter, imports, sites, |meter, imports| {
+                retire_collection(meter, imports.iter(), !imports.is_empty(), |_, _| Ok(()))
+            })?;
+            let located = self.reference_locations_with_request(request, &sites);
+            finish_owned(meter, sites, located, |meter, sites| {
+                retire_collection(meter, sites.iter(), !sites.is_empty(), |_, _| Ok(()))
+            })
+        })();
+        finish_owned(meter, occurrences, found, retire_occurrences).map_err(RenameError::from)
+    }
+
+    fn imported_reference_identities(
+        &self,
+        meter: &dyn Budget,
+        identity: Identity,
+    ) -> Result<Vec<Identity>, CompilerError> {
+        let mut imports = Vec::new();
+        let mut capacity = 0;
+        let gathered = (|| -> Result<(), CompilerError> {
+            if matches!(identity, Identity::ImportBinding(..)) {
+                return Ok(());
+            }
+            for (module_index, data) in self.modules.iter().enumerate() {
+                meter.work(1)?;
+                if data.is_standard() {
+                    continue;
+                }
+                for (item_index, item) in data.lowered.module.written_items().iter().enumerate() {
+                    meter.work(1)?;
+                    let crate::ast::Item::Import(import) = item else {
+                        continue;
+                    };
+                    let Some(binding) = import.bound_name() else {
+                        continue;
+                    };
+                    if self.imported_item_identity(meter, module_index, import, &binding.text)?
+                        == Some(identity)
+                    {
+                        let item_index =
+                            u32::try_from(item_index).map_err(|_| meter.overflow_error())?;
+                        push_slot(
+                            meter,
+                            &mut imports,
+                            &mut capacity,
+                            Identity::ImportBinding(module_index, item_index),
+                        )?;
+                    }
+                }
+            }
+            if imports.len() > 1 {
+                let length = u64_len(meter, imports.len())?;
+                meter.sort(
+                    length,
+                    length
+                        .checked_mul(IDENTITY_KEY_BYTES)
+                        .ok_or_else(|| meter.overflow_error())?,
+                )?;
+                imports.sort_unstable_by_key(|import| identity_key(*import));
+            }
+            meter.poll()
+        })();
+        match gathered {
+            Ok(()) => Ok(imports),
+            Err(error) => finish_owned(meter, imports, Err(error), |meter, imports| {
+                retire_collection(meter, imports.iter(), capacity != 0, |_, _| Ok(()))
+            }),
+        }
+    }
+
+    fn reference_locations_with_request(
+        &self,
+        request: &CompilerRequest,
+        sites: &[(usize, Span)],
+    ) -> Result<Vec<Location>, CompilerError> {
+        Projection::run(self, request, |projection| {
+            let meter = request.control();
+            let mut locations = Vec::new();
+            let mut capacity = 0;
+            let located = (|| -> Result<(), CompilerError> {
+                for &(module, span) in sites {
+                    meter.work(1)?;
+                    let location = projection.locate(module, span)?;
+                    push_admitting_shell(meter, &mut locations, &mut capacity, location)?;
+                }
+                meter.poll()
+            })();
+            match located {
+                Ok(()) => Ok(locations),
+                Err(error) => finish_owned(meter, locations, Err(error), |meter, locations| {
+                    retire_collection(meter, locations.iter(), capacity != 0, retire_location)
+                }),
+            }
+        })
+    }
+
     pub fn rename(
         &self,
         file: &str,
@@ -260,7 +386,10 @@ impl Session {
     ) -> Result<WorkspaceChange, RenameError> {
         request.poll()?;
         let meter = request.control();
-        self.require_complete_project(meter)?;
+        self.require_complete_project(
+            meter,
+            "semantic rename needs the complete project, including files that may contain reverse uses",
+        )?;
         let index = self
             .index_of_with_request(request, file)?
             .ok_or_else(|| failure(meter, "unknown-file", file))?;
@@ -342,7 +471,10 @@ impl Session {
     ) -> Result<WorkspaceChange, RenameError> {
         request.poll()?;
         let meter = request.control();
-        self.require_complete_project(meter)?;
+        self.require_complete_project(
+            meter,
+            "semantic rename needs the complete project, including files that may contain reverse uses",
+        )?;
         let occurrences = self.semantic_occurrences(meter)?;
         let changed = (|| -> Result<WorkspaceChange, RenameError> {
             let mut changes = HashMap::new();
@@ -379,16 +511,16 @@ impl Session {
         finish_owned(meter, occurrences, changed, retire_occurrences)
     }
 
-    fn require_complete_project(&self, budget: &dyn Budget) -> Result<(), RenameError> {
+    fn require_complete_project(
+        &self,
+        budget: &dyn Budget,
+        message: &str,
+    ) -> Result<(), RenameError> {
         budget.work(1)?;
         if self.complete_project {
             Ok(())
         } else {
-            Err(failure(
-                budget,
-                "incomplete-project",
-                "semantic rename needs the complete project, including files that may contain reverse uses",
-            ))
+            Err(failure(budget, "incomplete-project", message))
         }
     }
 
@@ -906,6 +1038,58 @@ fn failure(budget: &dyn Budget, code: &'static str, message: &str) -> RenameErro
     match admit_aggregate_owner(budget).and_then(|()| copy_prepaid_text(budget, message)) {
         Ok(message) => RenameError::Rejected(RenameFailure { code, message }),
         Err(error) => RenameError::Compiler(error),
+    }
+}
+
+fn selected_reference_sites(
+    meter: &dyn Budget,
+    occurrences: &[Occurrence],
+    identity: Identity,
+    imports: &[Identity],
+    include_declaration: bool,
+) -> Result<Vec<(usize, Span)>, CompilerError> {
+    let mut sites = Vec::new();
+    let mut capacity = 0;
+    let selected = (|| -> Result<(), CompilerError> {
+        for occurrence in occurrences {
+            meter.work(1)?;
+            let direct = occurrence.identity == identity;
+            let imported = if direct || imports.is_empty() {
+                false
+            } else {
+                meter.lookup(IDENTITY_KEY_BYTES)?;
+                imports
+                    .binary_search_by_key(&identity_key(occurrence.identity), |candidate| {
+                        identity_key(*candidate)
+                    })
+                    .is_ok()
+            };
+            if !(direct || imported) || (direct && !include_declaration && occurrence.declaration) {
+                continue;
+            }
+            push_slot(
+                meter,
+                &mut sites,
+                &mut capacity,
+                (occurrence.module, occurrence.span),
+            )?;
+        }
+        if sites.len() > 1 {
+            let length = u64_len(meter, sites.len())?;
+            let key_bytes = length
+                .checked_mul(SPAN_KEY_BYTES + MODULE_KEY_BYTES)
+                .ok_or_else(|| meter.overflow_error())?;
+            meter.sort(length, key_bytes)?;
+            sites.sort_unstable_by_key(|(module, span)| (*module, span.start, span.end));
+            sites.dedup();
+        }
+        meter.poll()
+    })();
+    match selected {
+        Ok(()) => Ok(sites),
+        Err(error) => finish_owned(meter, sites, Err(error), |meter, sites| {
+            retire_collection(meter, sites.iter(), capacity != 0, |_, _| Ok(()))
+        }),
     }
 }
 

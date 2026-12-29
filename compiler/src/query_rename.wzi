@@ -200,7 +200,7 @@ pub fn at(
     }
     let occurrences = rename_index.collect(snapshot)
     let (id, class) =
-        selection(occurrences, cursor)
+        selection(occurrences, cursor, true)
             ?? return Err("not-renamable: there is no renamable name at that position")
     if let Some(reason) = rename_index.refusal(snapshot, occurrences, id) {
         return Err("not-renamable: {reason}")
@@ -287,7 +287,42 @@ pub fn at(
     Ok(Change(edits: changes, renames))
 }
 
-fn selection(occurrences: List<Occurrence>, cursor: Cursor) -> (Identity, NameClass)? {
+pub fn references(
+    snapshot: Snapshot,
+    cursor: Cursor,
+    include_declaration: Bool,
+) -> List<(Int, Int, Int)> {
+    let occurrences = rename_index.collect(snapshot)
+    let (id, _) = selection(occurrences, cursor, false) ?? return []
+    var selected = following(occurrences, id)
+    var imported_ends = Set<(Int, Int)>()
+    for at in occurrences {
+        if at.id == id && at.spelling == Spelling.Plain {
+            imported_ends.add((at.unit, at.word.end))
+        }
+    }
+    for at in occurrences {
+        if let Spelling.Explicit(_, end) = at.spelling {
+            if imported_ends.contains((at.unit, end)) {
+                selected.add(at.id)
+            }
+        }
+    }
+    var sites = Set<(Int, Int, Int)>()
+    for at in occurrences {
+        if selected.contains(at.id)
+            && (include_declaration || !at.declaration || at.id != id) {
+            sites.add((at.unit, at.word.start, at.word.end))
+        }
+    }
+    sites.to_list().sorted()
+}
+
+fn selection(
+    occurrences: List<Occurrence>,
+    cursor: Cursor,
+    module_at_zero: Bool,
+) -> (Identity, NameClass)? {
     var best: (Int, Bool, Bool)? = None
     var selected: (Identity, NameClass)? = None
     for at in occurrences {
@@ -305,7 +340,7 @@ fn selection(occurrences: List<Occurrence>, cursor: Cursor) -> (Identity, NameCl
             selected = Some((at.id, at.class))
         }
     }
-    if selected.is_none() && cursor.offset == 0 {
+    if selected.is_none() && module_at_zero && cursor.offset == 0 {
         Some((Identity.Module(cursor.index), NameClass.Snake))
     } else {
         selected

@@ -566,6 +566,28 @@ pub fn rename(
     )
 }
 
+pub fn references(
+    service: Service,
+    file: String,
+    at: Position,
+    units: Units,
+    include_declaration: Bool,
+) -> Result<(Snapshot, List<(Int, Int, Int)>), String>
+    uses env
+{
+    let (program, index) = try program_of(service, file)
+    if let Target.Project(_) = program.target {
+        let snapshot = program.snapshot
+        let cursor = try cursor_of(snapshot, index, file, at, units)
+        return Ok(
+            (snapshot, query_rename.references(snapshot, cursor, include_declaration)),
+        )
+    }
+    Err(
+        "incomplete-project: find references needs the complete project, including files that may contain reverse uses",
+    )
+}
+
 pub fn selection(
     service: Service,
     file: String,

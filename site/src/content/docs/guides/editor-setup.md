@@ -6,7 +6,7 @@ sidebar:
 ---
 
 The Visual Studio Code extension colors `.wzi` files and starts `wzi lsp` for
-live diagnostics, hover, completion, go-to-definition, formatting, and rename.
+live diagnostics, hover, completion, go-to-definition, find references, formatting, and rename.
 [Install the wzi binary](../../learn/installation/) from the same checkout as the extension.
 
 ## Install in Visual Studio Code

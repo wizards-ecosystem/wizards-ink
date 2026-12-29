@@ -728,7 +728,7 @@ impl Session {
         budget.poll()
     }
 
-    fn imported_item_identity(
+    pub(super) fn imported_item_identity(
         &self,
         budget: &dyn Budget,
         index: usize,

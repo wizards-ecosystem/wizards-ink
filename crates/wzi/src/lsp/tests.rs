@@ -161,6 +161,105 @@ fn hover_completion_and_definition_answer() {
 }
 
 #[test]
+fn references_follow_resolved_names_across_a_project() {
+    let root = std::env::temp_dir().join(format!("wzi-lsp-references-{}", std::process::id()));
+    let src = root.join("src");
+    std::fs::create_dir_all(&src).expect("project directory");
+    std::fs::write(
+        root.join("wzi.toml"),
+        "[package]\nname = \"references\"\nversion = \"0.1.0\"\n",
+    )
+    .expect("manifest");
+    let source = "import math\nimport math.Shape as Figure\nfn main() uses io {\n    let double = 1\n    let value = math.double(21)\n    let figure = Figure(value: 7)\n    print(\"{value} {double} {figure.value}\")\n}\n";
+    let main = src.join("main.wzi");
+    let math = src.join("math.wzi");
+    std::fs::write(&main, source).expect("main module");
+    std::fs::write(
+        &math,
+        "pub struct Shape {\n    value: Int\n}\n\npub fn double(n: Int) -> Int {\n    n * 2\n}\n",
+    )
+    .expect("math module");
+    let main = main.to_string_lossy().replace('\\', "/");
+    let math = math.to_string_lossy().replace('\\', "/");
+    let document = json!({ "uri": to_uri(&main) });
+    let at = json!({ "line": 4, "character": 23 });
+    let replies = talk(&script(&[
+        &[
+            json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "rootPath": root } }),
+            json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }),
+            json!({
+                "jsonrpc": "2.0", "method": "textDocument/didOpen",
+                "params": { "textDocument": { "uri": to_uri(&main), "languageId": "wizzy", "version": 1, "text": source } },
+            }),
+            json!({
+                "jsonrpc": "2.0", "id": 2, "method": "textDocument/references",
+                "params": { "textDocument": document, "position": at, "context": { "includeDeclaration": false } },
+            }),
+            json!({
+                "jsonrpc": "2.0", "id": 3, "method": "textDocument/references",
+                "params": { "textDocument": document, "position": at, "context": { "includeDeclaration": true } },
+            }),
+            json!({
+                "jsonrpc": "2.0", "id": 4, "method": "textDocument/references",
+                "params": { "textDocument": document, "position": { "line": 3, "character": 9 }, "context": { "includeDeclaration": false } },
+            }),
+            json!({
+                "jsonrpc": "2.0", "id": 5, "method": "textDocument/references",
+                "params": { "textDocument": { "uri": to_uri(&math) }, "position": { "line": 0, "character": 13 }, "context": { "includeDeclaration": false } },
+            }),
+        ],
+        &bye(),
+    ]));
+    assert_eq!(
+        reply(&replies, 1)["result"]["capabilities"]["referencesProvider"],
+        json!(true)
+    );
+    let uses = reply(&replies, 2)["result"]
+        .as_array()
+        .expect("references")
+        .clone();
+    assert_eq!(uses.len(), 1, "{uses:?}");
+    assert_eq!(uses[0]["uri"], json!(to_uri(&main)));
+    assert_eq!(
+        uses[0]["range"]["start"],
+        json!({ "line": 4, "character": 21 })
+    );
+    let all = reply(&replies, 3)["result"]
+        .as_array()
+        .expect("all references")
+        .clone();
+    assert_eq!(all.len(), 2, "{all:?}");
+    assert!(
+        all.iter()
+            .any(|location| location["uri"] == json!(to_uri(&math)))
+    );
+    let local_uses = reply(&replies, 4)["result"]
+        .as_array()
+        .expect("local uses")
+        .clone();
+    assert_eq!(local_uses.len(), 1, "{local_uses:?}");
+    assert_eq!(
+        local_uses[0]["range"]["start"],
+        json!({ "line": 6, "character": 20 })
+    );
+    let imported_uses = reply(&replies, 5)["result"]
+        .as_array()
+        .expect("imported uses")
+        .clone();
+    assert_eq!(imported_uses.len(), 3, "{imported_uses:?}");
+    assert!(
+        imported_uses
+            .iter()
+            .all(|location| location["uri"] == json!(to_uri(&main)))
+    );
+    assert!(
+        imported_uses
+            .iter()
+            .any(|location| location["range"]["start"] == json!({ "line": 5, "character": 17 }))
+    );
+}
+
+#[test]
 fn a_fix_it_reaches_the_editor_as_a_code_action() {
     let path = scratch("lsp_fix.wzi", BROKEN);
     let document = json!({ "uri": to_uri(&path) });
