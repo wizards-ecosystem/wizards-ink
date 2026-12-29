@@ -264,3 +264,62 @@ fn a_mislabelled_version_is_refused_at_publish() {
         .expect_err("a stale judgment");
     assert_eq!(error.code(), "registry-changed", "{error}");
 }
+
+#[test]
+fn a_wire_key_change_requires_a_major_version() {
+    let world = world("wire-keys");
+    let registry = world.parent.join("wire-registry");
+    let shown = registry.display().to_string();
+    let index = registry.join("index/kit/versions.toml");
+    let release = |version: &str, field_key: &str, label_key: &str| {
+        let field_alias = if field_key.is_empty() {
+            String::new()
+        } else {
+            format!(" as \"{field_key}\"")
+        };
+        let label_alias = if label_key.is_empty() {
+            String::new()
+        } else {
+            format!(" as \"{label_key}\"")
+        };
+        let dir = world
+            .parent
+            .join(format!("wire-{version}-{field_key}-{label_key}"));
+        std::fs::create_dir_all(dir.join("src")).expect("source");
+        std::fs::write(
+            dir.join("wzi.toml"),
+            format!("[package]\nname = \"kit\"\nversion = \"{version}\"\n"),
+        )
+        .expect("package file");
+        std::fs::write(
+            dir.join("src/kit.wzi"),
+            format!(
+                r#"pub struct User {{
+    name: String{field_alias}
+}}
+
+pub enum Message {{
+    Greeting(name: String{label_alias})
+}}
+"#
+            ),
+        )
+        .expect("module");
+        dir
+    };
+    let publish = |dir: &Path| wzi(dir, &["publish", "--registry", &shown]);
+    let first = publish(&release("1.0.0", "name", "name"));
+    assert!(first.status.success(), "{}", text(&first));
+    let same = publish(&release("1.0.1", "", ""));
+    assert!(same.status.success(), "{}", text(&same));
+    let before = std::fs::read(&index).expect("registry index");
+    for (field_key, label_key) in [("user_name", ""), ("", "sender_name")] {
+        let output = publish(&release("1.0.2", field_key, label_key));
+        let said = text(&output);
+        assert!(!output.status.success(), "{said}");
+        assert!(said.contains("breaks a public signature"), "{said}");
+        assert_eq!(std::fs::read(&index).expect("registry index"), before);
+    }
+    let major = publish(&release("2.0.0", "user_name", "sender_name"));
+    assert!(major.status.success(), "{}", text(&major));
+}

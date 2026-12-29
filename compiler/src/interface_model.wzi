@@ -1,6 +1,11 @@
 import effect_rows
+import string_text
+import tree.NodeId
+import tree.NodeKind
 import types
 import types.TypeId
+import view
+import view.Syntax
 import world
 import world.Generics
 import world.Passing
@@ -172,8 +177,43 @@ pub fn function(found: World, signature: world.Signature) -> Form {
     form("function", "({shown(params)}) -> {returned.text}", fields)
 }
 
-pub fn definition(found: World, def: world.Def) -> Form {
-    if def.sealed { empty() } else { definition_shape(found, def) }
+pub fn definition(found: World, def: world.Def, s: Syntax, written: NodeId?) -> Form {
+    if def.sealed {
+        return empty()
+    }
+    let shape = definition_shape(found, def)
+    let node = written ?? return shape
+    var names = List<(String, String)>()
+    if def.kind == world.DefKind.EnumDef {
+        for variant in view.children_of(s, node, VariantDef) {
+            let prefix =
+                view.first_word(s, variant).map(fn(word) { "{word.text}." }) ?? ""
+            names.extend(renamed_keys(s, variant, prefix))
+        }
+    } else {
+        names = renamed_keys(s, node, "")
+    }
+    let keys = names.map(fn((name, key)) { encode("wire", [name, key]) })
+    let text = if names.len() == 0 {
+        shape.text
+    } else {
+        let shown = names.map(fn((name, key)) { "{name} as \"{key}\"" }).join("; ")
+        "{shape.text} {shown}"
+    }
+    form("definition", text, [shape.key, encode("wire-names", keys)])
+}
+
+fn renamed_keys(s: Syntax, written: NodeId, prefix: String) -> List<(String, String)> {
+    var names = List<(String, String)>()
+    for field in view.children_of(s, written, FieldDef) {
+        let external = view.child(s, field, StringExpr) ?? continue
+        let name = view.first_word(s, field).map(fn(word) { word.text }) ?? ""
+        let key = string_text.plain(s, external)
+        if key != name {
+            names.push(("{prefix}{name}", key))
+        }
+    }
+    names
 }
 
 pub fn definition_shape(found: World, def: world.Def) -> Form {

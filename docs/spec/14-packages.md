@@ -405,7 +405,9 @@ error[mislabelled-version]: 1.2.4 over 1.2.3 widens a public clause
   certificate: this diff cannot perform effects outside {fs.read, net}, and one public signature changed
 ```
 
-A widened `uses` ceiling or a broken signature needs a new major, `0.x` included; a new public item needs a new
+A widened `uses` ceiling or a broken signature needs a new major, `0.x` included. Changing
+the effective external name of a field or labeled enum payload in a public transparent type
+breaks its serialized interface and needs a new major ([chapter 3](03-types.md)). A new public item needs a new
 minor; anything else is a patch. The cases at the edges:
 
 - With no version below it, a release has nothing to be held to. That is a first release, or one older than every

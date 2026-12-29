@@ -182,7 +182,12 @@ fn exported(
                             Item(
                                 ..item,
                                 signature,
-                                body: interface_model.definition(found, def),
+                                body: interface_model.definition(
+                                    found,
+                                    def,
+                                    source.syntax,
+                                    items.nodes.get(row),
+                                ),
                                 bounds: interface_model.bounds(found, def.generics),
                             ),
                         ),

@@ -64,6 +64,7 @@ pub(super) struct Requirement {
 pub(super) struct Variant {
     name: String,
     labels: Vec<String>,
+    external_labels: Vec<String>,
     payload: Vec<Shape>,
 }
 
@@ -71,7 +72,7 @@ pub(super) struct Variant {
 pub(super) enum Body {
     Hidden,
     Fn { params: Vec<Param>, returned: Shape },
-    Fields(Vec<(String, Shape)>),
+    Fields(Vec<(String, String, Shape)>),
     Variants(Vec<Variant>),
     Requirements(Vec<Requirement>),
     Value(Shape),
@@ -183,9 +184,12 @@ impl Body {
                 returned.encode(&[], out);
             }
             Self::Fields(fields) => {
-                for (name, ty) in fields {
+                for (name, external, ty) in fields {
                     let _ = write!(out, "{name}: ");
                     ty.encode(&[], out);
+                    if external != name {
+                        let _ = write!(out, " as {external:?}");
+                    }
                     out.push_str("; ");
                 }
             }
@@ -199,6 +203,11 @@ impl Body {
                                 let _ = write!(out, "{label}: ");
                             }
                             ty.encode(&[], out);
+                            if let Some(external) = variant.external_labels.get(index)
+                                && variant.labels.get(index) != Some(external)
+                            {
+                                let _ = write!(out, " as {external:?}");
+                            }
                             out.push_str(", ");
                         }
                         out.push(')');
@@ -590,10 +599,35 @@ impl Reader<'_> {
                         ..plain(info.public, Body::Hidden, bounds)
                     }
                 } else {
+                    let Some(ast::Item::Struct(source)) = info
+                        .item
+                        .and_then(|item| data.ast().items.get(item as usize))
+                    else {
+                        return Err(CompilerError::Invalidated.into());
+                    };
+                    if info.fields.len() != source.fields.len()
+                        || info
+                            .fields
+                            .iter()
+                            .zip(&source.fields)
+                            .any(|((name, _), field)| name != &field.name.text)
+                    {
+                        return Err(CompilerError::Invalidated.into());
+                    }
                     let fields = info
                         .fields
                         .iter()
-                        .map(|(name, ty)| (name.clone(), self.shape(ty)))
+                        .zip(&source.fields)
+                        .map(|((name, ty), written)| {
+                            (
+                                name.clone(),
+                                written
+                                    .external
+                                    .as_ref()
+                                    .map_or_else(|| name.clone(), |external| external.text.clone()),
+                                self.shape(ty),
+                            )
+                        })
                         .collect();
                     plain(info.public, Body::Fields(fields), bounds)
                 }
@@ -607,6 +641,25 @@ impl Reader<'_> {
                         ..plain(info.public, Body::Hidden, bounds)
                     }
                 } else {
+                    let Some(ast::Item::Enum(source)) = info
+                        .item
+                        .and_then(|item| data.ast().items.get(item as usize))
+                    else {
+                        return Err(CompilerError::Invalidated.into());
+                    };
+                    if info.variants.len() != source.variants.len()
+                        || info
+                            .variants
+                            .iter()
+                            .zip(&source.variants)
+                            .any(|((name, _), variant)| name != &variant.name.text)
+                        || source.variants.iter().enumerate().any(|(index, variant)| {
+                            variant.labels.len() != variant.externals.len()
+                                || variant.labels.len() != info.variant_labels(index as u32).len()
+                        })
+                    {
+                        return Err(CompilerError::Invalidated.into());
+                    }
                     let variants = info
                         .variants
                         .iter()
@@ -614,6 +667,14 @@ impl Reader<'_> {
                         .map(|(index, (name, payload))| Variant {
                             name: name.clone(),
                             labels: info.variant_labels(index as u32).to_vec(),
+                            external_labels: source.variants[index]
+                                .labels
+                                .iter()
+                                .zip(&source.variants[index].externals)
+                                .map(|(label, external)| {
+                                    external.as_ref().unwrap_or(label).text.clone()
+                                })
+                                .collect(),
                             payload: payload.iter().map(|ty| self.shape(ty)).collect(),
                         })
                         .collect();
