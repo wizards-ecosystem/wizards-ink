@@ -498,6 +498,14 @@ impl Os {
         let Ok(pid) = i32::try_from(id.pid) else {
             return Liveness::Gone;
         };
+        #[cfg(target_os = "macos")]
+        return match mac_start_of(pid) {
+            Ok(Some(found)) if found.token == id.token && found.start == id.start => Liveness::Live,
+            Ok(Some(_)) => Liveness::Mismatched,
+            Ok(None) => Liveness::Gone,
+            Err(_) => Liveness::Unavailable,
+        };
+        #[cfg(not(target_os = "macos"))]
         match start_of(pid) {
             Some(found) if found.token == id.token && found.start == id.start => Liveness::Live,
             Some(_) => Liveness::Mismatched,
@@ -559,7 +567,86 @@ fn start_of(pid: i32) -> Option<Identity> {
     })
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
+fn start_of(pid: i32) -> Option<Identity> {
+    mac_start_of(pid).ok().flatten()
+}
+
+#[cfg(target_os = "macos")]
+fn mac_start_of(pid: i32) -> io::Result<Option<Identity>> {
+    let mut info = std::mem::MaybeUninit::<libc::proc_bsdinfo>::uninit();
+    let size = i32::try_from(std::mem::size_of::<libc::proc_bsdinfo>()).unwrap();
+    // SAFETY: `info` has exactly the size requested and is read only after a full result.
+    let written = unsafe {
+        libc::proc_pidinfo(
+            pid,
+            libc::PROC_PIDTBSDINFO,
+            0,
+            info.as_mut_ptr().cast(),
+            size,
+        )
+    };
+    if written != size {
+        // SAFETY: signal 0 checks whether the pid still exists without changing it.
+        if unsafe { libc::kill(pid, 0) } != 0 {
+            let error = io::Error::last_os_error();
+            if error.raw_os_error() == Some(libc::ESRCH) {
+                return Ok(None);
+            }
+            return Err(error);
+        }
+        return Err(io::Error::other(
+            "the host did not return the process identity",
+        ));
+    }
+    // SAFETY: `proc_pidinfo` wrote the whole `proc_bsdinfo` structure.
+    let info = unsafe { info.assume_init() };
+    if info.pbi_status == libc::SZOMB {
+        return Ok(None);
+    }
+    if info.pbi_pid != u32::try_from(pid).unwrap() {
+        return Err(io::Error::other(
+            "the host returned another process identity",
+        ));
+    }
+    let start = info
+        .pbi_start_tvsec
+        .checked_mul(1_000_000)
+        .and_then(|seconds| seconds.checked_add(info.pbi_start_tvusec))
+        .and_then(|microseconds| i64::try_from(microseconds).ok())
+        .ok_or_else(|| io::Error::other("the process start time is out of range"))?;
+    let mut boot = [0u8; 64];
+    let mut length = boot.len();
+    // SAFETY: the name is NUL terminated, and `length` describes the writable buffer.
+    if unsafe {
+        libc::sysctlbyname(
+            c"kern.bootsessionuuid".as_ptr(),
+            boot.as_mut_ptr().cast(),
+            &raw mut length,
+            std::ptr::null_mut(),
+            0,
+        )
+    } != 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    let token = boot
+        .get(..length)
+        .and_then(|bytes| bytes.split(|byte| *byte == 0).next())
+        .and_then(|bytes| std::str::from_utf8(bytes).ok())
+        .ok_or_else(|| io::Error::other("the boot token is invalid"))?
+        .to_owned();
+    if token.is_empty() {
+        return Err(io::Error::other("the boot token is empty"));
+    }
+    Ok(Some(Identity {
+        pid: i64::from(pid),
+        start,
+        token,
+    }))
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn start_of(_: i32) -> Option<Identity> {
     None
 }
