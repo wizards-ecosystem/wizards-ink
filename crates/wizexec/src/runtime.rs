@@ -97,6 +97,7 @@ enum ReadAnswer {
     Terminal(Stream, bool),
     Wall(i64),
     Monotonic(i64),
+    Draw(u64),
 }
 
 impl fmt::Debug for RecordedRead {
@@ -624,9 +625,10 @@ impl<'stdout> ProductionDriver<'stdout> {
                     | ReadAnswer::Bytes(path, _)
                     | ReadAnswer::Directory(path, _)
                     | ReadAnswer::Exists(path, _) => path.to_str().is_ok(),
-                    ReadAnswer::Terminal(..) | ReadAnswer::Wall(_) | ReadAnswer::Monotonic(_) => {
-                        true
-                    }
+                    ReadAnswer::Terminal(..)
+                    | ReadAnswer::Wall(_)
+                    | ReadAnswer::Monotonic(_)
+                    | ReadAnswer::Draw(_) => true,
                 }
             } else {
                 replayable_effect(event.operation.as_str())
@@ -936,6 +938,7 @@ impl RuntimeDriver for ProductionDriver<'_> {
 
     fn entropy(&mut self) -> u64 {
         let value = next_random(&mut self.rng);
+        self.record_read(|| ReadAnswer::Draw(value));
         trace!(self, format!("random.draw=>{value}"));
         value
     }
@@ -1134,7 +1137,10 @@ impl SimulationDriver {
             decisions: self.decisions.clone(),
             effects: self.trace.clone(),
             profile: self.profile,
-            reads: None,
+            reads: self
+                .expected_reads
+                .as_ref()
+                .map(|reads| reads[..self.replay_read_at].to_vec()),
         }
     }
 
@@ -1894,7 +1900,15 @@ impl RuntimeDriver for SimulationDriver {
     }
 
     fn entropy(&mut self) -> u64 {
-        let value = next_random(&mut self.entropy_rng);
+        let value = self
+            .replay_read(
+                |answer| match answer {
+                    ReadAnswer::Draw(value) => Some(*value),
+                    _ => None,
+                },
+                || 0,
+            )
+            .unwrap_or_else(|| next_random(&mut self.entropy_rng));
         self.event(format!("random.draw=>{value}"));
         value
     }
@@ -2147,6 +2161,7 @@ mod recording_tests {
         );
         assert_eq!(production.fs_list_dir(&root_path).unwrap(), names);
         assert!(production.fs_exists(&file_path));
+        let draw = production.entropy();
         let wall = production.now_ms();
         let monotonic = production.monotonic_ms();
         let terminal = production.is_terminal(super::Stream::Output);
@@ -2157,17 +2172,23 @@ mod recording_tests {
 
         let mut replay = SimulationDriver::replay(recording.clone());
         assert_eq!(replay.fs_read_text(&file_path).unwrap(), content);
+        let mut prefix = SimulationDriver::replay(replay.recording());
+        assert_eq!(prefix.fs_read_text(&file_path).unwrap(), content);
+        prefix.finish().unwrap();
+        assert_eq!(prefix.divergence(), None);
         assert_eq!(
             replay.fs_read_bytes(&file_path).unwrap().as_slice(),
             content.as_bytes()
         );
         assert_eq!(replay.fs_list_dir(&root_path).unwrap(), names);
         assert!(replay.fs_exists(&file_path));
+        assert_eq!(replay.entropy(), draw);
         assert_eq!(replay.now_ms(), wall);
         assert_eq!(replay.monotonic_ms(), monotonic);
         assert_eq!(replay.is_terminal(super::Stream::Output), terminal);
         replay.finish().unwrap();
         assert_eq!(replay.divergence(), None);
+        assert_eq!(replay.recording(), recording);
 
         let mut wrong = SimulationDriver::replay(recording);
         assert!(wrong.fs_read_text(&HostPath::from("other.txt")).is_err());
@@ -2180,6 +2201,9 @@ mod recording_tests {
         assert_eq!(wrong.monotonic_ms(), 0);
         assert!(wrong.divergence().is_some());
 
+        let mut wrong = SimulationDriver::replay(clock.recording().unwrap());
+        assert_eq!(wrong.entropy(), 0);
+        assert!(wrong.divergence().is_some());
         clock.args();
         assert!(clock.recording().is_none());
     }
