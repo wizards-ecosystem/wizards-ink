@@ -260,7 +260,7 @@ fn qualified_members(snapshot: Snapshot, cursor: Cursor, access: Access) -> json
             ),
         )
     }
-    Some(query_symbols.json_symbols(snapshot, distinct(pool, entries)))
+    Some(member_list(snapshot, pool, entries))
 }
 
 fn is_access(kind: TokenKind) -> Bool {
@@ -286,7 +286,7 @@ fn is_value(found: World, module: Int, name: String) -> Bool {
 }
 
 /// Members in name order, a variant hiding any other member of its name and each shown once.
-fn distinct(found: World, entries: List<Symbol>) -> List<Symbol> {
+fn member_list(snapshot: Snapshot, found: World, entries: List<Symbol>) -> json.Value {
     var variants = Set<String>()
     for entry in entries {
         if entry.kind == "variant" {
@@ -311,7 +311,9 @@ fn distinct(found: World, entries: List<Symbol>) -> List<Symbol> {
         }
     }
     kept.sort_by_key(fn((order, _)) { order })
-    kept.map(fn((_, entry)) { entry })
+    var context = snapshot
+    context.analysis.program.world = found
+    query_symbols.json_symbols(context, kept.map(fn((_, entry)) { entry }))
 }
 
 fn type_position(syntax: Syntax, at: Int) -> Bool {
@@ -443,7 +445,7 @@ fn receiver_members(
             ),
         )
     }
-    query_symbols.json_symbols(snapshot, distinct(found, entries))
+    member_list(snapshot, found, entries)
 }
 
 fn methods(

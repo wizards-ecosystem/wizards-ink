@@ -108,24 +108,22 @@ struct CalledField {
 /// The struct field whose function value the call under the cursor calls.
 fn called_field(snapshot: Snapshot, index: Int, under: Under) -> CalledField? {
     let syntax = snapshot.modules[index].outlined.syntax
-    var types = snapshot.analysis.program.world.types
+    let found = snapshot.analysis.program.world
     for site in under.calls {
         if site.member.is_none() {
             continue
         }
         let (body, row) = body_of(snapshot, index, site.call) ?? continue
-        match body.calls[row] {
-            Some(typed.Call(callee: typed.Callee.CallsValue(_), ..)) => {}
+        let callable = match body.calls[row] {
+            Some(typed.Call(callee: typed.Callee.CallsValue(ty), ..)) => ty
             _ => continue
         }
         let field = body.fields[row] ?? return None
         let receiver = view.receiver(syntax, site.call) ?? return None
         let ty = type_of(snapshot, index, receiver) ?? return None
-        let held = option_payload(snapshot.analysis.program.world, ty) ?? ty
-        if let types.Type.Nominal(def, args) = types.kind(held) {
-            let declared = snapshot.analysis.program.world.defs[def].fields[field].ty
-            let items = types.items(args)
-            return Some(CalledField(def, field, ty: types.instantiate(declared, items)))
+        let held = option_payload(found, ty) ?? ty
+        if let types.Type.Nominal(def, _) = found.types.kind(held) {
+            return Some(CalledField(def, field, ty: callable))
         }
         return None
     }
