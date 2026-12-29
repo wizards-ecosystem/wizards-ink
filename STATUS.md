@@ -144,14 +144,12 @@ How to run Wizzy well, and what to know when a program does one of these things.
 
 ## Performance evidence
 
-At `80cf76c` the seven native workloads were compared with paired Go programs twice on the laptop
-reference machine [ADR-0171](docs/decisions/0171-quiet-host-measurements-run-on-the-laptop-runner.md)
-names (Intel Core i7-10510U, `rustc 1.97.1`, Go 1.27.0), five samples each time. Ratios run from 0.252 to
-2.493 times Go: five rows are below 1.5 times Go in both samples, and `cow_unique` and `green_fanout` are
-above it in both ([results](benchmarks/memory/RESULTS.md#candidate-80cf76c-on-the-laptop-reference-machine)).
-These runs predate the native engine in
-[ADR-0236](docs/decisions/0236-native-code-holds-machine-values-and-runs-each-task-on-its-own-stack.md).
-`wzi run` executes on the VM.
+At `dcdb12819`, seven native memory workloads were compared with paired Go programs on
+the laptop reference machine (Intel Core i7-10510U, Linux 6.12.121, Rust 1.97.1 and Go 1.27.5).
+Seven fresh processes per workload measured at least 250 ms after a warmup. Native time ranged
+from 0.201 times Go for shared copy-on-write to 15.988 times Go for task fanout. Go was faster
+on six of seven workloads. The [full results](benchmarks/memory/RESULTS.md) include every row,
+ranges, counters and the raw record's hash. `wzi run` executes on the VM.
 
 The [December 29 benchmarks](benchmarks/README.md#measured-results) cover 19 linked native
 programs, the VM and three projects of over a million lines each. On the Core i7-10510U,

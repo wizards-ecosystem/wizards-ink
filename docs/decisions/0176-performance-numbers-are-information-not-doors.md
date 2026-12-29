@@ -26,7 +26,7 @@ The numbers did not behave like doors. At `80cf76c` on the laptop, `cow_unique` 
 2.493 times Go and `green_fanout` 1.515 and 1.509. On the owner's desktop, in the same harness at
 the same revision, `cow_unique` measured about 1.62 and `green_fanout` 1.12 to 1.15. At an earlier
 revision a CPU pin alone had moved `green_fanout` from 1.023 to 0.757
-([results](../../benchmarks/memory/RESULTS.md#candidate-80cf76c-on-the-laptop-reference-machine)).
+([results](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/benchmarks/memory/RESULTS.md#candidate-80cf76c-on-the-laptop-reference-machine)).
 One row sat on the line, one missed on both machines by different amounts, and the language had not
 changed. Keeping the door would mean choosing a host, re-basing a bound, or stopping packaging over
 an effect of one core's costs. The owner decided on 2026-11-02: "speed, memory safety, efficiency

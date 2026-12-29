@@ -34,7 +34,8 @@ All three December 29 runs used the same Intel Core i7-10510U machine.
   lines each. All three opened within 40 seconds. Completion and rename exceeded their
   [reference times](scale/README.md#thresholds).
 
-The [older memory comparison](memory/RESULTS.md) used the retired native engine.
+The [native memory comparison](memory/RESULTS.md) times seven workloads against Go.
+Go was faster on six workloads. Wizzy was faster on shared copy-on-write.
 
 Counters do not depend on the machine or its load, so they are the regression signal: `compare`
 flags any that moved by more than half a percent. A program whose result depends on host network
