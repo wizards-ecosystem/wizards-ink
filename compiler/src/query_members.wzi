@@ -170,7 +170,7 @@ fn qualified_members(snapshot: Snapshot, cursor: Cursor, access: Access) -> json
             return None
         }
         let alias = view.word_at(syntax, left - 1)
-        if is_bound(snapshot, cursor.index, alias)
+        if binding_at(snapshot, cursor.index, alias).is_some()
             || is_value(found, module, alias.text) {
             return None
         }
@@ -185,7 +185,7 @@ fn qualified_members(snapshot: Snapshot, cursor: Cursor, access: Access) -> json
             values.push(Meaning.Constructor(id))
         }
     } else {
-        if is_bound(snapshot, cursor.index, word) {
+        if binding_at(snapshot, cursor.index, word).is_some() {
             return None
         }
         if !access.optional && !is_value(found, module, word.text) {
@@ -267,10 +267,17 @@ fn is_access(kind: TokenKind) -> Bool {
     kind == TokenKind.Dot || kind == TokenKind.QuestionDot
 }
 
-fn is_bound(snapshot: Snapshot, index: Int, word: view.Word) -> Bool {
-    query_symbols
-        .bindings(snapshot, Cursor(index, offset: word.start))
-        .any(fn(binding) { binding.name == word.text })
+fn binding_at(snapshot: Snapshot, index: Int, word: view.Word) -> Symbol? {
+    var best: Symbol? = None
+    var latest = -1
+    for entry in query_symbols.bindings(snapshot, Cursor(index, offset: word.start)) {
+        let at = entry.location ?? continue
+        if entry.name == word.text && at.start > latest {
+            best = Some(entry)
+            latest = at.start
+        }
+    }
+    best
 }
 
 fn is_value(found: World, module: Int, name: String) -> Bool {
@@ -336,7 +343,15 @@ fn find_receiver(snapshot: Snapshot, index: Int, access: Access) -> Receiver? {
             }
             let span = end - view.start(syntax, node)
             if span > width {
-                if let Some(ty) = body.types[row] {
+                var checked = body.types[row]
+                if checked.is_none() && view.kind(syntax, node) == NodeKind.NameExpr {
+                    let word = view.first_word(syntax, node) ?? continue
+                    let entry = binding_at(snapshot, index, word) ?? continue
+                    if let Meaning.Value(ty, _) = entry.meaning {
+                        checked = Some(ty)
+                    }
+                }
+                if let Some(ty) = checked {
                     let kind = found.world.types.kind(ty)
                     if kind != types.Type.Failed && kind != types.Type.Never {
                         best = Some(Receiver(body, node, ty))
@@ -491,16 +506,8 @@ fn mutable_root(
                 if !shares(syntax, receiver.body, node) {
                     return None
                 }
-                let entries = query_symbols.bindings(
-                    snapshot,
-                    Cursor(index, offset: word.start),
-                )
-                for entry in entries {
-                    if entry.name == word.text {
-                        return if entry.assignable { entry.location } else { None }
-                    }
-                }
-                return None
+                let entry = binding_at(snapshot, index, word) ?? return None
+                return if entry.assignable { entry.location } else { None }
             }
             NodeKind.FieldExpr if !view.has_token(
                 syntax,
