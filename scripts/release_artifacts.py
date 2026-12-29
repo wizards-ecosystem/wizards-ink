@@ -25,15 +25,17 @@ def artifact_names(version: str) -> set:
     return {f"wizzy-language-skill-{version}.zip", *toolchain_archives(version)}
 
 
-def artifact_manifest(value: dict, version: str) -> dict:
+def artifact_manifest(value: dict, version: str, *, subset: bool = False) -> dict:
     require(isinstance(value, dict) and bool(value), "missing candidate archive manifest")
+    names = artifact_names(version)
     for name, sha in value.items():
-        require(name in artifact_names(version), f"unexpected candidate archive name: {name}")
+        require(name in names, f"unexpected candidate archive name: {name}")
         require(isinstance(sha, str) and SHA256.fullmatch(sha), f"invalid candidate archive digest: {name}")
+    require(subset or set(value) == names, f"missing release archives: {sorted(names - value.keys())}")
     return value
 
 
-def archives(root: Path, version: str) -> dict:
+def archives(root: Path, version: str, *, subset: bool = False) -> dict:
     require(root.is_dir() and not root.is_symlink() and not root.is_junction(), "archive root must be a regular directory")
     result = {}
     for path in sorted(root.iterdir()):
@@ -42,7 +44,7 @@ def archives(root: Path, version: str) -> dict:
             continue
         require(path.name in artifact_names(version), f"unexpected release artifact: {path.name}")
         result[path.name] = digest(path)
-    return artifact_manifest(result, version)
+    return artifact_manifest(result, version, subset=subset)
 
 
 def checksums(path: Path, version: str) -> dict:
@@ -82,7 +84,6 @@ def retained_candidate(record: dict, evidence: Evidence, version: str, commit: s
     require(provenance.get("checksumsSha256") == manifest_sha, "candidate provenance checksum digest mismatch")
     skill_name = f"wizzy-language-skill-{version}.zip"
     require(expected.get(skill_name) == skill_sha256, "candidate skill archive differs from trusted source packaging")
-    require(set(expected) == artifact_names(version), "candidate does not hold exactly the released archives")
     bootstrap = candidate.get("bootstrapFile")
     require(bool(bootstrap), "missing bootstrap manifest: retain the manifest.json of verify.py bootstrap at the release commit")
     bootstrap_sha = evidence.use(bootstrap, "candidate", nonempty=True)
@@ -131,6 +132,7 @@ def compare(root: Path, summary: Path, version: str, commit: str, evidence_commi
     require(type(record.get("schemaVersion")) is int and record["schemaVersion"] == 1, "unsupported rehearsal summary")
     require(record.get("sourceCommit") == commit and COMMIT.fullmatch(commit), "archive summary source mismatch")
     require(record.get("version") == version, "archive summary version mismatch")
+    actual = archives(root, version, subset=subset)
     if record.get("status") == "not-required-unverified":
         require(allow_unverified and not evidence_commit, "unverified evidence cannot authorize public archive promotion")
         require(all(record.get(key) is None for key in ("evidenceCommit", "archiveSha256", "expectedArtifacts", "candidateWorkflow",
@@ -145,9 +147,6 @@ def compare(root: Path, summary: Path, version: str, commit: str, evidence_commi
     require(all(isinstance(record.get(key), str) and SHA256.fullmatch(record[key])
                 for key in ("bootstrapManifestSha256", "compilerSha256")), "missing bootstrap manifest digests")
     expected = artifact_manifest(record.get("expectedArtifacts"), version)
-    actual = archives(root, version)
-    require(set(actual) <= set(expected) if subset else set(actual) == set(expected),
-            f"candidate archive set mismatch: unexpected={sorted(set(actual) - set(expected))}, missing={sorted(set(expected) - set(actual)) if not subset else []}")
     for name, sha in actual.items():
         require(sha == expected[name], f"candidate archive bytes differ: {name}; rebuild differences cannot be promoted")
     for name, member in toolchain_archives(version).items():
