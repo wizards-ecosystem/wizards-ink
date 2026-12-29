@@ -118,6 +118,8 @@ enum ReadAnswer {
     Arguments,
     Text(HostPath, Result<String, RecordedIoError>),
     Bytes(HostPath, Result<Vec<u8>, RecordedIoError>),
+    WrittenText(HostPath, String, Result<(), RecordedIoError>),
+    WrittenBytes(HostPath, Vec<u8>, Result<(), RecordedIoError>),
     Directory(HostPath, Result<Vec<String>, RecordedIoError>),
     Exists(HostPath, bool),
     Terminal(Stream, bool),
@@ -171,6 +173,13 @@ fn read_divergence<T>() -> io::Result<T> {
     Err(io::Error::new(
         io::ErrorKind::InvalidData,
         "host read replay diverged",
+    ))
+}
+
+fn write_divergence<T>() -> io::Result<T> {
+    Err(io::Error::new(
+        io::ErrorKind::InvalidData,
+        "host write replay diverged",
     ))
 }
 
@@ -624,6 +633,7 @@ impl<'stdout> ProductionDriver<'stdout> {
         self
     }
 
+    /// Keeps private host answers and direct file write payloads in memory for replay.
     #[must_use]
     pub fn recording_reads(mut self) -> Self {
         self.trace.get_or_insert_with(Vec::new);
@@ -649,6 +659,8 @@ impl<'stdout> ProductionDriver<'stdout> {
                 match &read.answer {
                     ReadAnswer::Text(path, _)
                     | ReadAnswer::Bytes(path, _)
+                    | ReadAnswer::WrittenText(path, ..)
+                    | ReadAnswer::WrittenBytes(path, ..)
                     | ReadAnswer::Directory(path, _)
                     | ReadAnswer::Exists(path, _) => path.to_str().is_ok(),
                     ReadAnswer::Arguments
@@ -829,6 +841,9 @@ impl RuntimeDriver for ProductionDriver<'_> {
 
     fn fs_write_text(&mut self, path: &HostPath, text: &str) -> io::Result<()> {
         let result = path.to_path().and_then(|path| std::fs::write(path, text));
+        self.record_read(|| {
+            ReadAnswer::WrittenText(path.clone(), text.to_string(), capture_read(&result))
+        });
         trace!(
             self,
             format!(
@@ -855,6 +870,9 @@ impl RuntimeDriver for ProductionDriver<'_> {
 
     fn fs_write_bytes(&mut self, path: &HostPath, bytes: &[u8]) -> io::Result<()> {
         let result = path.to_path().and_then(|path| std::fs::write(path, bytes));
+        self.record_read(|| {
+            ReadAnswer::WrittenBytes(path.clone(), bytes.to_vec(), capture_read(&result))
+        });
         trace!(
             self,
             format!(
@@ -1199,7 +1217,7 @@ impl SimulationDriver {
             return Some(answer);
         }
         self.divergence
-            .get_or_insert_with(|| format!("host read replay diverged at event {index}"));
+            .get_or_insert_with(|| format!("host replay diverged at event {index}"));
         Some(refused())
     }
 
@@ -1726,6 +1744,24 @@ impl RuntimeDriver for SimulationDriver {
     }
 
     fn fs_write_text(&mut self, path: &HostPath, text: &str) -> io::Result<()> {
+        if let Some(result) = self.replay_read(
+            |read| match read {
+                ReadAnswer::WrittenText(expected, written, answer)
+                    if expected == path && written.as_str() == text =>
+                {
+                    Some(restore_read(answer.clone()))
+                }
+                _ => None,
+            },
+            write_divergence,
+        ) {
+            self.event(format!(
+                "fs.write:{path:?}:{} bytes=>{}",
+                text.len(),
+                io_result(&result)
+            ));
+            return result;
+        }
         let path = Self::normalized_path(path)?;
         let request = HostRequest::WriteText {
             path: path.clone(),
@@ -1773,6 +1809,24 @@ impl RuntimeDriver for SimulationDriver {
     }
 
     fn fs_write_bytes(&mut self, path: &HostPath, bytes: &[u8]) -> io::Result<()> {
+        if let Some(result) = self.replay_read(
+            |read| match read {
+                ReadAnswer::WrittenBytes(expected, written, answer)
+                    if expected == path && written.as_slice() == bytes =>
+                {
+                    Some(restore_read(answer.clone()))
+                }
+                _ => None,
+            },
+            write_divergence,
+        ) {
+            self.event(format!(
+                "fs.write_bytes:{path:?}:{} bytes=>{}",
+                bytes.len(),
+                io_result(&result)
+            ));
+            return result;
+        }
         let path = Self::normalized_path(path)?;
         let request = HostRequest::WriteBytes {
             path: path.clone(),
@@ -2052,7 +2106,7 @@ impl RuntimeDriver for SimulationDriver {
             && self.replay_read_at < expected.len()
         {
             self.divergence = Some(format!(
-                "host read replay ended with {} answer(s) remaining",
+                "host replay ended with {} answer(s) remaining",
                 expected.len() - self.replay_read_at
             ));
         }
@@ -2182,6 +2236,80 @@ fn next_random(state: &mut u64) -> u64 {
 #[cfg(test)]
 mod recording_tests {
     use super::{HostPath, ProductionDriver, RuntimeDriver, SimulationDriver};
+
+    #[test]
+    fn production_writes_replay_without_touching_the_host() {
+        let root = std::env::temp_dir().join(format!(
+            "wizexec-write-replay-{}-{}",
+            std::process::id(),
+            super::fresh_seed()
+        ));
+        std::fs::create_dir(&root).unwrap();
+        let file = root.join("answer.txt");
+        let missing = root.join("missing").join("answer.txt");
+        let path = HostPath::from(file.to_str().unwrap());
+        let missing_path = HostPath::from(missing.to_str().unwrap());
+        let text = "private text payload";
+        let bytes = b"private byte payload";
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let mut production =
+            ProductionDriver::new(Vec::new(), 17, &mut stdout, &mut stderr).recording_reads();
+        let exercise = |driver: &mut dyn RuntimeDriver| {
+            driver.fs_write_text(&path, text).unwrap();
+            assert_eq!(driver.fs_read_text(&path).unwrap(), text);
+            driver.fs_write_bytes(&path, bytes).unwrap();
+            assert_eq!(driver.fs_read_bytes(&path).unwrap(), bytes);
+            for result in [
+                driver.fs_write_text(&missing_path, text),
+                driver.fs_write_bytes(&missing_path, bytes),
+            ] {
+                assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::NotFound);
+            }
+        };
+        exercise(&mut production);
+        let recording = production.recording().unwrap();
+        let shown = format!("{recording:?}");
+        assert!(!shown.contains(text));
+        assert!(!shown.contains(std::str::from_utf8(bytes).unwrap()));
+        assert!(!shown.contains(&format!("{bytes:?}")));
+        std::fs::remove_file(&file).unwrap();
+        std::fs::remove_dir(&root).unwrap();
+
+        let mut replay = SimulationDriver::replay(recording.clone());
+        exercise(&mut replay);
+        replay.finish().unwrap();
+        assert_eq!(replay.divergence(), None);
+        assert_eq!(replay.recording(), recording);
+        assert!(!root.exists());
+
+        let mut wrong = SimulationDriver::replay(recording.clone());
+        assert!(wrong.fs_write_text(&path, "Private text payload").is_err());
+        assert!(wrong.divergence().is_some());
+
+        let mut wrong = SimulationDriver::replay(recording.clone());
+        assert!(
+            wrong
+                .fs_write_text(&HostPath::from("other.txt"), text)
+                .is_err()
+        );
+        assert!(wrong.divergence().is_some());
+
+        let mut wrong = SimulationDriver::replay(recording.clone());
+        assert!(wrong.fs_write_bytes(&path, text.as_bytes()).is_err());
+        assert!(wrong.divergence().is_some());
+
+        let mut wrong = SimulationDriver::replay(recording);
+        wrong.fs_write_text(&path, text).unwrap();
+        assert_eq!(wrong.fs_read_text(&path).unwrap(), text);
+        assert!(
+            wrong
+                .fs_write_bytes(&path, b"Private byte payload")
+                .is_err()
+        );
+        assert!(wrong.divergence().is_some());
+        assert!(!root.exists());
+    }
 
     #[test]
     fn production_reads_replay_after_the_host_files_disappear() {
