@@ -83,36 +83,28 @@ impl fmt::Debug for Recording {
 }
 
 #[derive(Clone, PartialEq, Eq)]
-enum RecordedRead {
-    Text {
-        index: u64,
-        path: HostPath,
-        answer: Result<String, RecordedIoError>,
-    },
-    Bytes {
-        index: u64,
-        path: HostPath,
-        answer: Result<Vec<u8>, RecordedIoError>,
-    },
-    Directory {
-        index: u64,
-        path: HostPath,
-        answer: Result<Vec<String>, RecordedIoError>,
-    },
+struct RecordedRead {
+    index: u64,
+    answer: ReadAnswer,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+enum ReadAnswer {
+    Text(HostPath, Result<String, RecordedIoError>),
+    Bytes(HostPath, Result<Vec<u8>, RecordedIoError>),
+    Directory(HostPath, Result<Vec<String>, RecordedIoError>),
+    Exists(HostPath, bool),
+    Terminal(Stream, bool),
+    Wall(i64),
+    Monotonic(i64),
 }
 
 impl fmt::Debug for RecordedRead {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let kind = match self {
-            Self::Text { .. } => "text",
-            Self::Bytes { .. } => "bytes",
-            Self::Directory { .. } => "directory",
-        };
         formatter
             .debug_struct("RecordedRead")
-            .field("index", &self.index())
-            .field("kind", &kind)
-            .finish()
+            .field("index", &self.index)
+            .finish_non_exhaustive()
     }
 }
 
@@ -146,6 +138,13 @@ fn capture_read<T: Clone>(answer: &io::Result<T>) -> Result<T, RecordedIoError> 
 
 fn restore_read<T>(answer: Result<T, RecordedIoError>) -> io::Result<T> {
     answer.map_err(RecordedIoError::restore)
+}
+
+fn read_divergence<T>() -> io::Result<T> {
+    Err(io::Error::new(
+        io::ErrorKind::InvalidData,
+        "host read replay diverged",
+    ))
 }
 
 impl Recording {
@@ -605,15 +604,30 @@ impl<'stdout> ProductionDriver<'stdout> {
         self
     }
 
+    fn record_read(&mut self, answer: impl FnOnce() -> ReadAnswer) {
+        if let (Some(trace), Some(reads)) = (&self.trace, &mut self.reads) {
+            reads.push(RecordedRead {
+                index: trace.len() as u64,
+                answer: answer(),
+            });
+        }
+    }
+
     pub fn recording(&self) -> Option<Recording> {
         let effects = self.trace.as_ref()?;
         let recorded = self.reads.as_ref()?;
         let mut reads = recorded.iter().peekable();
         let replayable = effects.iter().all(|event| {
-            if reads.peek().is_some_and(|read| read.index() == event.index) {
-                let read = reads.next().expect("peek found an answer");
-                read.path().to_str().is_ok()
-                    && event.operation.as_str().starts_with(&read.operation())
+            if let Some(read) = reads.next_if(|read| read.index == event.index) {
+                match &read.answer {
+                    ReadAnswer::Text(path, _)
+                    | ReadAnswer::Bytes(path, _)
+                    | ReadAnswer::Directory(path, _)
+                    | ReadAnswer::Exists(path, _) => path.to_str().is_ok(),
+                    ReadAnswer::Terminal(..) | ReadAnswer::Wall(_) | ReadAnswer::Monotonic(_) => {
+                        true
+                    }
+                }
             } else {
                 replayable_effect(event.operation.as_str())
             }
@@ -696,6 +710,7 @@ impl RuntimeDriver for ProductionDriver<'_> {
             Stream::Output => self.stdout.terminal,
             Stream::Error => self.stderr.terminal,
         };
+        self.record_read(|| ReadAnswer::Terminal(stream, terminal));
         trace!(
             self,
             format!("io.is_terminal:{}=>{terminal}", stream.name())
@@ -771,13 +786,7 @@ impl RuntimeDriver for ProductionDriver<'_> {
 
     fn fs_read_text(&mut self, path: &HostPath) -> io::Result<String> {
         let result = path.to_path().and_then(std::fs::read_to_string);
-        if let Some(reads) = &mut self.reads {
-            reads.push(RecordedRead::Text {
-                index: self.trace.as_ref().map_or(0, |trace| trace.len() as u64),
-                path: path.clone(),
-                answer: capture_read(&result),
-            });
-        }
+        self.record_read(|| ReadAnswer::Text(path.clone(), capture_read(&result)));
         trace!(
             self,
             format!(
@@ -803,13 +812,7 @@ impl RuntimeDriver for ProductionDriver<'_> {
 
     fn fs_read_bytes(&mut self, path: &HostPath) -> io::Result<Vec<u8>> {
         let result = path.to_path().and_then(std::fs::read);
-        if let Some(reads) = &mut self.reads {
-            reads.push(RecordedRead::Bytes {
-                index: self.trace.as_ref().map_or(0, |trace| trace.len() as u64),
-                path: path.clone(),
-                answer: capture_read(&result),
-            });
-        }
+        self.record_read(|| ReadAnswer::Bytes(path.clone(), capture_read(&result)));
         trace!(
             self,
             format!(
@@ -835,6 +838,7 @@ impl RuntimeDriver for ProductionDriver<'_> {
 
     fn fs_exists(&mut self, path: &HostPath) -> bool {
         let exists = path.to_path().is_ok_and(std::path::Path::exists);
+        self.record_read(|| ReadAnswer::Exists(path.clone(), exists));
         trace!(self, format!("fs.exists:{path:?}=>{exists}"));
         exists
     }
@@ -848,13 +852,7 @@ impl RuntimeDriver for ProductionDriver<'_> {
             names.sort();
             Ok(names)
         })();
-        if let Some(reads) = &mut self.reads {
-            reads.push(RecordedRead::Directory {
-                index: self.trace.as_ref().map_or(0, |trace| trace.len() as u64),
-                path: path.clone(),
-                answer: capture_read(&result),
-            });
-        }
+        self.record_read(|| ReadAnswer::Directory(path.clone(), capture_read(&result)));
         trace!(
             self,
             format!(
@@ -869,12 +867,14 @@ impl RuntimeDriver for ProductionDriver<'_> {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |duration| duration.as_millis() as i64);
+        self.record_read(|| ReadAnswer::Wall(now));
         trace!(self, format!("time.now_ms=>{now}"));
         now
     }
 
     fn monotonic_ms(&mut self) -> i64 {
         let elapsed = i64::try_from(self.started.elapsed().as_millis()).unwrap_or(i64::MAX);
+        self.record_read(|| ReadAnswer::Monotonic(elapsed));
         trace!(self, format!("time.monotonic_ms=>{elapsed}"));
         elapsed
     }
@@ -1144,26 +1144,22 @@ impl SimulationDriver {
 
     fn replay_read<T>(
         &mut self,
-        path: &HostPath,
-        extract: impl FnOnce(RecordedRead) -> Option<Result<T, RecordedIoError>>,
-    ) -> Option<io::Result<T>> {
+        extract: impl FnOnce(&ReadAnswer) -> Option<T>,
+        refused: impl FnOnce() -> T,
+    ) -> Option<T> {
         let expected = self.expected_reads.as_ref()?;
         let index = self.trace.len() as u64;
         let answer = expected
             .get(self.replay_read_at)
-            .filter(|answer| answer.index() == index && answer.path() == path)
-            .cloned()
-            .and_then(extract);
+            .filter(|answer| answer.index == index)
+            .and_then(|answer| extract(&answer.answer));
         if let Some(answer) = answer {
             self.replay_read_at += 1;
-            return Some(restore_read(answer));
+            return Some(answer);
         }
         self.divergence
             .get_or_insert_with(|| format!("host read replay diverged at event {index}"));
-        Some(Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "host read replay diverged",
-        )))
+        Some(refused())
     }
 
     pub fn script_fault(&mut self, fault: ScriptedFault) {
@@ -1542,7 +1538,15 @@ impl RuntimeDriver for SimulationDriver {
     }
 
     fn is_terminal(&mut self, stream: Stream) -> bool {
-        let terminal = self.terminals.contains(&stream);
+        let terminal = self
+            .replay_read(
+                |answer| match answer {
+                    ReadAnswer::Terminal(expected, value) if *expected == stream => Some(*value),
+                    _ => None,
+                },
+                || false,
+            )
+            .unwrap_or_else(|| self.terminals.contains(&stream));
         self.event(format!("io.is_terminal:{}=>{terminal}", stream.name()));
         terminal
     }
@@ -1629,10 +1633,15 @@ impl RuntimeDriver for SimulationDriver {
     }
 
     fn fs_read_text(&mut self, path: &HostPath) -> io::Result<String> {
-        let recorded = self.replay_read(path, |read| match read {
-            RecordedRead::Text { answer, .. } => Some(answer),
-            _ => None,
-        });
+        let recorded = self.replay_read(
+            |read| match read {
+                ReadAnswer::Text(expected, answer) if expected == path => {
+                    Some(restore_read(answer.clone()))
+                }
+                _ => None,
+            },
+            read_divergence,
+        );
         let shown = path.clone();
         let path = Self::normalized_path(path)?;
         let request = HostRequest::ReadText { path: path.clone() };
@@ -1677,10 +1686,15 @@ impl RuntimeDriver for SimulationDriver {
     }
 
     fn fs_read_bytes(&mut self, path: &HostPath) -> io::Result<Vec<u8>> {
-        let recorded = self.replay_read(path, |read| match read {
-            RecordedRead::Bytes { answer, .. } => Some(answer),
-            _ => None,
-        });
+        let recorded = self.replay_read(
+            |read| match read {
+                ReadAnswer::Bytes(expected, answer) if expected == path => {
+                    Some(restore_read(answer.clone()))
+                }
+                _ => None,
+            },
+            read_divergence,
+        );
         let shown = path.clone();
         let path = Self::normalized_path(path)?;
         let request = HostRequest::ReadBytes { path: path.clone() };
@@ -1719,6 +1733,16 @@ impl RuntimeDriver for SimulationDriver {
     }
 
     fn fs_exists(&mut self, path: &HostPath) -> bool {
+        if let Some(exists) = self.replay_read(
+            |read| match read {
+                ReadAnswer::Exists(expected, value) if expected == path => Some(*value),
+                _ => None,
+            },
+            || false,
+        ) {
+            self.event(format!("fs.exists:{path:?}=>{exists}"));
+            return exists;
+        }
         let (shown, exists) = match Self::normalized_path(path) {
             Ok(path) => {
                 let key = Self::rooted(&path);
@@ -1732,10 +1756,15 @@ impl RuntimeDriver for SimulationDriver {
     }
 
     fn fs_list_dir(&mut self, path: &HostPath) -> io::Result<Vec<String>> {
-        let recorded = self.replay_read(path, |read| match read {
-            RecordedRead::Directory { answer, .. } => Some(answer),
-            _ => None,
-        });
+        let recorded = self.replay_read(
+            |read| match read {
+                ReadAnswer::Directory(expected, answer) if expected == path => {
+                    Some(restore_read(answer.clone()))
+                }
+                _ => None,
+            },
+            read_divergence,
+        );
         let shown = path.clone();
         let path = Self::normalized_path(path)?;
         let request = HostRequest::ListDirectory { path: path.clone() };
@@ -1763,13 +1792,29 @@ impl RuntimeDriver for SimulationDriver {
     }
 
     fn now_ms(&mut self) -> i64 {
-        let now = self.now_ms;
+        let now = self
+            .replay_read(
+                |answer| match answer {
+                    ReadAnswer::Wall(value) => Some(*value),
+                    _ => None,
+                },
+                || 0,
+            )
+            .unwrap_or(self.now_ms);
         self.event(format!("time.now_ms=>{now}"));
         now
     }
 
     fn monotonic_ms(&mut self) -> i64 {
-        let elapsed = self.monotonic_ms;
+        let elapsed = self
+            .replay_read(
+                |answer| match answer {
+                    ReadAnswer::Monotonic(value) => Some(*value),
+                    _ => None,
+                },
+                || 0,
+            )
+            .unwrap_or(self.monotonic_ms);
         self.event(format!("time.monotonic_ms=>{elapsed}"));
         elapsed
     }
@@ -2028,32 +2073,6 @@ fn replayable_effect(operation: &str) -> bool {
         || operation.starts_with("cap.revoke:")
 }
 
-impl RecordedRead {
-    fn index(&self) -> u64 {
-        match self {
-            Self::Text { index, .. }
-            | Self::Bytes { index, .. }
-            | Self::Directory { index, .. } => *index,
-        }
-    }
-
-    fn path(&self) -> &HostPath {
-        match self {
-            Self::Text { path, .. } | Self::Bytes { path, .. } | Self::Directory { path, .. } => {
-                path
-            }
-        }
-    }
-
-    fn operation(&self) -> String {
-        match self {
-            Self::Text { path, .. } => format!("fs.read:{path:?}=>"),
-            Self::Bytes { path, .. } => format!("fs.read_bytes:{path:?}=>"),
-            Self::Directory { path, .. } => format!("fs.list_dir:{path:?}=>"),
-        }
-    }
-}
-
 #[expect(
     clippy::unnecessary_debug_formatting,
     reason = "the name is not Unicode, so its escapes show it"
@@ -2127,6 +2146,10 @@ mod recording_tests {
             content.as_bytes()
         );
         assert_eq!(production.fs_list_dir(&root_path).unwrap(), names);
+        assert!(production.fs_exists(&file_path));
+        let wall = production.now_ms();
+        let monotonic = production.monotonic_ms();
+        let terminal = production.is_terminal(super::Stream::Output);
         let recording = production.recording().unwrap();
         assert!(!format!("{recording:?}").contains(content));
         std::fs::remove_file(&file).unwrap();
@@ -2139,6 +2162,10 @@ mod recording_tests {
             content.as_bytes()
         );
         assert_eq!(replay.fs_list_dir(&root_path).unwrap(), names);
+        assert!(replay.fs_exists(&file_path));
+        assert_eq!(replay.now_ms(), wall);
+        assert_eq!(replay.monotonic_ms(), monotonic);
+        assert_eq!(replay.is_terminal(super::Stream::Output), terminal);
         replay.finish().unwrap();
         assert_eq!(replay.divergence(), None);
 
@@ -2146,7 +2173,14 @@ mod recording_tests {
         assert!(wrong.fs_read_text(&HostPath::from("other.txt")).is_err());
         assert!(wrong.divergence().is_some());
 
-        production.now_ms();
-        assert!(production.recording().is_none());
+        let mut clock =
+            ProductionDriver::new(Vec::new(), 17, &mut stdout, &mut stderr).recording_reads();
+        clock.now_ms();
+        let mut wrong = SimulationDriver::replay(clock.recording().unwrap());
+        assert_eq!(wrong.monotonic_ms(), 0);
+        assert!(wrong.divergence().is_some());
+
+        clock.args();
+        assert!(clock.recording().is_none());
     }
 }
