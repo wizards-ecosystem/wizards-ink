@@ -214,12 +214,16 @@ impl<'names> KeyNames<'names> {
             }
             None => "",
         };
+        let unnamed = match info.site {
+            wizir::ids::ItemId::Item(item) if info.name.is_empty() => Some(item.to_string()),
+            _ => None,
+        };
         Identity::new_in(
             budget,
             Kind::Function,
             self.module_name(info.module)?,
             &info.name,
-            owner,
+            unnamed.as_deref().unwrap_or(owner),
             &dispatch,
         )
     }
