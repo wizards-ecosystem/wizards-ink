@@ -1003,6 +1003,8 @@ fn finish(c: inout Checker) {
         body.unreached[node.index - first] = true
     }
     var memo = Map<Int, TypeId>()
+    let obligations_at = c.diagnostics.len()
+    check_discarded(&c, &memo, names)
     check_interpolations(&c, &memo)
     for entry in c.typed {
         let node = entry.node ?? continue
@@ -1313,8 +1315,13 @@ fn finish(c: inout Checker) {
             }
         }
     }
-    c.diagnostics.extend(exclusivity.check(c.s, body, &c.world.types.meter))
-    check_discarded(&c, &memo, names)
+    let conflicts = exclusivity.check(c.s, body, &c.world.types.meter)
+    if conflicts.len() > 0 {
+        let obligations = c.diagnostics[obligations_at..c.diagnostics.len()]
+        c.diagnostics.truncate(obligations_at)
+        c.diagnostics.extend(conflicts)
+        c.diagnostics.extend(obligations)
+    }
     for (start, end) in unknown {
         cannot_infer_at(&c, start, end, "the type here can't be inferred: annotate it")
     }
