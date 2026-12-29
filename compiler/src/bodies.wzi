@@ -1138,6 +1138,7 @@ fn finish(c: inout Checker) {
             body.calls[at] = Some(settled)
         }
     }
+    check_discarded(&c, &memo, names)
     for (start, end) in unknown {
         cannot_infer_at(&c, start, end, "the type here can't be inferred: annotate it")
     }
@@ -1277,7 +1278,6 @@ fn finish(c: inout Checker) {
         }
     }
     c.diagnostics.extend(exclusivity.check(c.s, body, &c.world.types.meter))
-    check_discarded(&c, &memo, names)
     c.bodies.push(body)
 }
 
