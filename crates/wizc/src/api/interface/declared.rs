@@ -14,7 +14,7 @@ use crate::docgen::{self, Entry, Origin, Visibility};
 use crate::fmt::FormatError;
 use crate::project::ModuleData;
 use wizexec::sha256::sha256_hex;
-use wizir::ids::ModuleId;
+use wizir::ids::{FnId, ModuleId};
 use wizir::language::std_modules;
 use wizir::span::Span;
 
@@ -114,6 +114,7 @@ pub(super) struct Declared {
     pub forwards: bool,
     pub resolved: Vec<usize>,
     pub hash: DefHash,
+    pub function: Option<FnId>,
 }
 
 pub(super) type Key<'declared> = (&'declared str, &'static str, &'declared str);
@@ -323,17 +324,17 @@ struct Shaped {
 #[derive(Default)]
 pub(super) struct Targets {
     names: HashMap<Nominal, usize>,
-    functions: HashMap<usize, Option<u32>>,
+    functions: HashMap<usize, FnId>,
 }
 
 impl Targets {
-    pub(super) fn function_names(&self) -> HashMap<usize, (&str, &str, Option<u32>)> {
+    pub(super) fn function_names(&self) -> HashMap<usize, (&str, &str, FnId)> {
         self.names
             .iter()
             .filter_map(|(name, id)| {
-                let site = *self.functions.get(id)?;
+                let function_id = *self.functions.get(id)?;
                 let (function, _) = name.name.split_once('(')?;
-                Some((*id, (name.module.as_str(), function, site)))
+                Some((*id, (name.module.as_str(), function, function_id)))
             })
             .collect()
     }
@@ -811,6 +812,10 @@ impl Reader<'_> {
             forwards,
             resolved,
             hash,
+            function: match entry.origin {
+                Origin::Fn(id) => Some(id),
+                _ => None,
+            },
         })
     }
 
@@ -845,6 +850,7 @@ impl Reader<'_> {
             forwards: false,
             resolved: Vec::new(),
             hash,
+            function: None,
         })
     }
 
@@ -911,6 +917,7 @@ impl Reader<'_> {
             forwards: false,
             resolved: Vec::new(),
             hash,
+            function: None,
         }))
     }
 
@@ -986,15 +993,7 @@ impl Reader<'_> {
                 }
                 target.name.push(')');
                 let identity = names.intern(meter, target)?;
-                let site = if world.is_standard_module(info.module) {
-                    None
-                } else {
-                    match info.site {
-                        wizir::ids::ItemId::Main => None,
-                        wizir::ids::ItemId::Item(site) => Some(site),
-                    }
-                };
-                names.functions.insert(identity, site);
+                names.functions.insert(identity, id);
                 self.function_targets.insert(id.0, identity);
                 return Ok(Some(identity));
             }

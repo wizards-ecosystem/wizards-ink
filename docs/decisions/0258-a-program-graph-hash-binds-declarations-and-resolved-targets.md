@@ -14,7 +14,7 @@
 
 ## Decision
 
-`graphHash(file)` returns one `graph-1` SHA-256 for the checked program containing `file`. Its canonical input is the sorted set of every non-host module's canonically formatted source hash and every declaration's module, kind, name and `fmt-1` hash, followed by the sorted set of resolved function references and calls, keyed by the caller and the qualified target. Every string is byte-length prefixed. Module source covers imports, tests and forms outside declarations. The query rejects a program with error diagnostics. Consumers combine this key with the toolchain identity and any external inputs before reusing a test result. `def_hash` and its `fmt-1` scheme keep their meaning.
+`graphHash(file)` returns one `graph-1` SHA-256 for the checked program containing `file`. Its canonical input is the sorted set of every non-host module's canonically formatted source hash and every declaration's module, kind, name and `fmt-1` hash, followed by the sorted set of resolved function references and calls, keyed by the caller and the qualified target's declaration hash when it belongs to the program. Every string is byte-length prefixed. Module source covers imports, tests and forms outside declarations. The target hash distinguishes overloads. The query rejects a program with error diagnostics. Consumers combine this key with the toolchain identity and any external inputs before reusing a test result. `def_hash` and its `fmt-1` scheme keep their meaning.
 
 ## Rejected
 

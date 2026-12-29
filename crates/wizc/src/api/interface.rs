@@ -375,6 +375,10 @@ impl Session {
         let declared = declared::read(self, request, "program", Some(&mut targets))?;
         let result = (|| {
             let names = targets.function_names();
+            let function_hashes: HashMap<_, _> = declared
+                .iter()
+                .filter_map(|row| row.function.map(|id| (id, row.hash.sha256.as_str())))
+                .collect();
             let mut nodes = Vec::new();
             let mut edges = Vec::new();
             let database = RootDatabase::default();
@@ -415,8 +419,10 @@ impl Session {
                 let mut reached = BTreeSet::new();
                 for target in &declaration.resolved {
                     request.control().work(1)?;
-                    if let Some((module, function)) = names.get(target) {
-                        reached.insert(format!("{node}{}", graph_fields(&[module, function])));
+                    if let Some((module, function, id)) = names.get(target) {
+                        let hash = function_hashes.get(id).copied().unwrap_or("");
+                        reached
+                            .insert(format!("{node}{}", graph_fields(&[module, function, hash])));
                     }
                 }
                 edges.extend(reached);

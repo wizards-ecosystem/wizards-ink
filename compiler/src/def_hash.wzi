@@ -121,6 +121,12 @@ pub fn graph(snapshot: Snapshot, side: String) -> Result<String, String> {
     let found = checked.world
     var nodes = List<String>()
     var functions = Map<(Int, Int), String>()
+    var function_ids = Map<(Int, Int), Int>()
+    var function_hashes = Map<Int, String>()
+    for id in 0..found.fns.len() {
+        let function = found.fns[id]
+        function_ids[(function.module, function.item)] = id
+    }
     for index in 0..snapshot.count {
         let module = snapshot.modules[index]
         let name = resolve.qualified(module.key)
@@ -137,7 +143,11 @@ pub fn graph(snapshot: Snapshot, side: String) -> Result<String, String> {
         nodes.push(node)
         if hash.kind == "fn" {
             if let Declaration.Item(index, row) = hash.declaration {
-                functions[(found.hosts + index, row)] = node
+                let key = (found.hosts + index, row)
+                functions[key] = node
+                if let Some(id) = function_ids[key] {
+                    function_hashes[id] = hash.sha256
+                }
             }
         }
     }
@@ -153,13 +163,13 @@ pub fn graph(snapshot: Snapshot, side: String) -> Result<String, String> {
             var links = Set<String>()
             for name in body.names {
                 if let Some(typed.Resolution.FunctionRef(target)) = name {
-                    links.add("{caller}{function_target(found, target)}")
+                    links.add("{caller}{function_target(found, function_hashes, target)}")
                 }
             }
             for call in body.calls {
                 let call = call ?? continue
                 if let typed.Callee.CallsFunction(target) = call.callee {
-                    links.add("{caller}{function_target(found, target)}")
+                    links.add("{caller}{function_target(found, function_hashes, target)}")
                 }
             }
             edges.extend(links.to_list())
@@ -180,10 +190,10 @@ fn graph_fields(fields: List<String>) -> String {
     row
 }
 
-fn function_target(found: World, id: Int) -> String {
+fn function_target(found: World, hashes: Map<Int, String>, id: Int) -> String {
     let function = found.fns[id]
     let module = found.modules.get(function.module).map(fn(home) { home.name }) ?? "std"
-    graph_fields([module, function.name])
+    graph_fields([module, function.name, hashes[id] ?? ""])
 }
 
 fn rank_of(kind: ItemKind) -> Int? {
