@@ -830,13 +830,13 @@ fn take_alternatives(
                     &l,
                     apart.discards.positions[pos].linear,
                     Ownership.Linear,
-                    at,
+                    whole,
                 )
                 empty_discard(
                     &l,
                     apart.discards.positions[pos].with_close,
                     Ownership.Resource,
-                    at,
+                    whole,
                 )
             }
         }
