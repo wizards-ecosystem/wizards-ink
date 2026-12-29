@@ -170,8 +170,10 @@ fn built_layout(
             let count = body.words[at(body, pc, "count")]
             let writebacks = body.words[at(body, pc, "writebacks")]
             match callee {
-                Callee.ToStruct(_) | Callee.ToVariant(_, _) if writebacks == 0 =>
-                    Some(memory_report.aggregate(count))
+                Callee.ToStruct(_) if writebacks == 0 =>
+                    Some(memory_report.aggregate(count, false))
+                Callee.ToVariant(_, _) if writebacks == 0 =>
+                    Some(memory_report.aggregate(count, true))
                 Callee.ToBuiltin(id) if builtins[id.index].operation
                     == world.CheckedOperation.ListNew => match elements[(
                     span.start,
@@ -183,9 +185,9 @@ fn built_layout(
                 _ => None
             }
         }
-        "Tuple" => Some(memory_report.aggregate(body.words[at(body, pc, "count")]))
-        "Some" => Some(memory_report.aggregate(1))
-        "None" | "VariantRef" => Some(memory_report.aggregate(0))
+        "Tuple" => Some(memory_report.aggregate(body.words[at(body, pc, "count")], false))
+        "Some" => Some(memory_report.aggregate(1, true))
+        "None" | "VariantRef" => Some(memory_report.aggregate(0, true))
         "List" => {
             let count = body.words[at(body, pc, "count")]
             match elements[(span.start, span.end)] {

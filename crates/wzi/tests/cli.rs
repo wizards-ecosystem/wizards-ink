@@ -74,6 +74,8 @@ struct Point {
     y: Int
 }
 
+struct Empty {}
+
 enum Marker {
     Empty,
     At(Int)
@@ -100,7 +102,7 @@ fn main() {
     let plain = wzi(&root, &["explain-memory"]);
     assert!(plain.status.success(), "{}", text(&plain));
     let rendered = text(&plain);
-    for name in ["Point", "Marker.Empty", "Marker.At", "Uninhabited"] {
+    for name in ["Point", "Empty", "Marker.Empty", "Marker.At", "Uninhabited"] {
         let row = declarations
             .iter()
             .find(|row| row["declaration"] == name)
@@ -110,6 +112,18 @@ fn main() {
         assert_eq!(&source[start..end], name.rsplit('.').next().unwrap());
         assert!(rendered.contains(name), "{rendered}");
     }
+    let layout_of = |name| {
+        declarations
+            .iter()
+            .find(|row| row["declaration"] == name)
+            .unwrap()["layout"]
+            .as_str()
+            .unwrap()
+    };
+    assert!(layout_of("Point").contains("VM: one block, a 24-byte header"));
+    assert!(layout_of("Point").contains("native: one typed block with a 16-byte header"));
+    assert!(layout_of("Empty").contains("native: one 16-byte block"));
+    assert!(layout_of("Marker.Empty").contains("VM and native: no guest allocation"));
     let main = functions
         .iter()
         .find(|row| row["function"] == "main")

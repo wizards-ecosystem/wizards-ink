@@ -496,8 +496,10 @@ and names each place that is threaded rather than copied, each `inout` place tha
 value with the call instead, each path write and the hops it uniquifies, and how each channel send and each spawned task's capture crosses: moves
 because its type forbids a copy, moves unless something else shares it, or is copied.
 It also names every list or `Bytes` slice as a window that keeps its source's storage
-alive. The report gives the layout of each declared struct and enum variant, including unused
-ones. Scalar list literals report their packed element width, including the width an empty list
+alive. The report gives the VM's exact block size for each declared struct and enum variant,
+including unused ones. It also identifies the native 16-byte header and whether a fieldless
+value is static or allocated; native field sizes and alignment depend on the concrete type.
+Scalar list literals report their packed element width, including the width an empty list
 will use when populated. The JSON object has separate `functions` and `declarations`
 arrays. Each function lists its decisions. Each declaration gives its name in `declaration`,
 the `layout` and the source location in `at`. `wzi run --observations` reports a `crossed` event

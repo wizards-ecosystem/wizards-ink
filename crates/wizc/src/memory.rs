@@ -23,9 +23,9 @@ use wizir::span::Span;
 
 const EMPTY_REPORT: &str = "nothing here owns anything long enough to decide about.\n\n\
                 WIR-M still makes ownership explicit: it borrows read-only arguments,\n\
-                transfers last uses, releases dead registers on their exact CFG edge,\n\
-                reuses dead exact-type cells within one frame, and budgets large drops\n\
-                per green task. See docs/design/memory.md.\n";
+                transfers last uses, and releases dead registers on their exact CFG edge.\n\
+                The VM reuses dead exact-type cells within one frame and budgets\n\
+                large drops per green task. See docs/design/memory.md.\n";
 
 const REPORT_FOOTER: &str = "Every threaded or written line above is a value the engine does not copy:\n\
          it moves out of its place, the callee or the write mutates it in place\n\
@@ -36,12 +36,12 @@ const REPORT_FOOTER: &str = "Every threaded or written line above is a value the
          a copy. A sliced value is made in O(1) and keeps its source's whole\n\
          storage alive while it lives; the runtime counters report the bytes a\n\
          `Bytes` slice retains and the bytes a separating write copies. A built\n\
-         value names the layout both engines give it: a struct, enum value or\n\
-         tuple is one block, and a list of one scalar type is flat.\n\n\
+         value names the VM layout and the native layout where it is known.\n\
+         Native aggregate objects have typed fields after a 16-byte header.\n\n\
          WIR-M borrows read-only arguments, transfers last uses, and releases dead\n\
-         registers on their exact CFG edge. Raw non-atomic headers answer uniqueness;\n\
-         dead exact-type cells may be reused only by the same active frame; large\n\
-         drops are drained by budget on their owning green task, and a task\n\
+         registers on their exact CFG edge. Raw non-atomic headers answer uniqueness.\n\
+         The VM reuses dead exact-type cells only within the same active frame.\n\
+         It drains large drops by budget on their owning green task, and a task\n\
          that retires still holding drops hands them to the scheduler at the same\n\
          budget rather than paying for them in one step. Runtime event totals are\n\
          available through `wizc::memory::runtime_counters`.\n";
@@ -172,13 +172,13 @@ impl BodyScan<'_> {
         Ok(decisions)
     }
 
-    /// The layout a construction gives its value, which both engines share ([ADR-0216]).
+    /// The VM layout and the native layout facts known from a construction.
     fn built_layout(&self, op: &Op, span: Span) -> Option<String> {
-        let fields = match *op {
-            Op::Call(_, Callee::Struct(_) | Callee::Variant(..), _, count, 0)
-            | Op::Tuple(_, _, count) => count,
-            Op::Some(..) => 1,
-            Op::None(..) | Op::VariantRef(..) => 0,
+        let (fields, variant) = match *op {
+            Op::Call(_, Callee::Struct(_), _, count, 0) | Op::Tuple(_, _, count) => (count, false),
+            Op::Call(_, Callee::Variant(..), _, count, 0) => (count, true),
+            Op::Some(..) => (1, true),
+            Op::None(..) | Op::VariantRef(..) => (0, true),
             Op::List(_, _, count) => return list_layout(self.list_elements.get(&span)?, count),
             Op::Call(_, Callee::Builtin(id), _, _, _)
                 if self.program.world.builtins[id.0 as usize].row.kind == Builtin::ListNew =>
@@ -187,7 +187,7 @@ impl BodyScan<'_> {
             }
             _ => return None,
         };
-        Some(aggregate_layout(fields as usize))
+        Some(aggregate_layout(fields as usize, variant))
     }
 
     fn push_sent(
@@ -393,7 +393,7 @@ pub fn explain(session: &Session) -> Result<MemoryReport, ExplainError> {
         }
         declarations.push(DeclaredLayout {
             declaration: structure.name.clone(),
-            layout: aggregate_layout(structure.fields.len()),
+            layout: aggregate_layout(structure.fields.len(), false),
             at: session.location_of(module, structure.name_span)?,
         });
     }
@@ -421,7 +421,7 @@ pub fn explain(session: &Session) -> Result<MemoryReport, ExplainError> {
         for ((name, payload), variant) in enumeration.variants.iter().zip(&written.variants) {
             declarations.push(DeclaredLayout {
                 declaration: format!("{}.{name}", enumeration.name),
-                layout: aggregate_layout(payload.len()),
+                layout: aggregate_layout(payload.len(), true),
                 at: session.location_of(module, variant.name.span)?,
             });
         }
@@ -476,13 +476,17 @@ pub fn render(memory: &MemoryReport) -> String {
     text
 }
 
-fn aggregate_layout(fields: usize) -> String {
+fn aggregate_layout(fields: usize, variant: bool) -> String {
     if fields == 0 {
-        "no guest allocation, each value shares a process-wide block".to_string()
+        if variant {
+            "VM and native: no guest allocation, each value shares a static block".to_string()
+        } else {
+            "VM: no guest allocation, each value shares a process-wide block; native: one 16-byte block".to_string()
+        }
     } else {
         let header = size_of::<BlockHeader>();
         format!(
-            "one block, a {header}-byte header and {fields} field{}, {} bytes",
+            "VM: one block, a {header}-byte header and {fields} field{}, {} bytes; native: one typed block with a 16-byte header and type-sized fields",
             plural(fields),
             header + size_of::<Value>() * fields
         )
@@ -493,10 +497,10 @@ fn list_layout(element: &Ty, count: u32) -> Option<String> {
     let Some((name, width)) = flat_width(element) else {
         return (count != 0).then(|| match element {
             Ty::Param(_) | Ty::Var(_) => {
-                "a list whose storage follows its element type".to_string()
+                "VM and native: a list whose storage follows its element type".to_string()
             }
             _ => format!(
-                "a list of {}-byte values, one per element",
+                "VM: a list of {}-byte values, one per element; native: a typed buffer with an element stride set by its type",
                 size_of::<Value>()
             ),
         });
@@ -507,7 +511,7 @@ fn list_layout(element: &Ty, count: u32) -> Option<String> {
         "a flat list of"
     };
     Some(format!(
-        "{form} {name}, {width} byte{} per element",
+        "VM and native: {form} {name}, {width} byte{} per element",
         plural(width)
     ))
 }

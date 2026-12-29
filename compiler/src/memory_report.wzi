@@ -44,13 +44,16 @@ let header_bytes = 24
 
 let value_bytes = 32
 
-pub fn aggregate(fields: Int) -> String {
+pub fn aggregate(fields: Int, variant: Bool) -> String {
     if fields == 0 {
-        return "no guest allocation, each value shares a process-wide block"
+        if variant {
+            return "VM and native: no guest allocation, each value shares a static block"
+        }
+        return "VM: no guest allocation, each value shares a process-wide block; native: one 16-byte block"
     }
     let bytes = header_bytes + value_bytes * fields
     let suffix = if fields == 1 { "" } else { "s" }
-    "one block, a {header_bytes}-byte header and {fields} field{suffix}, {bytes} bytes"
+    "VM: one block, a {header_bytes}-byte header and {fields} field{suffix}, {bytes} bytes; native: one typed block with a 16-byte header and type-sized fields"
 }
 
 pub fn list_layout(element: Element, count: Int) -> String? {
@@ -62,10 +65,10 @@ pub fn list_layout(element: Element, count: Int) -> String? {
                 "a flat list of"
             }
             let suffix = if width == 1 { "" } else { "s" }
-            Some("{form} {name}, {width} byte{suffix} per element")
+            Some("VM and native: {form} {name}, {width} byte{suffix} per element")
         }
         _ if count == 0 => None
-        Parametric => Some("a list whose storage follows its element type")
-        General => Some("a list of {value_bytes}-byte values, one per element")
+        Parametric => Some("VM and native: a list whose storage follows its element type")
+        General => Some("VM: a list of {value_bytes}-byte values, one per element; native: a typed buffer with an element stride set by its type")
     }
 }
