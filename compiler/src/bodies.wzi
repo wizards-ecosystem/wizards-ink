@@ -5390,7 +5390,8 @@ fn call_value(
     if through_hole(&c, ty) {
         let params = fresh_args(&c, args.len())
         let result = expected ?? fresh(&c)
-        let callable = c.world.types.function(params, result, Row.Uses([]))
+        let row = infer.fresh_row(&c.infer)
+        let callable = c.world.types.function(params, result, row)
         let _ = infer.unify(&c.infer, &c.world.types, ty, callable)
     }
     match c.world.types.kind(shallow(&c, ty)) {
