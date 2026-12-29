@@ -118,31 +118,22 @@ pub fn option_inner(l: inout Lowering, ty: TypeId) -> TypeId? {
     }
 }
 
-/// Starts the `Some` arm after writing the result of the `None` arm and jumping to the join.
+/// The `None` arm and the receiver it must release after skipping the member.
 pub fn optional_branch(
     l: inout Lowering,
     node: NodeId,
     result: Optional,
     value: Register,
     cleanup: Bool,
-    dst: Register,
-) -> Label {
+) -> (Label, Register?) {
     let at = lower.span(l, node)
-    let some = l.b.label()
+    let absent = l.b.label()
     let mark = l.b.mark()
     let is_some = l.b.temp()
     let _ = l.b.is_variant(is_some, value, result.enumeration, 0, at)
-    let _ = l.b.branch("JumpIfTrue", is_some, some, at)
+    let _ = l.b.branch("JumpIfFalse", is_some, absent, at)
     l.b.free_to(mark)
-    if cleanup {
-        lower_cleanup.release(&l, [value.index], at)
-    }
-    let pc = l.b.none(dst, at)
-    lower.writes(&l, pc, result.ty)
-    let end = l.b.label()
-    let _ = l.b.jump(end, at)
-    l.b.bind(some)
-    end
+    (absent, if cleanup { Some(value) } else { None })
 }
 
 pub fn optional_join(
@@ -151,10 +142,10 @@ pub fn optional_join(
     result: Optional,
     dst: Register,
     value: Register,
-    end: Label,
+    branch: (Label, Register?),
 ) {
+    let at = lower.span(l, node)
     if let Some(ty) = result.payload {
-        let at = lower.span(l, node)
         if types.kind(l.world.types, ty) == Never {
             let _ = l.b.bare("Unreachable", at)
         } else {
@@ -166,6 +157,15 @@ pub fn optional_join(
             lower.writes(&l, pc, result.ty)
         }
     }
+    let (absent, owner) = branch
+    let end = l.b.label()
+    let _ = l.b.jump(end, at)
+    l.b.bind(absent)
+    if let Some(receiver) = owner {
+        lower_cleanup.release(&l, [receiver.index], at)
+    }
+    let pc = l.b.none(dst, at)
+    lower.writes(&l, pc, result.ty)
     l.b.bind(end)
 }
 
@@ -214,7 +214,7 @@ fn optional_field(l: inout Lowering, node: NodeId, want: Want) -> Value? {
         return lower.stop(&l, "an optional field that would copy a linear value")
     }
     let cleanup = !borrowed && lower_cleanup.needs_release(&l, ty)
-    let end = optional_branch(&l, node, result, value, cleanup, dst)
+    let branch = optional_branch(&l, node, result, value, cleanup)
     let read = if result.payload.is_some() { l.b.temp() } else { dst }
     let path = wirm.path(&l.program, [ToPayload(0, 0), ToField(field)])
     let source = wirm.Operand(place: wirm.Place(root: Local(value), path), mode: Copied)
@@ -224,7 +224,7 @@ fn optional_field(l: inout Lowering, node: NodeId, want: Want) -> Value? {
     if cleanup {
         lower_cleanup.release(&l, [value.index], at)
     }
-    optional_join(&l, node, result, dst, read, end)
+    optional_join(&l, node, result, dst, read, branch)
     l.b.free_to(mark)
     lower.delivered(want, dst)
 }

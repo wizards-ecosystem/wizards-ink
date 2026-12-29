@@ -277,7 +277,7 @@ fn optional_call(
         received
     }
     let cleanup = !borrowed && lower_cleanup.needs_release(&l, ty)
-    let end = lower_places.optional_branch(&l, node, result, value, cleanup, dst)
+    let branch = lower_places.optional_branch(&l, node, result, value, cleanup)
     let window = call_window(&l, found, items, dst)
     let function = match param {
         Some(param) => {
@@ -355,7 +355,7 @@ fn optional_call(
         }
     }
     release_arguments(&l, items, window, if retained { Some(value) } else { None }, at)
-    lower_places.optional_join(&l, node, result, dst, payload, end)
+    lower_places.optional_join(&l, node, result, dst, payload, branch)
     if let ForEffect = want {
         lower_cleanup.discard(&l, dst, result.ty, node)
     }
