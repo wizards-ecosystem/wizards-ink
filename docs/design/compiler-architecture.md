@@ -772,8 +772,10 @@ Effect analysis retains immutable results with validated semantic dependencies. 
 are solved together. The unifier shares canonical composite types while expanded
 type size still obeys ADR-0121. These mechanisms are `implemented` and `tested` in
 the [spine record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/compiler-owned-spine-2026-10-02.md). The
-[current compiler matrix](../../benchmarks/scale/RESULTS.md#2026-10-10-current-compiler-matrix)
-is inside Tier A's values on the desktop, and the laptop reference machine is inside them at `80cf76c` ([candidate record](../../benchmarks/scale/RESULTS.md#candidate-80cf76c-on-the-laptop-reference-machine)); a current 1M-line measurement has yet to be reported. These values are information ([ADR-0176](../decisions/0176-performance-numbers-are-information-not-doors.md)).
+[October 10 matrix](../../benchmarks/scale/RESULTS.md#2026-10-10-current-compiler-matrix)
+met Tier A on the desktop. On the laptop the [M1 candidate](../../benchmarks/scale/RESULTS.md#candidate-80cf76c-on-the-laptop-reference-machine)
+opened in 7.246 s against the original laptop allowance of 7.41 s. The current cold-open
+reference value is 5 s. These values are information ([ADR-0176](../decisions/0176-performance-numbers-are-information-not-doors.md)).
 [STATUS.md](../../STATUS.md) states the invalidation limit and
 [G-028](../../ROADMAP.md#m1-foundation-repair-and-the-final-pre-baseline-surface) owns
 the finer invalidation, read against the values

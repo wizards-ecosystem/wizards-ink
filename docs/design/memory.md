@@ -456,8 +456,8 @@ identities, and every raw measurement. At `80cf76c` on the laptop reference mach
 are information, and the package boundary waits on the differential, native coverage and matching
 checksums, not on a ratio.
 
-[The benchmark record](../../benchmarks/memory/RESULTS.md) holds every later run,
-including the slowest rows, and the rerun requirements.
+[The M1 record](../../benchmarks/memory/RESULTS.md) includes the slowest rows. It predates
+the native engine in [ADR-0236](../decisions/0236-native-code-holds-machine-values-and-runs-each-task-on-its-own-stack.md).
 
 ## Cost model
 

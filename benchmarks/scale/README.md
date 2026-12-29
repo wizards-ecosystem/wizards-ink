@@ -140,9 +140,9 @@ validate the measurement path; their timings do not establish a regression or a 
 with Tier A. The coordinator retains separate pre-change and final integrated release
 artifacts and schedules qualification on a quiet host. Raw samples from one machine do
 not establish a general latency distribution. The
-[current compiler matrix](RESULTS.md#2026-10-10-current-compiler-matrix)
-is inside Tier A's values on the desktop and retains the wider workload, repeat, client and memory observations;
-the laptop reference machine is inside them at `80cf76c` ([candidate record](RESULTS.md#candidate-80cf76c-on-the-laptop-reference-machine)).
+[October 10 matrix](RESULTS.md#2026-10-10-current-compiler-matrix)
+met Tier A on the desktop. On the laptop, [`80cf76c`](RESULTS.md#candidate-80cf76c-on-the-laptop-reference-machine)
+opened in 7.246 s, inside the original laptop allowance of 7.41 s and above the 5 s reference value.
 A current 1M-line record has yet to be reported; the 2026-10-09 matrix at the evidence tag retains the preceding
 edit, completion and rename results above Tier B's values. Semantic reuse counts and
 opaque identities come from the integrated checker API; the compiler's independent

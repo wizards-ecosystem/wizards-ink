@@ -149,14 +149,16 @@ reference machine [ADR-0171](docs/decisions/0171-quiet-host-measurements-run-on-
 names (Intel Core i7-10510U, `rustc 1.97.1`, Go 1.27.0), five samples each time. Ratios run from 0.252 to
 2.493 times Go: five rows are below 1.5 times Go in both samples, and `cow_unique` and `green_fanout` are
 above it in both ([results](benchmarks/memory/RESULTS.md#candidate-80cf76c-on-the-laptop-reference-machine)).
-These numbers describe native code on that machine; `wzi run` executes on the VM.
+These runs predate the native engine in
+[ADR-0236](docs/decisions/0236-native-code-holds-machine-values-and-runs-each-task-on-its-own-stack.md).
+`wzi run` executes on the VM.
 
 On the same machine and revision, a one-token edit in a 100,000-line project rechecks in 0.747 s, and
 the project opens cold in 7.246 s
 ([scale results](benchmarks/scale/RESULTS.md#candidate-80cf76c-on-the-laptop-reference-machine)). Every
 number is information, not a gate
-([ADR-0176](docs/decisions/0176-performance-numbers-are-information-not-doors.md)), and every retained
-run is at the [evidence tag](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/benchmarks/memory/RESULTS.md).
+([ADR-0176](docs/decisions/0176-performance-numbers-are-information-not-doors.md)), and the M1
+runs are at the [evidence tag](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/benchmarks/memory/RESULTS.md).
 
 ## Distribution
 

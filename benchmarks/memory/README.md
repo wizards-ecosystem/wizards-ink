@@ -26,9 +26,10 @@ a linked executable, against the `.stdout` beside it. The memory and linked suit
 arguments and check the full result against `.full.stdout`, the checksum from the Go reference.
 
 `python3 benchmarks/run.py memory --time --go <go>` runs them ([benchmarks/README.md](../README.md)):
-it counts each workload on native code, then, on a quiet host, builds the Go reference and times both,
-refusing a pair that prints different output. A slow row is a result rather than something to
-normalize away. [RESULTS.md](RESULTS.md) records the current run.
+it counts each workload on native code and checks the full output. On a quiet host it also
+times both implementations and checks every sample against that same output. Use
+`--only cow_unique` to select one workload. The [M1 results](RESULTS.md) predate
+the native engine in [ADR-0236](../../docs/decisions/0236-native-code-holds-machine-values-and-runs-each-task-on-its-own-stack.md).
 
 Nim ARC/ORC, Swift ARC, shared-atomic stress, and the executable Wasm smoke remain separate
 rows because this Windows host has none of those toolchains and `Shared` is not in the
