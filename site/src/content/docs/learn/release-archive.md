@@ -79,6 +79,47 @@ directory holding its package cache and build-plugin staging, and `wzi skill ins
 skill under the project's `.claude/` or `.agents/` directory. Delete those in a project to
 clear them.
 
+## Run the language tour in Docker
+
+On x86-64 Linux, extract the verified **musl** archive. The [language tour](../writing-wizzy/)
+runs in a container built from its static programs, the standard library and the examples.
+From the matching release checkout, set `archive` to the extracted directory and run
+these commands with Docker BuildKit. The image needs no base distribution.
+
+```sh
+docker build --network=none --build-context tour=examples \
+  -f examples/tour.Dockerfile -t wizzy-tour "$archive"
+docker run --rm --network=none --read-only --tmpfs /tmp wizzy-tour
+docker run --rm --network=none --read-only --tmpfs /tmp wizzy-tour test examples/site/stock.wzi
+```
+
+The first run totals five pears and six figs. The second runs both tests.
+Pass any other tour command after `wizzy-tour`, omitting the initial `wzi`.
+For the HTTP server, use `check examples/v0.3/http_service.wzi` to check the handler
+without starting a listener.
+
+## Rebuild the compiler
+
+On x86-64 Linux with GNU libc, put the verified archive's `bin` first on `PATH`. Check
+out the [repository](https://github.com/wizards-ecosystem/wizards-ink) at the matching
+release tag (`vVERSION`) and run these commands from its root. They use only the
+archive and the compiler source. Keep the absolute path to `compiler` so the locations
+in the executable use the same project-relative paths as the release build.
+
+```sh
+toolchain=$(dirname "$(dirname "$(realpath "$(command -v wzi)")")")
+out=$(mktemp -d)
+wzi build --offline --output "$out/A" "$PWD/compiler"
+"$out/A" --toolchain "$toolchain" build --offline --output "$out/B" "$PWD/compiler"
+"$out/B" --toolchain "$toolchain" build --offline --output "$out/C" "$PWD/compiler"
+cmp "$out/B" "$out/C"
+cmp "$out/C" "$toolchain/bin/wzi"
+"$out/C" --toolchain "$toolchain" check --offline --deny-warnings "$PWD/compiler"
+```
+
+Both comparisons finish silently when the bytes match. The last command runs the
+rebuilt compiler on its own source and prints the compiler directory followed by `: ok`.
+
 ## How the archives are checked
 
 The release workflow checks both archives before publishing them. The license,
