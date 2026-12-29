@@ -540,10 +540,12 @@ in program order.
 A dependency active on the host is one reached by edges whose `targets` are empty or name the
 host. The lock holds the union.
 
-At the package boundary a `pub` function of a dependency that reaches ambient authority
+At the package boundary an exported function of a dependency that reaches ambient authority
 declares `ambient` in its ceiling or takes a capability instead; otherwise it is
 `ambient-across-boundary` ([chapter 13](13-effects.md#ambient-authority-stops-at-a-package-boundary)),
-and `ambient` is both a provenance in inferred summaries and a marker effect a `pub` item may declare.
+and `ambient` is both a provenance in inferred summaries and a marker effect an exported
+function may declare. A conformance implementation is exported when its type and interface
+are public ([ADR-0246](../decisions/0246-an-exported-conformance-is-an-authority-boundary.md)).
 
 ## Program identity
 

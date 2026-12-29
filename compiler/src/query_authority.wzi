@@ -134,7 +134,7 @@ pub fn capabilities(snapshot: Snapshot) -> Manifest {
         if def.name == "main" && def.module == entry && def.conformance.is_none() {
             main.push(function(snapshot, index))
         }
-        if def.public {
+        if world.exported_function(found, index) {
             public_api.push(function(snapshot, index))
         }
     }

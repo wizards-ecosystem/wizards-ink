@@ -3,7 +3,8 @@
 - Status: accepted; capability representation completed by
   [ADR-0081](0081-opaque-types-seal-construction.md)
 - Amended by: [ADR-0194](0194-ambient-is-checked-where-a-package-boundary-is.md) (the rule is implemented on the
-  package boundary of G-073)
+  package boundary of G-073), [ADR-0246](0246-an-exported-conformance-is-an-authority-boundary.md)
+  (exported conformance implementations cross the same boundary)
 - Date: 2026-08-24
 - Extends: [ADR-0009](0009-layered-authority.md), [ADR-0018](0018-research-pass-refinements.md)'s `ambient` effect
 

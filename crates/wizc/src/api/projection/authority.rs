@@ -333,7 +333,7 @@ impl Projection<'_, '_> {
     fn in_public_api(&self, index: usize) -> Result<bool, CompilerError> {
         let world = &self.view.checked.world;
         let id = FnId(u32::try_from(index).map_err(|_| self.meter().overflow_error())?);
-        Ok(world.fn_info(id).public && is_program_fn(world, id))
+        Ok(world.exported_function(id) && is_program_fn(world, id))
     }
 
     fn authority_requirements(

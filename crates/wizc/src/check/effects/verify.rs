@@ -180,7 +180,9 @@ fn verify_function(
     let producer = prepare_optional_diagnostic(budget)?;
     let declared = &info.declared_effects;
     producer.try_create(|| {
-        let diagnostic = if info.public {
+        let function =
+            wizir::ids::FnId(u32::try_from(clause.function).map_err(|_| budget.overflow_error())?);
+        let diagnostic = if world.exported_function(function) {
             if declared.equal_in(budget, declared_set)? {
                 public_missing(clause, ground)?
             } else {
@@ -559,10 +561,12 @@ fn missing_message(clause: Clause<'_>, names: &str) -> Result<String, CompilerEr
         budget,
         info,
         world,
+        function: index,
         ..
     } = clause;
     let function = &info.name;
-    let reason = if info.public {
+    let id = wizir::ids::FnId(u32::try_from(index).map_err(|_| budget.overflow_error())?);
+    let reason = if world.exported_function(id) {
         "outside its declared public authority ceiling"
     } else {
         "but its signature does not say so"

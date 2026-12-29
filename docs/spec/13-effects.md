@@ -73,9 +73,9 @@ handed capability. A channel operation adds behavior facets but no authority kin
 security or compatibility query that reaches unknown reports an incomplete answer and
 never silently under-approximates.
 
-`ambient` is a provenance in inferred summaries and a marker effect a `pub` item may declare as
+`ambient` is a provenance in inferred summaries and a marker effect an exported function may declare as
 its ceiling, as `inferred` and `declared` relate for every other effect
-([ADR-0194](../decisions/0194-ambient-is-checked-where-a-package-boundary-is.md)).
+([ADR-0246](../decisions/0246-an-exported-conformance-is-an-authority-boundary.md)).
 
 ## `wzi fix` maintains clauses
 
@@ -307,10 +307,11 @@ only its task; the scheduler runs the others and the driver reports the completi
 
 ## Ambient authority stops at a package boundary
 
-A `pub` function of a dependency that reaches a convenience form such as `fs.exists(path)`,
+An exported function of a dependency that reaches a convenience form such as `fs.exists(path)`,
 which acts on the host without a capability, must say so. Without `ambient` in its ceiling it
 is `error[ambient-across-boundary]`, which names the effect reached and two fixes: take the
 module's capability type as a parameter (`fs.Dir` for the filesystem), or declare `ambient`.
+An implementation in a `conform` block is exported when its type and interface are public.
 The diagnostic is reported in the importer, and `wzi fix` there names the package that owns the
 file and writes nothing in it, since it writes only the root package
 ([ADR-0205](../decisions/0205-the-corpus-runner-holds-the-rehearsal-and-the-fixes.md)); the
@@ -324,13 +325,13 @@ pub fn present() -> Bool uses ambient, fs.read {
 }
 ```
 
-`ambient` is registered as an effect that no primitive carries, so only a `pub` clause
+`ambient` is registered as an effect that no primitive carries, so a written clause
 introduces it. It marks the package boundary in source and in `wzi capabilities`, but
 adds no grant at launch. The launch reads the reachable host operations from the
 verified program. A restricted launch grants the effects those operations reach;
 `--deny-all` refuses any reached host operation. The root package and private functions
-are exempt from the boundary rule, and a `pub` function that reaches ambient authority
-through a private callee is covered ([ADR-0194](../decisions/0194-ambient-is-checked-where-a-package-boundary-is.md),
+are exempt from the boundary rule, and an exported function that reaches ambient authority
+through a private callee is covered ([ADR-0246](../decisions/0246-an-exported-conformance-is-an-authority-boundary.md),
 [ADR-0237](../decisions/0237-a-launch-is-derived-from-the-verified-image-it-runs.md)).
 
 ## Network access

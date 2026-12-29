@@ -20,7 +20,6 @@ pub(super) fn marker(budget: &dyn Budget, world: &World) -> Result<EffectId, Com
         .expect("the standard `ambient` effect"))
 }
 
-/// A `pub` function of a dependency that reaches ambient authority without declaring `ambient`, once its ceiling otherwise holds.
 pub(super) fn crossings(
     budget: &dyn Budget,
     world: &World,
@@ -34,8 +33,9 @@ pub(super) fn crossings(
         budget.work(1)?;
         let info = &world.fns[index];
         let found = &analysis.fns[index];
-        if !info.public
-            || found.ambient.is_empty()
+        if !world.exported_function(wizir::ids::FnId(
+            u32::try_from(index).map_err(|_| budget.overflow_error())?,
+        )) || found.ambient.is_empty()
             || wizir::run_world::owner_of(&world.module(info.module).name).is_empty()
             || info.declared_effects.contains_in(budget, marker)?
             || has_hole(budget, tables_of(tables, info.module), info)?

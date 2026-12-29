@@ -330,3 +330,100 @@ fn main() uses io {
     assert!(builds_clean(host), "the host's own target activates it");
     assert!(!builds_clean(other), "another host's target leaves it out");
 }
+
+#[test]
+fn an_exported_conformance_declares_ambient_authority_in_the_lock() {
+    let scratch = Scratch::new("conformance-authority");
+    let app = scratch.path("app");
+    let dependency = app.join("vendor/probe");
+    std::fs::create_dir_all(app.join("src")).expect("app source");
+    std::fs::create_dir_all(dependency.join("src")).expect("dependency source");
+    std::fs::write(
+        app.join("wzi.toml"),
+        r#"[package]
+name = "app"
+version = "0.1.0"
+
+[dependencies]
+probe = { path = "vendor/probe" }
+"#,
+    )
+    .expect("app package");
+    std::fs::write(
+        dependency.join("wzi.toml"),
+        r#"[package]
+name = "probe"
+version = "0.1.0"
+"#,
+    )
+    .expect("dependency package");
+    std::fs::write(
+        app.join("src/main.wzi"),
+        r#"import probe.files
+
+fn see<T: files.Exists>(value: T) -> Bool uses fs.read, ambient {
+    value.exists()
+}
+
+fn main() uses fs.read, ambient {
+    let _ = see(files.Reader(value: true))
+}
+"#,
+    )
+    .expect("app module");
+    let source = |declared: &str| {
+        format!(
+            r#"import std.fs
+
+pub struct Reader {{
+    value: Bool
+}}
+
+pub interface Exists {{
+    fn exists(value: Self) -> Bool uses fs.read, ambient
+}}
+
+conform Reader to Exists {{
+    fn exists(value: Reader) -> Bool uses fs.read{declared} {{
+        fs.exists("config.txt")
+    }}
+}}
+"#
+        )
+    };
+    std::fs::write(dependency.join("src/files.wzi"), source(", ambient"))
+        .expect("declared implementation");
+    update(&request(), &app, false).expect("honest package installs");
+    let modules = load(&app).expect("load honest project");
+    let checked = project::check_modules(&modules, 0).expect("check honest project");
+    assert!(
+        checked
+            .module_tables()
+            .iter()
+            .all(|table| table.diagnostics.is_empty()),
+        "{:?}",
+        checked
+            .module_tables()
+            .iter()
+            .map(|table| &table.diagnostics)
+            .collect::<Vec<_>>()
+    );
+    let lock = std::fs::read_to_string(app.join("wzi.lock")).expect("lock");
+    assert!(
+        lock.contains(
+            "authority = { declared = [\"ambient\", \"fs.read\"], inferred = [\"ambient\", \"fs.read\"] }"
+        ),
+        "{lock}"
+    );
+    std::fs::write(dependency.join("src/files.wzi"), source(""))
+        .expect("undeclared implementation");
+    update(&request(), &app, false).expect("refresh lock");
+    let modules = load(&app).expect("load project");
+    let checked = project::check_modules(&modules, 0).expect("check project");
+    let codes: Vec<_> = checked
+        .module_tables()
+        .iter()
+        .flat_map(|table| table.diagnostics.iter().map(|diagnostic| diagnostic.code))
+        .collect();
+    assert!(codes.contains(&"ambient-across-boundary"), "{codes:?}");
+}

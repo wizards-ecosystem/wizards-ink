@@ -87,8 +87,10 @@ fn main(caps: Caps) uses io, fs.read {
   derived manifest, which the install diff renders as a red flag. This avoids shipping two
   standard libraries, one ambient and one strict. As in CHERI's hybrid mode (`cited` in
   [research/authority.md](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/authority.md)), convenient and strict code may coexist
-  iff the boundary is visible in the type system. A dependency's `pub` function that reaches
+  iff the boundary is visible in the type system. A dependency's exported function that reaches
   ambient authority without declaring `ambient` is refused (`ambient-across-boundary`).
+  An implementation of a public interface for a public type is exported through the
+  conformance ([ADR-0246](../decisions/0246-an-exported-conformance-is-an-authority-boundary.md)).
 - This is the object-capability discipline: no ambient authority (or ambient as a
   declared effect), and attenuation by construction. It is what would let a third-party
   package, a plugin, or generated code run with only the authority it was handed.

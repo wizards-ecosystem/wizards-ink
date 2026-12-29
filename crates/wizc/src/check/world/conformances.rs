@@ -316,6 +316,28 @@ enum Mismatch {
 }
 
 impl World {
+    pub(crate) fn exported_function(&self, id: FnId) -> bool {
+        let function = self.fn_info(id);
+        if function.public {
+            return true;
+        }
+        let Some(conformance) = function.conformance.map(|id| self.conformance_info(id)) else {
+            return false;
+        };
+        if conformance.derived {
+            return false;
+        }
+        let (Some(interface), Some(head)) = (conformance.interface, conformance.head) else {
+            return false;
+        };
+        self.interface_info(interface).public
+            && match head {
+                Head::Struct(id) => self.struct_info(id).public,
+                Head::Enum(id) => self.enum_info(id).public,
+                _ => true,
+            }
+    }
+
     pub fn interface_info(&self, id: InterfaceId) -> &InterfaceInfo {
         &self.interfaces[id.0 as usize]
     }

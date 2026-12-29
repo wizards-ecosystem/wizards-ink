@@ -1511,7 +1511,7 @@ fn summarize_function(
     var found = join(own, wrapper)
     var sources = own_sources
     sources.extend(wrapper_sources)
-    if declared.public {
+    if world.exported_function(p.found, function) {
         if let Some(marker) = world.effect_named(p.found, "ambient", -1) {
             if declared.signature.effects.contains(marker) {
                 found.ground = union(found.ground, [marker])
@@ -2064,7 +2064,8 @@ fn clauses(
         if !meter.charge(2 * p.found.effects.len() + compared, 0) {
             break
         }
-        let checked = if declared.public {
+        let exported = world.exported_function(p.found, function)
+        let checked = if exported {
             public_clause(p.found, declared, found.ground, at)
         } else {
             let hidden = erased || found.incomplete
@@ -2077,7 +2078,7 @@ fn clauses(
                 diagnostic
             }
             emit(&diagnostics, p.found, declared.module, issue)
-        } else if declared.public && found.ambient.len() > 0 {
+        } else if exported && found.ambient.len() > 0 {
             if let Some(crossing) = ambient_crossing(p, declared, found.ambient, at) {
                 emit(&diagnostics, p.found, declared.module, crossing)
             }
@@ -2508,7 +2509,7 @@ fn beyond_row(
         return Some(report.error("escaping-effectful-fn", start, end, message))
     }
     let ground = match body.names[value.index - body.first] {
-        Some(FunctionRef(index)) if found.fns[index].public =>
+        Some(FunctionRef(index)) if world.exported_function(found, index) =>
             union(summary.ground, set_of(found.fns[index].signature.effects))
         _ => summary.ground
     }

@@ -272,6 +272,25 @@ pub struct World {
     main: MainEntry?
 }
 
+pub fn exported_function(found: World, index: Int) -> Bool {
+    let function = found.fns[index]
+    if function.public {
+        return true
+    }
+    let conformance = found.conformances[function.conformance ?? return false]
+    if conformance.derived {
+        return false
+    }
+    let interface = found.interfaces[conformance.conformed ?? return false]
+    if !interface.public {
+        return false
+    }
+    match found.types.kind(conformance.target ?? return false) {
+        types.Type.Nominal(def, _) => found.defs[def].public
+        _ => true
+    }
+}
+
 /// The items of the prelude and `std.json` the compiler gives a meaning to, once they are declared.
 pub struct Lang {
     stride: Int?

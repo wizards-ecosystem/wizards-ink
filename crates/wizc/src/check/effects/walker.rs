@@ -172,7 +172,7 @@ impl<'budget> Walk<'budget> {
             }
         }
         let info = self.world.fn_info(id);
-        if info.public {
+        if self.world.exported_function(id) {
             let marker = ambient::marker(self.budget, self.world)?;
             if info.declared_effects.contains_in(self.budget, marker)? {
                 self.effects.ground.insert_in(self.budget, marker)?;
@@ -1180,7 +1180,7 @@ impl<'budget> Walk<'budget> {
         };
         self.budget.work(1)?;
         let info = self.world.fn_info(id);
-        Ok((info.public && !info.declared_effects.is_empty()).then_some(id))
+        Ok((self.world.exported_function(id) && !info.declared_effects.is_empty()).then_some(id))
     }
 
     fn flow_fn_value(
