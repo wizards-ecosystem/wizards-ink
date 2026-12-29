@@ -127,6 +127,15 @@ pub fn make(
             ),
         )
     }
+    var moved = Map<Int, String>()
+    if complete {
+        let canonical = match query_rename.canonical(caps, input, current, &request) {
+            Ok(found) => found
+            Err(why) => return Err(refused("not-renamable", why))
+        }
+        current = canonical.after
+        moved = canonical.moved
+    }
     var formatted = Map<Int, String>()
     for index in 0..current.count {
         let module = current.modules[index]
@@ -154,15 +163,6 @@ pub fn make(
             Ok(next) => next
             Err(why) => return Err(refused("fix-broke-the-file", why))
         }
-    }
-    var moved = Map<Int, String>()
-    if complete {
-        let canonical = match query_rename.canonical(caps, input, current, &request) {
-            Ok(found) => found
-            Err(why) => return Err(refused("not-renamable", why))
-        }
-        current = canonical.after
-        moved = canonical.moved
     }
     try safe(opened, current, &request)
     var changes = List<Change>()
