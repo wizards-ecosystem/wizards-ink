@@ -4,7 +4,9 @@ This page holds the paper arguments that raise a proposition of [Wizzy Core](cor
 `specified` to `argued`. In the closed vocabulary of [design/formal.md](../design/formal.md),
 `argued` means that a retained proof argument covers the stated premises without a
 machine-checked artifact: the argument is mathematics a reader can check line by line, it
-is not a test, and it is only as strong as its premises.
+is not a test, and it is only as strong as its premises. These arguments cover the
+actor-free fragment. Core now specifies actors and actor clauses in T1 to T13, but this page
+does not argue those additions or T14.
 
 Each case has the same five parts. The **proposition** is the one `core.md` section 8 states,
 quoted, or restated in this page's notation with any sentence the restatement adds marked as
@@ -1548,7 +1550,8 @@ by Progress, has a next step or a `result`. ∎
   states the first and the exhaustive match in `crates/wizc/tests/corpus.rs` tests it; the oracle,
   whose `NoRule` monitor stops at any configuration where no rule applies, is `tested` evidence
   for the rest within its coverage.
-- `Shared`, actors and the other constructs `core.md` section 9 places outside the relation.
+- Actors and their clauses in the Core relation, and the constructs `core.md` section 9
+  places outside the relation.
 
 ### Matrix
 

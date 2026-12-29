@@ -14,9 +14,10 @@ behavior table used here.
 
 **Evidence status.** The relation and propositions T1-T14 are `specified`: every domain,
 judgment, transition, and elaboration they quantify over is defined below. T1, T2, T3, T4, T7
-and T8 to T13 are `argued` in [arguments.md](arguments.md) under the premises stated there; no
-other proposition is `argued`, and none is `mechanized`. This document states propositions and
-does not hold their proofs.
+and T8 to T13 are `argued` for the actor-free fragment in
+[arguments.md](arguments.md) under the premises stated there. Their actor clauses and T14
+are only `specified`; none is `mechanized`. This document states propositions and does not
+hold their proofs.
 
 [ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md) extends this
 relation with declared guest-call depth and resource-limit propagation. That extension is
@@ -1956,8 +1957,9 @@ the proposition, and M6's design decides what replaces it.
 ## 8. Stated propositions
 
 Each statement is `specified` by the cited closed rules. T1, T2, T3, T4, T7 and T8 to T13 also
-have a paper proof in [arguments.md](arguments.md), so they are `argued` under its premises; the
-others have no proof, and none has a proof artifact.
+have a paper argument for the actor-free fragment in [arguments.md](arguments.md), so that
+fragment is `argued` under its premises. The actor clauses and T14 have no argument, and
+none has a proof artifact.
 
 - **T1 Type soundness.** A closed well-typed Core machine either steps, finishes, or
   produces a defined panic/resource-limit/cancellation/termination; it does not require an

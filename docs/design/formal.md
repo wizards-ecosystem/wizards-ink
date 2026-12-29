@@ -111,15 +111,17 @@ claiming program shows its rule's behaviour, and that the list is the rule set o
 [core.md](../formal/core.md), are reviewed at a release, not tested
 ([ADR-0204](../decisions/0204-the-core-gate-is-an-exhaustive-match-and-corpus-coverage.md)).
 
-`Shared`, actors, information-flow labels, refinements, tagged strings, user trait
-implementations, and graph-domain handles remain outside this Core version, and so do package
-resolution and the install diff; manifest soundness is stated over a function's ceiling. Each
-must extend the relation before it ships.
+Actors have specified rules in this Core version, but are not implemented or covered by
+the paper arguments. `Shared`, information-flow labels, refinements, tagged strings,
+user trait implementations, and graph-domain handles remain outside this Core version,
+as do package resolution and the install diff; manifest soundness is stated over a
+function's ceiling. Each absent construct must extend the relation before it ships.
 
 ## Theorems
 
 The rows are ordered by what they protect, not by release. `specified` means the
 proposition and everything it quantifies over are closed; it is not a proof claim.
+Every `argued` row below covers the actor-free fragment. Actor clauses remain `specified`.
 
 | Theorem | Statement | Status | Leans on |
 | --- | --- | --- | --- |
@@ -134,6 +136,7 @@ proposition and everything it quantifies over are closed; it is not a proof clai
 | Fault containment | a supervised domain dies whole and is reported only once quiescent, nothing else converts a failure into a value, and restarts neither overlap nor replay | `argued` as [T12](../formal/core.md#8-stated-propositions) in [arguments.md](../formal/arguments.md#law-4-supervision-and-quiescence) | Erlang/OTP supervision, Trio nurseries |
 | Simulation adequacy | production and simulation are one relation; a run is determined by its replies, and every argued law holds in both modes | `argued` as [T13](../formal/core.md#8-stated-propositions) in [arguments.md](../formal/arguments.md#law-6-simulation-adequacy) | deterministic simulation testing |
 | Manifest soundness | a public function's ceiling and evidence conservatively describe what a call of it can exercise | `argued` as [T9](../formal/core.md#8-stated-propositions) in [arguments.md](../formal/arguments.md#law-1-authority-and-manifest-soundness), under the premise that a restricted launch refuses every native reach no `native:` grant names, which the launch implements ([ADR-0212](../decisions/0212-a-restricted-launch-names-every-native-binding-it-runs.md)) | capslock's caveats as the negative baseline |
+| Actor isolation and acyclic handles | only one turn of each actor is live; actor handles form no cycle and no live turn owns its own handle | `specified` as [T14](../formal/core.md#8-stated-propositions) | [ADR-0232](../decisions/0232-an-actor-serves-one-call-at-a-time-and-every-call-waits-for-its-reply.md) |
 
 Memory-engine correctness (Perceus garbage freedom, drop-guided reuse, and TRMC) is
 imported rather than reproved. The published algorithms' results and the claim that a

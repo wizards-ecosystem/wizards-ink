@@ -3,7 +3,8 @@
 - Status: accepted
 - Date: 2026-11-09
 - Extends: [ADR-0034](0034-effect-versioning.md), [ADR-0040](0040-fip-compatibility.md)
-- Amended by: the owner's 2026-11-10 decisions (see the amendment note below)
+- Amended by: the owner's 2026-11-10 decisions (see the amendment note below),
+  [ADR-0250](0250-effect-aware-install-locks-narrow-the-prior-art-claim.md) (later effect-lock prior art)
 
 ## Problem
 
@@ -130,3 +131,8 @@ record naming the new scheme or the removed assertion form.
 
 **Amended 2026-11-10.** `versionCheck` is the fifth catalogue query: `wzi publish` calls it, and it
 answers the diff or `error[mislabelled-version]`.
+
+**Amended 2026-12-28 by [ADR-0250](0250-effect-aware-install-locks-narrow-the-prior-art-claim.md).**
+The Rationale's "no tool that includes effects" repeats the earlier search too broadly.
+Flix's 2026 effect-aware package manager compares effect lock files on upgrade. The
+publish-time public-clause version check decided here is a different operation.

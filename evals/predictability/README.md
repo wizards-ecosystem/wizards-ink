@@ -8,8 +8,11 @@ admitting backend; the six-reader sessions are row G-136, a public-preview gate
 readers are six fresh agent sessions, not people
 ([ADR-0218](../../docs/decisions/0218-the-integrator-holds-a-milestone-on-retained-evidence-and-fresh-agents-stand-in-for-outside-readers.md)),
 so a result will show whether agents predict Wizzy, not whether programmers do. The
-six sessions ran on 2026-12-19; the repairs and the follow-up the protocol requires are open, so
-no result is recorded here. Nothing here is language law: `docs/decisions/` and `docs/spec/`
+six sessions ran on 2026-12-19. Their findings informed
+[ADR-0243](../../docs/decisions/0243-wzi-effects-says-where-each-effect-enters-a-function.md)
+and the repair rule in [ADR-0166](../../docs/decisions/0166-the-reader-study-gates-the-public-preview.md).
+The repairs and required follow-up remain open, so G-136 has no signed-off result.
+Nothing here is language law: `docs/decisions/` and `docs/spec/`
 remain authoritative, and a snippet that disagrees with them is evidence for the owner.
 
 | Path | What it holds |

@@ -522,9 +522,12 @@ item re-enters only when identity-level evidence changes, which the identity reg
 - tagged strings (`sql"..."`, `html"..."`) ([ADR-0064](docs/decisions/0064-tag-protocol-deferred.md)):
   the feature stands and the guarantee is
   decided, but ADR-0064 struck the protocol a tag receives and recorded no replacement,
-  and the shape that can carry a typed value needs the explicit interfaces of
-  [ADR-0133](docs/decisions/0133-an-interface-is-conformed-to-explicitly.md) to exist
-  first. The lexical form is **not** reserved, and does not need to be: `sql"..."` is
+  and the explicit interfaces of
+  [ADR-0133](docs/decisions/0133-an-interface-is-conformed-to-explicitly.md) now exist.
+  ADR-0064's reopening condition has not fired: Wizzy still has neither user-written
+  trait implementations nor a typed dynamic value. The tag protocol still needs a
+  decision before implementation. The lexical form is **not** reserved, and does not
+  need to be: `sql"..."` is
   refused today as an unknown name beside a string, and giving a rejected form meaning
   later takes nothing from anyone
   ([ADR-0122](docs/decisions/0122-the-freeze-covers-what-compiles.md),

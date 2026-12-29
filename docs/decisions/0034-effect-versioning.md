@@ -3,7 +3,8 @@
 - Status: accepted; declared ceilings and inferred captures kept distinct by
   [ADR-0080](0080-uses-projects-nominal-captures.md)
 - Amended by: [ADR-0193](0193-interface-queries-carry-every-public-clause.md) (the four queries, one
-  verdict type, and the publish-time refusal are specified there)
+  verdict type, and the publish-time refusal are specified there),
+  [ADR-0250](0250-effect-aware-install-locks-narrow-the-prior-art-claim.md) (later effect-lock prior art)
 - Date: 2026-08-24
 - Extends: [ADR-0008](0008-effects-dial-3.md), [ADR-0009](0009-layered-authority.md)
 
@@ -104,3 +105,8 @@ queries this record decided. `interface_diff` returns `additive | compatible | c
 breaking` in place of `additive | breaking | effect-breaking`, and `wzi authority-transition` uses the same
 verdict type. `wzi publish` runs the diff and refuses a mislabelled bump. `def_hash` carries
 `scheme = "fmt-1"`. The versioning rule, the promise-not-measurement rule and the certificate sentence stand.
+
+**Amended 2026-12-28 by [ADR-0250](0250-effect-aware-install-locks-narrow-the-prior-art-claim.md).**
+The August search describes what that search found then. Flix's later 2026 effect-aware
+package manager uses effect lock files at install, so the absence claim is no longer
+current. The publish-time semantic-version rule and certificate here remain distinct.
