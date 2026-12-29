@@ -98,8 +98,10 @@ def counted(arguments: list[str], stdin: bytes = b"", native: bool = False) -> d
 
 
 def golden(row: dict, expected: Path) -> None:
-    if expected.is_file() and row["output"] != expected.read_text(encoding="utf-8"):
-        raise BenchError(f"{expected.with_suffix('.wzi').name} printed what {expected.name} does not hold")
+    if not expected.is_file():
+        raise BenchError(f"missing expected output {expected.name}")
+    if row["output"] != expected.read_text(encoding="utf-8"):
+        raise BenchError(f"{row['name']}: output differs from {expected.name}")
 
 
 def build_zstd(directory: Path) -> Path | None:
@@ -127,17 +129,25 @@ def spread(samples: list[float]) -> dict:
     return {"median": statistics.median(samples), "min": min(samples), "max": max(samples), "n": len(samples)}
 
 
+def timed_runs(runs: list[dict]) -> dict:
+    samples = [run["samples_ns"] for run in runs]
+    return {
+        "samples_ns": samples,
+        "ns": spread([sample for group in samples for sample in group]),
+        "checksums": sorted({run["checksum"] for run in runs}),
+    }
+
+
 def timed_vm(arguments: list[str], args: argparse.Namespace, program: tuple[str, ...] = ()) -> dict:
     runs = [
         json.loads(capture([str(bench()), "vm", *arguments, "--warmups", str(args.warmups), "--samples", str(args.samples), "--", *program]))
         for _ in range(args.processes)
     ]
     return {
-        "ns": spread([sample for run in runs for sample in run["samples_ns"]]),
+        **timed_runs(runs),
         "peak_rss": max((run["peak_rss"] or 0) for run in runs) or None,
         "peak_rss_before_samples": max((run["peak_rss_before_samples"] or 0) for run in runs) or None,
         "latency": [line for run in runs for line in run["latency"]],
-        "checksums": sorted({run["checksum"] for run in runs}),
     }
 
 
@@ -146,7 +156,7 @@ def timed_rust(name: str, args: argparse.Namespace) -> dict:
         json.loads(capture([str(bench()), "rust", name, "--warmups", str(args.warmups), "--samples", str(args.samples)]))
         for _ in range(args.processes)
     ]
-    return {"ns": spread([sample for run in runs for sample in run["samples_ns"]]), "checksums": sorted({run["checksum"] for run in runs})}
+    return timed_runs(runs)
 
 
 def perf_usable() -> str | None:
@@ -214,9 +224,17 @@ def runtime(args: argparse.Namespace) -> list[dict]:
             begin = time.perf_counter_ns()
             capture(hello)
             samples.append(time.perf_counter_ns() - begin)
-        rows.append({"name": "startup/wzi run hello", "time": {"process": {"ns": spread(samples)}}})
+        rows.append({"name": "startup/wzi run hello", "time": {"process": {"ns": spread(samples), "samples_ns": samples}}})
         print(describe(rows[-1]), flush=True)
     return rows
+
+
+def memory_time(runs: list[dict], row: dict) -> dict:
+    for sample in runs:
+        if sample["output"] != row["output"]:
+            raise BenchError(f"{row['name']}: {sample['implementation']} printed {sample['output']!r}, expected {row['output']!r}")
+    samples = [sample["elapsed_ns"] for sample in runs]
+    return {"ns": spread(samples), "samples_ns": samples, "iterations": [sample["iterations"] for sample in runs]}
 
 
 def memory(args: argparse.Namespace) -> list[dict]:
@@ -235,12 +253,10 @@ def memory(args: argparse.Namespace) -> list[dict]:
         if args.timing:
             memory_bench = TARGET / "examples" / f"memory_bench{EXE}"
             wizzy = [json.loads(capture([str(memory_bench), str(source)])) for _ in range(args.samples)]
-            row["time"] = {"native": {"ns": spread([run["elapsed_ns"] for run in wizzy])}}
+            row["time"] = {"native": memory_time(wizzy, row)}
             if go is not None:
                 reference = [json.loads(capture([str(go), case])) for _ in range(args.samples)]
-                if {run["output"] for run in reference} != {row["output"]}:
-                    raise BenchError(f"{case}: Go printed {reference[0]['output']!r}, Wizzy {row['output']!r}")
-                row["time"]["go"] = {"ns": spread([run["elapsed_ns"] for run in reference])}
+                row["time"]["go"] = memory_time(reference, row)
         rows.append(row)
         print(describe(row), flush=True)
     return rows
@@ -322,8 +338,6 @@ def linked(args: argparse.Namespace) -> list[dict]:
         raise BenchError("linked measurements require --time")
     if not args.timing:
         raise BenchError("linked measurements require a quiet host or --any-load")
-    if args.samples < 1 or args.warmups < 0 or args.processes < 1:
-        raise BenchError("samples and processes must be positive; warmups cannot be negative")
     if not hasattr(os, "sched_getaffinity"):
         raise BenchError("linked measurements require Linux CPU affinity")
     cpu = min(os.sched_getaffinity(0))
@@ -394,6 +408,8 @@ def git(*args: str) -> str:
 
 
 def record(args: argparse.Namespace) -> int:
+    if args.samples < 1 or args.warmups < 0 or args.processes < 1:
+        raise BenchError("samples and processes must be positive; warmups cannot be negative")
     out_base = args.out.resolve()
     if out_base == ROOT or ROOT in out_base.parents:
         raise BenchError("records are kept outside the tree")
@@ -426,8 +442,15 @@ def record(args: argparse.Namespace) -> int:
         "binaries": args.linked_compilers if args.suite == "linked" else {name: file_record(path) for name, path in (("wzi", binary("wzi")), ("runtime_bench", bench()))},
         "rows": rows,
     }
+    if args.suite == "compiler":
+        run["binaries"]["scale_bench"] = file_record(TARGET / "examples" / f"scale_bench{EXE}")
+    if args.suite == "memory" and args.timing:
+        run["binaries"]["memory_bench"] = file_record(TARGET / "examples" / f"memory_bench{EXE}")
+    if args.suite == "memory" and args.timing and args.go:
+        run["go_version"] = capture([args.go, "version"]).strip()
     if args.suite == "linked":
         run["host"]["cpu_affinity"] = [args.cpu]
+    if sys.platform == "linux":
         cpuinfo = Path("/proc/cpuinfo").read_text().splitlines()
         run["host"]["cpu_model"] = next((line.split(":", 1)[1].strip() for line in cpuinfo if line.startswith("model name")), platform.machine())
     out = out_base / (commit if clean else f"{commit}-dirty") / f"{args.suite}.json"
@@ -477,6 +500,120 @@ def compare(args: argparse.Namespace) -> int:
     return 0
 
 
+def interval(ns: dict) -> str:
+    return f"{ns['median'] / 1e6:.3f} ({ns['min'] / 1e6:.3f} to {ns['max'] / 1e6:.3f})"
+
+
+def memory_results(run: dict) -> list[str]:
+    lines = [
+        "Native execution after compilation. Counts come from an untimed run. "
+        "Times are medians and ranges in ms per iteration. A ratio above one favors Go.",
+        "",
+    ]
+    if "go_version" in run:
+        lines += [f"Reference compiled with `{run['go_version']}`.", ""]
+    if any("time" in row for row in run["rows"]):
+        lines += [f"Each implementation ran in {run['parameters']['samples']} fresh processes per workload. "
+                  "Each process warmed up once and measured at least 250 ms.", ""]
+    lines += [
+        "| Workload | Allocated | Freed | Reused | System allocations | Peak live | Native ms | Go ms | Native / Go |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+    ]
+    for row in run["rows"]:
+        counts = row["counters"]
+        cells = [f"{counts[key]:,}" for key in ("allocations", "logical_frees", "reuses", "system_allocations", "peak_live")]
+        times = row.get("time", {})
+        cells += [interval(times[key]["ns"]) if key in times else "" for key in ("native", "go")]
+        ratio = times["native"]["ns"]["median"] / times["go"]["ns"]["median"] if "go" in times else None
+        cells.append(f"{ratio:.3f}" if ratio is not None else "")
+        lines.append(f"| {row['name']} | {' | '.join(cells)} |")
+    return lines
+
+
+def scale_results(reports: list[dict]) -> list[str]:
+    def ms(ns: int) -> str:
+        return f"{ns / 1e6:.3f}"
+
+    def outcome(result: dict, ns: int | None = None) -> str:
+        status = result.get("outcome", result)
+        label = status.get("code", status["status"])
+        if status.get("errors"):
+            label = f"{status['errors']} errors"
+        elapsed = result.get("elapsed_ns", ns)
+        if elapsed is None:
+            return label
+        return ms(elapsed) if label == "completed" else f"{label} ({ms(elapsed)})"
+
+    lines = [
+        "## Stage 0 editor operations",
+        "",
+        "One sample per operation in ms. A refusal gives time to the refusal. "
+        "Peak RSS covers the entire benchmark process for that shape. See the [reference values](README.md#thresholds).",
+        "",
+        "| Shape | Lines | Modules | Open | No-op | Token edit | Hover | Completion | Rename | Cancel | Peak GiB |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+    ]
+    for report in reports:
+        cancel = report["cancellation"]
+        rss = report["peak_rss_bytes"]
+        cells = [
+            report["shape"], f"{report['lines']:,}", str(report["modules"]),
+            outcome(report["cold_open"], report["cold_open_ns"]),
+            outcome(report["no_op"]), outcome(report["implementation_edit"]),
+            outcome(report["hover"], report["type_at_ns"]), outcome(report["completion"], report["fits_ns"]),
+            outcome(report["rename"], report["rename_ns"]),
+            ms(cancel["answer_after_cancel_ns"]) if cancel.get("outcome") == "compiler-cancelled" else cancel.get("outcome", cancel.get("status")),
+            f"{rss / 2**30:.3f}" if rss is not None else "unavailable",
+        ]
+        lines.append(f"| {' | '.join(cells)} |")
+    refusals = {}
+    for report in reports:
+        if error := report["rename"].get("error"):
+            refusals.setdefault(error, []).append(report["shape"])
+    for error, shapes in refusals.items():
+        lines += ["", f"Rename on {', '.join(shapes)} returned `{error}`."]
+    lines += [
+        "",
+        "### Repeated edits and concurrent queries",
+        "",
+        "Times in ms use nearest ranks. Client threads submit queries to one serialized session. "
+        "Client percentiles include queuing and count only completed replies.",
+        "",
+        "| Shape | Edits | Edit p50 / p95 | Expected type p50 | Prefix p50 | Clients | Replies | Client p50 / p95 | Wall |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+    ]
+    for report in reports:
+        edits = report["repeated_edits"]
+        pair = report["prefix_pairing"]
+        clients = report["concurrent_clients"]
+        completed = sorted(s["end_to_end_ns"] for s in clients["samples"] if s.get("outcome", {}).get("status") == "completed")
+        edit = edits["latency"]
+        cells = [
+            report["shape"], f"{edits['successful']}/{edits['requested']}",
+            f"{ms(edit['p50_ns'])} / {ms(edit['p95_ns'])}" if edits["successful"] else "",
+            *(ms(pair[key]["latency"]["p50_ns"]) if pair["status"] == "completed" else pair["status"]
+              for key in ("expected_type", "prefix_typability")),
+            str(clients["clients"]), f"{len(completed)}/{clients['clients'] * clients['repeats']}",
+            " / ".join(ms(completed[(len(completed) * p - 1) // 100]) for p in (50, 95)) if completed else "",
+            ms(clients["wall_ns"]),
+        ]
+        lines.append(f"| {' | '.join(cells)} |")
+    lines += [
+        "",
+        "### Other operations in ms",
+        "",
+        "| Shape | Format | Holes | Exported type | Effect summary | Recursive edit | Imports |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
+    ]
+    for report in reports:
+        cells = [report["shape"], outcome(report["format"], report["format_ns"]), outcome(report["holes"])]
+        for key in ("exported_type", "semantic_summary", "recursive_component"):
+            cells.append(outcome(report[key].get("edit", report[key])))
+        cells.append(outcome(report["import_graph"]))
+        lines.append(f"| {' | '.join(cells)} |")
+    return lines
+
+
 def results(args: argparse.Namespace) -> int:
     run = json.loads(Path(args.record).read_text(encoding="utf-8"))
     if run["suite"] == "linked":
@@ -486,21 +623,36 @@ def results(args: argparse.Namespace) -> int:
     lines = [
         f"# {run['suite'].capitalize()} results",
         "",
-        f"Generated by `benchmarks/run.py results` from the run of `{run['commit'][:12]}`{'' if run['clean'] else ' (dirty tree)'}"
-        f" on {run['host']['node']} ({run['host']['platform']}, {run['toolchain']}), {when}. Do not edit by hand.",
-        f"Wall time: {run['time']}. Counters are exact; times are the median of {run['parameters']['samples']} samples"
-        f" in {run['parameters']['processes']} processes, with the range. Numbers are information (ADR-0176).",
+        f"Generated by `benchmarks/run.py results` from the run of `{run['commit']}`{'' if run['clean'] else ' (dirty tree)'}"
+        f" on {run['host'].get('cpu_model', run['host']['node'])} ({run['host']['platform']}, {run['toolchain']}), {when}. Do not edit by hand.",
+        f"Timing was {run['time']}. The [method](../README.md) explains the workloads and sampling.",
         "",
-        "| row | instructions | allocations | retains | COW clones | image bytes | work | time (ms, median and range) |",
-        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |",
     ]
-    for row in run["rows"]:
-        cells = [f"{row[key]:,}" if isinstance(row.get(key), int) else "" for key in ("instructions", "allocations", "retains", "cow_clones", "image_bytes", "work")]
-        times = "; ".join(
-            f"{party} {m['ns']['median'] / 1e6:.3f} ({m['ns']['min'] / 1e6:.3f} to {m['ns']['max'] / 1e6:.3f})"
-            for party, m in row.get("time", {}).items()
-        )
-        lines.append(f"| {row['name']} | {' | '.join(cells)} | {row.get('skipped', times)} |")
+    if run["suite"] == "memory":
+        lines.extend(memory_results(run))
+    else:
+        if run["suite"] == "runtime" and run["time"].startswith("measured"):
+            p = run["parameters"]
+            lines += [
+                f"VM and Rust times cover {p['processes']} processes with {p['warmups']} warmups "
+                f"and {p['samples']} samples each. Startup uses {p['processes'] * p['samples']} fresh launches after one warmup.",
+                "",
+            ]
+        if run["suite"] == "compiler":
+            if run["time"].startswith("measured"):
+                lines.extend(scale_results([row["report"] for row in run["rows"] if "report" in row]))
+            lines += ["", "## Compiler counters", ""]
+        lines += [
+            "| Row | Instructions | Allocations | Retains | COW clones | Image bytes | Work | Time (ms, median and range) |",
+            "| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |",
+        ]
+        for row in run["rows"]:
+            cells = [f"{row[key]:,}" if isinstance(row.get(key), int) else "" for key in ("instructions", "allocations", "retains", "cow_clones", "image_bytes", "work")]
+            times = ", ".join(f"{party} {interval(m['ns'])}" for party, m in row.get("time", {}).items())
+            note = row.get("skipped", times)
+            if "user_instructions" in row:
+                cells[0] = str(row["user_instructions"])
+            lines.append(f"| {row['name']} | {' | '.join(cells)} | {note} |")
     target.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
     print(f"wrote {target.relative_to(ROOT)}")
     return 0
@@ -521,8 +673,7 @@ def linked_results(run: dict) -> int:
         def value(label: str) -> str:
             if label not in row["time"]:
                 return ""
-            ns = row["time"][label]["ns"]
-            return f"{ns['median'] / 1e6:.3f} ({ns['min'] / 1e6:.3f} to {ns['max'] / 1e6:.3f})"
+            return interval(row["time"][label]["ns"])
         change = row.get("comparison", {}).get("candidate_change_percent")
         lines.append(f"| {row['name']} | {value('candidate')} | {value('reference')} | {change:+.1f}% |" if change is not None else f"| {row['name']} | {value('candidate')} | | |")
     target.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")

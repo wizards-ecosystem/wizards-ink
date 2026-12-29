@@ -28,9 +28,11 @@ timing (`http`, `crawl`) is timed but not counted, and one that reads standard i
 them only when the one-minute load average is under 0.3, otherwise the record says it skipped them.
 `--any-load` times a host that is never quiet, such as a hosted runner, and the record says why it was
 not. A published number comes from the quiet-host procedure of
-[ADR-0171](../docs/decisions/0171-quiet-host-measurements-run-on-the-laptop-runner.md). Times are
-reported as the median and range of `--samples` runs in each of `--processes` processes; `compare`
-shows `~` where the two ranges overlap. A `RESULTS.md` is generated from a named run and is never
+[ADR-0171](../docs/decisions/0171-quiet-host-measurements-run-on-the-laptop-runner.md). The runtime suite reports medians and ranges over `--samples`
+runs in each of `--processes` processes. Startup times use that many fresh launches.
+Memory uses `--samples` fresh processes per implementation, each measuring repeated
+iterations after one warmup. Compiler timings come from one session per shape with
+eight repeated edits and four concurrent clients. `compare` shows `~` where two ranges overlap. A `RESULTS.md` is generated from a named run and is never
 edited by hand. A release measures nothing: it cites the last quiet-host run by commit.
 
 The `linked` suite requires `--time` and a quiet Linux host. Use `--any-load` only when recording a noisy host explicitly. Each group has `--warmups` untimed launches and `--samples` timed launches; `--processes` sets the number of groups. The external JSON record includes every sample, median, range, standard deviation, coefficient of variation, build and execution commands, compiler and executable SHA-256, source and expected-output SHA-256, machine name and CPU affinity. Every time includes process launch. `results` writes `LINKED_RESULTS.md` from the record, showing every measured row and both gains and losses when a reference was supplied. Do not compare these launch times to the `memory` suite's Go reference, which reports internal iteration time after startup.

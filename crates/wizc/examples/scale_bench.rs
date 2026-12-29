@@ -617,7 +617,7 @@ fn prefix_pairing(session: &Session, probes: &Probes, repeats: usize) -> Value {
         _ => Value::Null,
     };
     json!({
-        "status": if expected.len() == prefix.len() && !prefix.is_empty() { "completed" } else { "incomplete" },
+        "status": if expected.len() == repeats && prefix.len() == repeats { "completed" } else { "incomplete" },
         "file": file,
         "offset": offset,
         "revision": revision,
@@ -656,7 +656,7 @@ fn measure_rename(report: &mut Value, session: &Session, file: &str, offset: u32
     });
     report["rename_ns"] = json!(ns);
     report["rename"] = renamed.map_or_else(
-        |error| json!({"status":"refused","error":format!("{error:?}")}),
+        |error| json!({"status":"refused","error":error.to_string()}),
         |change| {
             let edits = change
                 .edits
