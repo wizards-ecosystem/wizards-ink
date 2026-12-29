@@ -8,6 +8,8 @@ runs a suite and writes one JSON record to `<out>/<commit>/<suite>.json`, outsid
 python3 benchmarks/run.py runtime            # counters only
 python3 benchmarks/run.py memory --time --go ~/opt/go1.27.0/bin/go
 python3 benchmarks/run.py compiler --time
+python3 benchmarks/run.py linked --candidate /path/to/toolchain/bin/wzi --time --out /path/to/records
+python3 benchmarks/run.py linked --candidate /path/to/new/bin/wzi --reference-wzi /path/to/old/bin/wzi --time --out /path/to/records
 python3 benchmarks/run.py compare A.json B.json
 python3 benchmarks/run.py results RUN.json   # rewrites that suite's RESULTS.md
 ```
@@ -17,6 +19,7 @@ python3 benchmarks/run.py results RUN.json   # rewrites that suite's RESULTS.md
 | `runtime` | [Are We Fast Yet](are-we-fast-yet/README.md) and [Benchmarks Game](benchmarks-game/README.md) programs at their verified size, each checked against its `.stdout`, and the [runtime workloads](runtime/README.md) | On the VM: instructions dispatched, allocations, retains, releases, copy-on-write clones, image bytes | VM time beside the Rust baseline where one exists (their checksums must agree), peak RSS |
 | `memory` | The [memory-engine workloads](memory/README.md) | Native allocations, frees, reuses and peak live objects, and image bytes | Native time beside the [Go reference](memory/reference.go), which must print the same output |
 | `compiler` | The Wizzy compiler (`compiler/`) checking its own project and typing the bodies of every example; stage 0 opening the generated [scale](scale/README.md) projects | The Wizzy compiler's VM counters; stage 0's work and storage units for a cold open; `perf stat` user instructions for `wzi check compiler` when `perf` can count them, otherwise the record says why it could not | Cold open and the editor operations at `--lines` (100,000 by default) |
+| `linked` | All Are We Fast Yet ports, including Havlak, and all seven memory workloads at their full default size | Each executable's output must equal its committed `.stdout` byte for byte | Builds with the supplied staged `wzi`, pins one allowed Linux CPU, and times each executable as a fresh process. An optional staged reference is built and timed identically. |
 
 Counters do not depend on the machine or its load, so they are the regression signal: `compare`
 flags any that moved by more than half a percent. A program whose result depends on host network
@@ -29,3 +32,5 @@ not. A published number comes from the quiet-host procedure of
 reported as the median and range of `--samples` runs in each of `--processes` processes; `compare`
 shows `~` where the two ranges overlap. A `RESULTS.md` is generated from a named run and is never
 edited by hand. A release measures nothing: it cites the last quiet-host run by commit.
+
+The `linked` suite requires `--time` and a quiet Linux host. Use `--any-load` only when recording a noisy host explicitly. Each group has `--warmups` untimed launches and `--samples` timed launches; `--processes` sets the number of groups. The external JSON record includes every sample, median, range, standard deviation, coefficient of variation, build and execution commands, compiler and executable SHA-256, source and expected-output SHA-256, machine name and CPU affinity. Every time includes process launch. `results` writes `LINKED_RESULTS.md` from the record, showing every measured row and both gains and losses when a reference was supplied. Do not compare these launch times to the `memory` suite's Go reference, which reports internal iteration time after startup.

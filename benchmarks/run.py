@@ -293,6 +293,85 @@ def compiler(args: argparse.Namespace) -> list[dict]:
     return rows
 
 
+def linked_run(command: list[str], stdin: bytes, expected: bytes, warmups: int, samples: int, processes: int) -> dict:
+    def invoke() -> int:
+        started = time.perf_counter_ns()
+        done = subprocess.run(command, input=stdin, capture_output=True, cwd=ROOT)
+        elapsed = time.perf_counter_ns() - started
+        if done.returncode or done.stdout != expected:
+            raise BenchError(f"{command[0]}: exit {done.returncode}, stdout sha256 {hashlib.sha256(done.stdout).hexdigest()}, expected {hashlib.sha256(expected).hexdigest()}: {done.stderr.decode(errors='replace')[-1000:]}")
+        return elapsed
+
+    runs = []
+    for _ in range(processes):
+        for _ in range(warmups):
+            invoke()
+        runs.append([invoke() for _ in range(samples)])
+    values = [sample for run in runs for sample in run]
+    return {
+        "ns": {**spread(values), "stdev": statistics.pstdev(values), "cv": statistics.pstdev(values) / statistics.mean(values)},
+        "samples_ns": runs,
+        "command": command,
+        "timing_scope": "wall time including a new process launch for every warmup and sample",
+    }
+
+
+def linked(args: argparse.Namespace) -> list[dict]:
+    if not args.time:
+        raise BenchError("linked measurements require --time")
+    if not args.timing:
+        raise BenchError("linked measurements require a quiet host or --any-load")
+    if args.samples < 1 or args.warmups < 0 or args.processes < 1:
+        raise BenchError("samples and processes must be positive; warmups cannot be negative")
+    if not hasattr(os, "sched_getaffinity"):
+        raise BenchError("linked measurements require Linux CPU affinity")
+    cpu = min(os.sched_getaffinity(0))
+    os.sched_setaffinity(0, {cpu})
+    args.cpu = cpu
+    candidates = {"candidate": args.candidate.resolve(strict=True)}
+    if args.reference_wzi:
+        candidates["reference"] = args.reference_wzi.resolve(strict=True)
+    args.linked_compilers = {}
+    for name, path in candidates.items():
+        metadata = path.parent.parent / "lib" / "wizzy" / "toolchain.toml"
+        if not metadata.is_file():
+            raise BenchError(f"expected staged toolchain metadata at {metadata}")
+        args.linked_compilers[name] = {
+            "path": str(path),
+            "version": capture([str(path), "--version"]).strip(),
+            "metadata": file_record(metadata),
+            **file_record(path),
+        }
+    rows = []
+    with tempfile.TemporaryDirectory(dir=args.out.resolve()) as scratch:
+        for directory in ("are-we-fast-yet", "memory"):
+            for source in sorted((HERE / directory).rglob("*.wzi")):
+                if args.only and source.stem not in args.only:
+                    continue
+                expected_path = source.with_suffix(".stdout")
+                if not expected_path.is_file():
+                    raise BenchError(f"missing expected output: {expected_path}")
+                expected = expected_path.read_bytes()
+                stdin = stdin_of(source)
+                name = source.relative_to(HERE).with_suffix("").as_posix()
+                row = {"name": name, "source": file_record(source), "expected": file_record(expected_path), "time": {}, "binaries": {}}
+                for label, compiler in candidates.items():
+                    output = Path(scratch) / f"{name.replace('/', '_')}-{label}{EXE}"
+                    command = [str(compiler), "build", str(source), "--output", str(output)]
+                    capture(command)
+                    row["binaries"][label] = {"build_command": command, **file_record(output)}
+                    row["time"][label] = linked_run([str(output)], stdin, expected, args.warmups, args.samples, args.processes)
+                if "reference" in row["time"]:
+                    candidate = row["time"]["candidate"]["ns"]["median"]
+                    reference = row["time"]["reference"]["ns"]["median"]
+                    row["comparison"] = {"candidate_over_reference": candidate / reference, "candidate_change_percent": 100 * (candidate / reference - 1)}
+                rows.append(row)
+                print(describe(row), flush=True)
+    if not rows:
+        raise BenchError("no linked workloads selected")
+    return rows
+
+
 def describe(row: dict) -> str:
     if "skipped" in row:
         return f"{row['name']:<44} skipped: {row['skipped']}"
@@ -317,14 +396,15 @@ def record(args: argparse.Namespace) -> int:
     out_base = args.out.resolve()
     if out_base == ROOT or ROOT in out_base.parents:
         raise BenchError("records are kept outside the tree")
-    if not args.no_build:
+    out_base.mkdir(parents=True, exist_ok=True)
+    if args.suite != "linked" and not args.no_build:
         build()
     noisy = quiet() if args.time else "not asked for (--time)"
     args.timing = noisy is None or (args.time and args.any_load)
     commit = git("rev-parse", "HEAD")
     clean = not git("status", "--porcelain")
     started = time.time()
-    rows = {"runtime": runtime, "memory": memory, "compiler": compiler}[args.suite](args)
+    rows = {"runtime": runtime, "memory": memory, "compiler": compiler, "linked": linked}[args.suite](args)
     run = {
         "schema": 1,
         "suite": args.suite,
@@ -338,13 +418,17 @@ def record(args: argparse.Namespace) -> int:
             "logical_cpus": os.cpu_count(),
             "load_average": os.getloadavg() if hasattr(os, "getloadavg") else None,
         },
-        "toolchain": capture(["rustc", "--version"]).strip(),
+        "toolchain": args.linked_compilers["candidate"]["version"] if args.suite == "linked" else capture(["rustc", "--version"]).strip(),
         "time": f"{'measured' if args.timing else 'skipped'}{f': {noisy}' if noisy else ''}",
-        "go": args.go or "unavailable: no go on PATH and no --go",
+        "go": "not used" if args.suite == "linked" else args.go or "unavailable: no go on PATH and no --go",
         "parameters": {"samples": args.samples, "warmups": args.warmups, "processes": args.processes, "lines": args.lines},
-        "binaries": {name: file_record(path) for name, path in (("wzi", binary("wzi")), ("runtime_bench", bench()))},
+        "binaries": args.linked_compilers if args.suite == "linked" else {name: file_record(path) for name, path in (("wzi", binary("wzi")), ("runtime_bench", bench()))},
         "rows": rows,
     }
+    if args.suite == "linked":
+        run["host"]["cpu_affinity"] = [args.cpu]
+        cpuinfo = Path("/proc/cpuinfo").read_text().splitlines()
+        run["host"]["cpu_model"] = next((line.split(":", 1)[1].strip() for line in cpuinfo if line.startswith("model name")), platform.machine())
     out = out_base / (commit if clean else f"{commit}-dirty") / f"{args.suite}.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(run, indent=1) + "\n", encoding="utf-8")
@@ -394,6 +478,8 @@ def compare(args: argparse.Namespace) -> int:
 
 def results(args: argparse.Namespace) -> int:
     run = json.loads(Path(args.record).read_text(encoding="utf-8"))
+    if run["suite"] == "linked":
+        return linked_results(run)
     target = HERE / {"runtime": "runtime", "memory": "memory", "compiler": "scale"}[run["suite"]] / "RESULTS.md"
     when = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(run["started_unix"]))
     lines = [
@@ -419,10 +505,34 @@ def results(args: argparse.Namespace) -> int:
     return 0
 
 
+def linked_results(run: dict) -> int:
+    target = HERE / "LINKED_RESULTS.md"
+    lines = [
+        "# Linked native results",
+        "",
+        f"Run `{run['commit']}` on {run['host']['cpu_model']} ({run['host']['platform']}), CPU {run['host']['cpu_affinity'][0]}.",
+        f"{run['time']}. Each sample includes a new process launch. {run['parameters']['warmups']} warmups and {run['parameters']['samples']} samples per group in {run['parameters']['processes']} groups. Values are medians and ranges in milliseconds. The JSON record holds every sample, build command, toolchain and binary SHA-256.",
+        "",
+        "| workload | candidate ms | reference ms | candidate change |",
+        "| --- | ---: | ---: | ---: |",
+    ]
+    for row in run["rows"]:
+        def value(label: str) -> str:
+            if label not in row["time"]:
+                return ""
+            ns = row["time"][label]["ns"]
+            return f"{ns['median'] / 1e6:.3f} ({ns['min'] / 1e6:.3f} to {ns['max'] / 1e6:.3f})"
+        change = row.get("comparison", {}).get("candidate_change_percent")
+        lines.append(f"| {row['name']} | {value('candidate')} | {value('reference')} | {change:+.1f}% |" if change is not None else f"| {row['name']} | {value('candidate')} | | |")
+    target.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+    print(f"wrote {target.relative_to(ROOT)}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     commands = parser.add_subparsers(dest="command", required=True)
-    for suite in ("runtime", "compiler", "memory"):
+    for suite in ("runtime", "compiler", "memory", "linked"):
         one = commands.add_parser(suite, help=f"run the {suite} suite")
         one.set_defaults(run=record, suite=suite)
         one.add_argument("--out", type=Path, default=DEFAULT_OUT, help="record root, outside the tree")
@@ -432,9 +542,14 @@ def main(argv: list[str] | None = None) -> int:
         one.add_argument("--samples", type=int, default=7)
         one.add_argument("--warmups", type=int, default=2)
         one.add_argument("--processes", type=int, default=2)
-        one.add_argument("--lines", type=int, default=100_000, help="scale project size when timing")
-        one.add_argument("--go", default=shutil.which("go"), help="the Go compiler for the memory suite's reference (default: go on PATH)")
-        one.add_argument("--no-build", action="store_true", help="use the release binaries already built")
+        if suite == "linked":
+            one.add_argument("--candidate", required=True, type=Path, help="staged candidate toolchain's wzi executable")
+            one.add_argument("--reference-wzi", type=Path, help="staged reference toolchain's wzi executable")
+            one.set_defaults(lines=None, go=None, no_build=True)
+        else:
+            one.add_argument("--lines", type=int, default=100_000, help="scale project size when timing")
+            one.add_argument("--go", default=shutil.which("go"), help="the Go compiler for the memory suite's reference (default: go on PATH)")
+            one.add_argument("--no-build", action="store_true", help="use the release binaries already built")
     one = commands.add_parser("compare", help="what moved between two runs of one suite")
     one.add_argument("a")
     one.add_argument("b")
