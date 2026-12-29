@@ -457,8 +457,8 @@ let resync = 64
 /// Stage 0's line diff: each line keeps its line break, and a hunk ends at the nearest line the
 /// two texts share within `resync` lines of either.
 fn diff(original: String, formatted: String) -> String {
-    let old = lines(original)
-    let new = lines(formatted)
+    let old = lines_with_endings(original)
+    let new = lines_with_endings(formatted)
     var out = List<String>()
     var a = 0
     var b = 0
@@ -501,7 +501,7 @@ fn bare(line: String) -> String {
     if line.ends_with("\n") { line.slice(0..line.len() - 1) } else { line }
 }
 
-fn lines(text: String) -> List<String> {
+fn lines_with_endings(text: String) -> List<String> {
     let parts = text.split("\n")
     var found = List<String>()
     for at in 0..parts.len() {

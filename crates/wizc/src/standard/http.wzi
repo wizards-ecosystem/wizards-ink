@@ -557,7 +557,11 @@ pub fn serve(listener: net.Listener, handler: fn(Request) -> Response uses ())
 
 /// Serves one request per connection in its own task. Each task receives a delegated root,
 /// so an effectful handler narrows its own authority before I/O.
-pub fn serve(root: Caps, listener: net.Listener, handler: transfer fn(Request, Caps) -> Response)
+pub fn serve(
+    root: Caps,
+    listener: net.Listener,
+    handler: transfer fn(Request, Caps) -> Response,
+)
     uses net.listen
 {
     var bound = listener

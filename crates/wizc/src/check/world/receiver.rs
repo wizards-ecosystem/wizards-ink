@@ -765,6 +765,12 @@ impl World {
         } = query;
         let mut outer = FunctionBuffer::new_in(budget)?;
         let outer_result = (|| {
+            budget.lookup(name.len() as u64)?;
+            let local = self
+                .module(module)
+                .values
+                .get(name)
+                .map_or(&[][..], ValueDef::fns);
             if scope == ReceiverCandidateScope::Dot
                 && let Some(home) = self.receiver_home_module(receiver)
                 && home != module
@@ -773,7 +779,7 @@ impl World {
                 if let Some(definition) = self.module(home).values.get(name) {
                     for id in definition.fns() {
                         budget.work(1)?;
-                        if self.fn_info(*id).public {
+                        if self.fn_info(*id).public && !contains(budget, local, id)? {
                             outer.push(budget, *id)?;
                         }
                     }
@@ -783,7 +789,7 @@ impl World {
             if let Some(prelude) = self.prelude_fns.get(name) {
                 for id in prelude {
                     budget.work(1)?;
-                    if !contains(budget, outer.functions(), id)? {
+                    if !contains(budget, local, id)? && !contains(budget, outer.functions(), id)? {
                         outer.push(budget, *id)?;
                     }
                 }

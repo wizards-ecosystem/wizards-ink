@@ -137,7 +137,7 @@ fn file(
     if let Err(failure) = tool_files.publish(caps, tree, target, report.best, expected) {
         return Err(failure.message)
     }
-    let change = "{lines(original)} lines to {lines(report.best)}"
+    let change = "{line_count(original)} lines to {line_count(report.best)}"
     Ok(Summary(target, change, budget: report.budget, stopped: report.stopped))
 }
 
@@ -157,7 +157,7 @@ fn sibling(path: String, name: String) -> String {
     "{prefix}{stem}_reduced.wzi"
 }
 
-fn lines(text: String) -> Int {
+fn line_count(text: String) -> Int {
     if text == "" {
         return 0
     }

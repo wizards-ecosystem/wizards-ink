@@ -7340,14 +7340,15 @@ fn dot_tiers(c: inout Checker, member: String, receiver: TypeId) -> List<List<Ta
     if let Some(module) = home {
         if module != c.module {
             for id in c.catalog.fns[(module, member)] ?? [] {
-                if c.world.fns[id].public {
+                if c.world.fns[id].public && !own.contains(Declared(id)) {
                     outer.push(Declared(id))
                 }
             }
         }
     }
     for id in c.catalog.fns[(c.world.prelude, member)] ?? [] {
-        if c.world.fns[id].public && !outer.contains(Declared(id)) {
+        if c.world.fns[id].public && !own.contains(Declared(id))
+            && !outer.contains(Declared(id)) {
             outer.push(Declared(id))
         }
     }
