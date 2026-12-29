@@ -653,7 +653,7 @@ impl Session {
                     && let Some(identity) =
                         self.binding_identity(budget, index, &name.text, name.span.start)?
                 {
-                    push_reference(budget, occurrences, identity, index, name.span)?;
+                    push_declaration(budget, occurrences, identity, index, name.span)?;
                 }
             }
             PatRes::Variant {
@@ -1088,7 +1088,7 @@ impl Session {
                     occurrences,
                     index,
                     explicit.span,
-                    (binding, &explicit.text),
+                    (binding, &explicit.text, true),
                     (identity, field_name),
                 )?;
             }
@@ -1247,7 +1247,7 @@ impl Session {
                     occurrences,
                     index,
                     span,
-                    (identity, explicit),
+                    (identity, explicit, false),
                     (field_identity, field_name),
                 )?;
             }
@@ -1490,7 +1490,7 @@ fn collect_shorthand(
     occurrences: &mut Occurrences,
     index: usize,
     span: Span,
-    (explicit, explicit_text): (Identity, &str),
+    (explicit, explicit_text, declaration): (Identity, &str, bool),
     (field, field_name): (Identity, &str),
 ) -> Result<(), CompilerError> {
     push(
@@ -1502,7 +1502,7 @@ fn collect_shorthand(
         Role::ShorthandExplicit {
             field: copy_prepaid_text(budget, field_name)?,
         },
-        false,
+        declaration,
     )?;
     push(
         budget,
