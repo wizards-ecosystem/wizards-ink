@@ -603,7 +603,7 @@ fn native_function(
     }
     var params = List<wirm.Cross>()
     for param in foreign.params(s, member.node) {
-        let ty = view.param_type(s, param)
+        let ty = foreign.param_type(s, param)
         let crossed = match callback {
             Some((name, abort)) if foreign.param_name(s, param) == Some(name) =>
                 callback_of(s, ty, abort, types)
@@ -767,7 +767,7 @@ fn component_function(
     var params = List<Wit>()
     for param in foreign.params(s, member.node) {
         let crossed =
-            wit(s, view.param_type(s, param), resources, true, types) ?? return None
+            wit(s, foreign.param_type(s, param), resources, true, types) ?? return None
         params.push(
             match crossed {
                 OwnWit(name) if view.reads(s, param) => Wit.BorrowWit(name)

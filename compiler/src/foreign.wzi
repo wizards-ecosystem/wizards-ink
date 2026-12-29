@@ -318,7 +318,7 @@ fn distinct_types(c: inout Contract, def: Foreign) -> Bool {
         } else {
             params(s, member.node).any(
                 fn(param) {
-                    match view.param_type(s, param) {
+                    match param_type(s, param) {
                         Some(node) => s.tree.kind(node) == FnType
                         None => false
                     }
@@ -631,7 +631,7 @@ fn native_params(
                     None => ""
                 },
             )
-        let written = view.param_type(c.s, param)
+        let written = param_type(c.s, param)
         let (shape, text) = classify(c.s, c.names.built_in_types, written)
         let (start, end) = view.place(c.s, written ?? param)
         let writable = is_inout(c.s, param)
@@ -776,7 +776,7 @@ fn native_callbacks(
     var named = false
     let written = params(c.s, member.node)
     for index in 0..written.len() {
-        let typed = match view.param_type(c.s, written[index]) {
+        let typed = match param_type(c.s, written[index]) {
             Some(node) => c.s.tree.kind(node) == FnType
             None => false
         }
@@ -971,7 +971,7 @@ fn component_member(
 ) {
     let whole = if kind == Import { Set<String>() } else { resources }
     for param in params(c.s, node) {
-        canonical(&c, view.param_type(c.s, param), whole, resources)
+        canonical(&c, param_type(c.s, param), whole, resources)
     }
     if let Some(result) = result_type(c.s, node) {
         canonical(&c, Some(result), whole, resources)
@@ -1206,6 +1206,24 @@ pub fn fn_parts(s: Syntax, node: NodeId) -> (List<NodeId>, NodeId?) {
     (inputs, output)
 }
 
+fn lowered_type(s: Syntax, written: NodeId) -> NodeId {
+    var node = written
+    while view.kind(s, node) == TupleType {
+        let items = view
+            .children(s, node)
+            .filter(fn(item) { view.is_type(view.kind(s, item)) })
+        if items.len() != 1 {
+            break
+        }
+        node = items[0]
+    }
+    node
+}
+
+pub fn param_type(s: Syntax, param: NodeId) -> NodeId? {
+    view.param_type(s, param).map(fn(node) { lowered_type(s, node) })
+}
+
 pub fn type_children(s: Syntax, node: NodeId) -> List<NodeId> {
     let parent = if s.tree.kind(node) == PathType {
         match node_of(s, node, TypeArgList) {
@@ -1219,13 +1237,14 @@ pub fn type_children(s: Syntax, node: NodeId) -> List<NodeId> {
         .tree
         .children(parent)
         .filter(fn(child) { view.is_type(s.tree.kind(child)) })
+        .map(fn(child) { lowered_type(s, child) })
     if s.tree.kind(node) == OptionalType && found.len() > 1 { [found[0]] } else { found }
 }
 
 pub fn first_type(s: Syntax, node: NodeId) -> NodeId? {
     for child in s.tree.children(node) {
         if view.is_type(s.tree.kind(child)) {
-            return Some(child)
+            return Some(lowered_type(s, child))
         }
     }
     None
