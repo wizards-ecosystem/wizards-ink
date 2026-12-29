@@ -70,29 +70,48 @@ def resolutions_by_package(text, packages):
     patches = {}
     index = 0
     while index < len(lines):
-        old, new = lines[index], lines[index + 1] if index + 1 < len(lines) else ""
+        start = index
+        header = None
+        if lines[index].startswith("diff --git "):
+            match = re.fullmatch(r"diff --git a/(.+) b/\1", lines[index].rstrip("\n"))
+            require(match, f"resolutions line {index + 1}: expected one unchanged file path")
+            header = match.group(1)
+            index += 1
+            if index < len(lines) and lines[index].startswith("index "):
+                index += 1
+        require(index + 1 < len(lines), f"resolutions line {index + 1}: missing file headers")
+        old, new = lines[index:index + 2]
         require(
             old.startswith("--- a/") and new.startswith("+++ b/") and old[6:] == new[6:],
             f"resolutions line {index + 1}: expected a `--- a/` and `+++ b/` header for one file",
         )
-        path = PurePosixPath(old[6:].rstrip("\n"))
+        written = old[6:].rstrip("\n")
+        path = PurePosixPath(written)
+        require(not path.is_absolute() and written == path.as_posix() and ".." not in path.parts, f"invalid resolution path: {written}")
+        require(header is None or header == path.as_posix(), f"{path}: diff header names another file")
         require(path.suffix == ".wzi", f"a reviewed resolution edits only Wizzy source, not {path}")
-        start = index
         index += 2
+        hunks = 0
         while index < len(lines) and lines[index].startswith("@@ "):
+            hunks += 1
             counts = re.match(r"@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@", lines[index])
             require(counts, f"resolutions line {index + 1}: malformed hunk header")
-            old_left, new_left = (int(count or 1) for count in counts.groups())
+            old_left, new_left = (int(count) if count is not None else 1 for count in counts.groups())
             index += 1
             while old_left or new_left:
                 require(index < len(lines), f"{path}: hunk ends early")
                 kind = lines[index][:1]
-                old_left -= kind in " -\n"
-                new_left -= kind in " +\n"
+                if kind == "\\":
+                    index += 1
+                    continue
+                require(kind in (" ", "-", "+"), f"{path}: invalid hunk line {index + 1}")
+                old_left -= kind != "+"
+                new_left -= kind != "-"
+                require(old_left >= 0 and new_left >= 0, f"{path}: hunk exceeds its header")
                 index += 1
             while index < len(lines) and lines[index].startswith("\\"):
                 index += 1
-        require(index > start + 2, f"{path}: no hunk")
+        require(hunks, f"{path}: no hunk")
         package = owner(path, packages)
         patches[package] = patches.get(package, "") + "".join(lines[start:index])
     return patches
