@@ -339,7 +339,10 @@ ASAN_CORPUS: Command = (
     "cargo", NIGHTLY, "test", "-Zbuild-std", "--target", "x86_64-unknown-linux-gnu",
     "-p", "wizc", "--locked", "--test", "corpus",
 )
-ASAN: Command = ("env", *ASAN_ENV, *ASAN_CORPUS, "--test", "differential")
+ASAN: tuple[Command, ...] = (
+    ("env", *ASAN_ENV, *ASAN_CORPUS),
+    ("env", *ASAN_ENV, *ASAN_CORPUS[:-1], "differential"),
+)
 
 # Exercise the counted objects and their cleanup directly, without entering generated code.
 MIRI_TEST: Command = (
@@ -356,7 +359,7 @@ MIRI: tuple[Command, ...] = (
 DEEP: dict[str, tuple[Step, ...]] = {
     "algorithms": (RELEASE_WZI, algorithms),
     "migration": (migration,),
-    "sanitizers": (ASAN, *MIRI),
+    "sanitizers": (*ASAN, *MIRI),
     "images": (
         (*TEST, "-p", "wizc", "--lib", "--", "vm::verify::"),
         (*TEST, "-p", "wizards-ink-fuzz", "--lib", "--", "every_target_holds_its_invariant_on_its_seeds_and_regressions"),
@@ -608,7 +611,7 @@ NIGHT: dict[str, tuple[Command, ...] | Callable[[Path, Path], tuple[Command, ...
     "bootstrap": bootstrap_job,
     **SANITIZED,
     "seed": seed_job,
-    "asan": (ASAN,),
+    "asan": ASAN,
     "miri": MIRI,
     "compiler-memory": ((PY, "scripts/compiler_memory_gate.py"),),
     "bench": tuple((PY, "benchmarks/run.py", suite, "--time", "--out", str(BENCH_OUT)) for suite in SUITES),
