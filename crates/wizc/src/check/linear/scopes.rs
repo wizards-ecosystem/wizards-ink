@@ -4,7 +4,7 @@ use crate::check::transaction::retire::{self, admit};
 use crate::check::types::Ty;
 use crate::compiler_control::CompilerError;
 use wizir::ids::FnId;
-use wizir::ids::{ExprId, Site};
+use wizir::ids::{ExprId, PatId, Site};
 use wizir::span::Span;
 
 use super::driver::ClosureState;
@@ -47,8 +47,10 @@ impl<'budget> Walk<'budget> {
         )
     }
 
-    pub(super) fn declare(&mut self, slot: u32, name: Span, ty: &'budget Ty) -> Result<()> {
-        self.declare_live(slot, name, ty, false)
+    pub(super) fn declare_pattern(&mut self, slot: u32, pat: PatId, ty: &'budget Ty) -> Result<()> {
+        let pattern = self.ast.pat(pat);
+        let wildcard = matches!(pattern.kind, ast::PatKind::Wildcard(_));
+        self.declare_live(slot, pattern.span, ty, wildcard)
     }
 
     /// A temporary, an iterator or a spawned body's capture: owned, but no binding a position shows.

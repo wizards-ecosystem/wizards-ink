@@ -259,7 +259,7 @@ impl<'budget> Walk<'budget> {
                 if let Some(ty) = self.linear_pat(*pat)
                     && let Some(PatRes::Binding(slot)) = self.tables.pattern_resolutions.get(pat)
                 {
-                    self.declare(*slot, self.ast.pat(*pat).span, ty)?;
+                    self.declare_pattern(*slot, *pat, ty)?;
                 } else {
                     self.hold_binding(*pat)?;
                 }
@@ -308,7 +308,7 @@ impl<'budget> Walk<'budget> {
                         self.state.remove(self.budget, *slot)?;
                         self.state.insert(self.budget, *slot, status)?;
                     } else {
-                        self.declare(*slot, self.ast.pat(*pat).span, ty)?;
+                        self.declare_pattern(*slot, *pat, ty)?;
                     }
                 } else {
                     self.hold_binding(*pat)?;
