@@ -77,6 +77,7 @@ pub struct Item {
     name: String
     public: Bool
     hidden: Bool
+    declaration: NodeId
     start: Int
     end: Int
     form: Form
@@ -172,6 +173,7 @@ fn add(out: inout Generated, name: String, def: Foreign, at: (Int, Int), form: F
                 name,
                 public: def.public,
                 hidden,
+                declaration: def.node,
                 start,
                 end,
                 form,

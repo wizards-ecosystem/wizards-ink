@@ -14,7 +14,7 @@ use crate::docgen::{self, Entry, Origin, Visibility};
 use crate::fmt::FormatError;
 use crate::project::ModuleData;
 use wizexec::sha256::sha256_hex;
-use wizir::ids::{FnId, ModuleId};
+use wizir::ids::{FnId, ItemId, ModuleId};
 use wizir::language::std_modules;
 use wizir::span::Span;
 
@@ -362,6 +362,7 @@ struct Reader<'session> {
     view: ProgramView<'session>,
     database: RootDatabase,
     function_targets: HashMap<u32, usize>,
+    foreign_hashes: HashMap<Span, DefHash>,
 }
 
 pub(super) fn read(
@@ -398,6 +399,7 @@ pub(super) fn read(
         view: ProgramView::new(&session.modules, &session.checked),
         database: RootDatabase::default(),
         function_targets: HashMap::new(),
+        foreign_hashes: HashMap::new(),
     };
     let mut documented: HashMap<String, Vec<Entry>> =
         docgen::collect(session, Visibility::IncludingPrivate)
@@ -427,6 +429,7 @@ pub(super) fn read(
     let mut declared = Vec::new();
     for (index, data) in session.modules.iter().enumerate() {
         request.poll()?;
+        reader.foreign_hashes.clear();
         let id = ModuleId((index + std_modules()) as u32);
         if world.is_standard_module(id) {
             continue;
@@ -764,7 +767,7 @@ impl Reader<'_> {
     }
 
     fn entry(
-        &self,
+        &mut self,
         data: &ModuleData,
         entry: Entry,
         resolved: Vec<usize>,
@@ -792,7 +795,27 @@ impl Reader<'_> {
             }
             _ => (None, Vec::new(), false),
         };
-        let hash = self.hash(data, &entry.name, entry.span)?;
+        let item = match entry.origin {
+            Origin::Struct(id) => world.struct_info(id).item,
+            Origin::Fn(id) => match world.fn_info(id).site {
+                ItemId::Item(item) => Some(item),
+                ItemId::Main => None,
+            },
+            Origin::Const(id) => Some(world.const_info(id).item),
+            Origin::Enum(_) | Origin::Interface(_) => None,
+        };
+        let source = item.and_then(|item| data.ast().wrapped_by(item as usize).map(|def| def.span));
+        let hash = if let Some(source) = source {
+            if let Some(hash) = self.foreign_hashes.get(&source) {
+                hash.clone()
+            } else {
+                let hash = self.hash(data, &entry.name, source)?;
+                self.foreign_hashes.insert(source, hash.clone());
+                hash
+            }
+        } else {
+            self.hash(data, &entry.name, entry.span)?
+        };
         Ok(Declared {
             module: data.name.clone(),
             kind: entry.kind,

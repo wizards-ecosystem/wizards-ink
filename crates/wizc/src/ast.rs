@@ -120,9 +120,13 @@ impl Module {
 
     /// The foreign declaration whose wrappers hold the item at `index`.
     pub fn wrapped_by(&self, index: usize) -> Option<&ForeignDef> {
-        let wrapper = self.wrappers.iter().find(|wrapper| {
-            wrapper.items.0 as usize <= index && index < wrapper.items.1 as usize
-        })?;
+        let wrapper = self.wrappers.get(
+            self.wrappers
+                .partition_point(|wrapper| wrapper.items.1 as usize <= index),
+        )?;
+        if index < wrapper.items.0 as usize {
+            return None;
+        }
         match self.items.get(wrapper.declaration as usize) {
             Some(Item::Foreign(def)) => Some(def),
             _ => None,

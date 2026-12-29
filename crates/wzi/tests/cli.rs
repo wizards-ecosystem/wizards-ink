@@ -494,6 +494,33 @@ fn write_main(root: &Path, source: &str) {
 }
 
 #[test]
+fn generated_items_hash_their_foreign_declaration() {
+    let root = project("foreign-hash");
+    let hash = |artifact: &str| {
+        let source = format!(
+            r#"pub component tally from "{artifact}" {{
+    world "wizzy:example/tally"
+    fn total(n: Int32) -> Int32
+}}
+fn main() {{}}
+"#
+        );
+        std::fs::write(root.join("src/main.wzi"), source).unwrap();
+        let output = wzi(&root, &["interface", "src/main.wzi", "--json"]);
+        assert!(output.status.success(), "{}", text(&output));
+        let surface: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let items = surface["items"].as_array().unwrap();
+        let item = |name: &str| items.iter().find(|item| item["name"] == name).unwrap();
+        let instance = item("TallyInstance");
+        assert_eq!(instance["kind"], "opaque resource");
+        assert_eq!(instance["def_hash"], item("total")["def_hash"]);
+        instance["def_hash"].clone()
+    };
+    assert_ne!(hash("tally.wasm"), hash("replacement.wasm"));
+    let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
+}
+
+#[test]
 fn projected_writes_are_not_fip() {
     let root = project("projected-write-fip");
     write_main(

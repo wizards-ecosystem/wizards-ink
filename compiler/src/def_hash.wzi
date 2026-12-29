@@ -3,11 +3,12 @@ import std.json
 import diagnostics
 import driver
 import format_check
+import outline
 import outline.ItemKind
 import outline.Items
 import query_inputs.Snapshot
 import resolve
-import token.TokenKind
+import tree.NodeId
 import tool_json
 import typed
 import types
@@ -47,30 +48,44 @@ pub fn collect(snapshot: Snapshot, side: String) -> Result<List<DefinitionHash>,
     for index in 0..snapshot.count {
         let module = snapshot.modules[index]
         let name = resolve.qualified(module.key)
-        let items = module.outlined.outline.items
+        let declarations = module.outlined.outline
+        let items = declarations.items
         let syntax = module.outlined.syntax
+        var generated = Map<NodeId, String>()
         for rank in 0..6 {
             for row in 0..items.kinds.len() {
                 let written = items.names[row]
                 let item = items.kinds[row]
                 if rank_of(item) != Some(rank) || written == ""
-                    || written.starts_with("#")
-                    || (row >= items.nodes.len() && items.hidden[row]) {
+                    || written.starts_with("#") {
                     continue
                 }
-                let sealed =
-                    items
-                        .nodes
-                        .get(row)
-                        .map(fn(node) { view.has_token(syntax, node, TokenKind.Opaque) })
-                        ?? false
-                let kind = display_kind(item, sealed)
-                let sha256 = try digest(
-                    name,
-                    written,
-                    syntax.source[items.starts[row]..items.ends[row]],
-                    syntax.level,
-                )
+                let kind = display_kind(item, items.hidden[row])
+                let built = outline.generated_at(declarations, row)
+                let sha256 = if let Some(item) = built {
+                    let node = item.declaration
+                    if let Some(known) = generated[node] {
+                        known
+                    } else {
+                        let start = view.start(syntax, node)
+                        let end = view.end(syntax, node)
+                        let hash = try digest(
+                            name,
+                            written,
+                            syntax.source[start..end],
+                            syntax.level,
+                        )
+                        generated[node] = hash
+                        hash
+                    }
+                } else {
+                    try digest(
+                        name,
+                        written,
+                        syntax.source[items.starts[row]..items.ends[row]],
+                        syntax.level,
+                    )
+                }
                 answer.push(
                     DefinitionHash(
                         module: name,
