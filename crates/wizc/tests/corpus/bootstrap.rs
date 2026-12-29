@@ -390,6 +390,7 @@ fn the_compiler_reproduces_its_image_and_executable() {
         &fs::read(&b.executable).unwrap(),
         &fs::read(&c.executable).unwrap(),
     );
+    drop((b.image, c.image, c.program));
     let host = project_fixture();
     for (path, bytes) in &host.files {
         if let Some(file) = path.strip_prefix("/project/") {
@@ -482,6 +483,7 @@ fn the_compiler_reproduces_its_image_and_executable() {
     let invalid = right.join("invalid.wzi");
     fs::write(&invalid, "fn main() { let _: Int = true }\n").unwrap();
     probe(&invalid, &["internal", "check"], 1);
+    drop(b.program);
     benchmark_pins(cases, &b.executable, &right, &toolchain, &peaks);
     peaks.report();
 }
@@ -510,6 +512,7 @@ fn benchmark_pins(
     }
     let verified = Mutex::new(BTreeMap::new());
     let failures = on_workers(&cases, 1, |case| {
+        eprintln!("checking B on {}", case.label);
         let output = Command::new(b)
             .current_dir(dir)
             .env_clear()
@@ -544,6 +547,7 @@ fn benchmark_pins(
     let mut images = verified.into_inner().unwrap();
     for case in &cases {
         let label = &case.label;
+        eprintln!("checking standalone {label}");
         let (bytes, expected) = images.remove(label).expect("the verified benchmark image");
         let built = built_of(case, None).expect("stage 0 checks the benchmark");
         let program = image::decode(&bytes).expect("the benchmark image verifies");
