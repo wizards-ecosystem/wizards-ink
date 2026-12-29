@@ -84,7 +84,7 @@ impl Session {
         role: &AnalysisRole,
     ) -> Result<Option<Vec<Symbol>>, CompilerError> {
         self.with_inserted(request, file, offset, "member_probe", |probe, file, at| {
-            probe.member_context_in(request, file, at, &self.db, role, || Ok(None))
+            probe.member_context_in(request, file, at, &self.db, role, || Ok(Some(Vec::new())))
         })
     }
 }
