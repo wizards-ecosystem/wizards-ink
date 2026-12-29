@@ -145,6 +145,11 @@ fn combine(first: String, second: String) -> Result<Int, String> uses io {
 }
 ```
 
+A call transfers ownership when the callee enters. If entry fails, the caller closes
+the arguments it still owns, including the last one evaluated. This holds for an ordinary
+function, an interface requirement and a function value
+([ADR-0248](../decisions/0248-a-refused-call-keeps-its-arguments-in-the-callers-cleanup.md)).
+
 The implicit call's authority and behavior facts join the caller's full capture summary.
 For a generic resource, the compiler substitutes the resource's type arguments into
 its `close` function's cleanup captures. Type arguments that reach no cleanup contribute

@@ -257,6 +257,7 @@ decision instead.
 | [0244](0244-the-first-preview-offers-x86-64-linux-only.md) | The first preview publishes archives for x86-64 Linux only, GNU and musl, because `wzi build` can link the compiler written in Wizzy nowhere else yet; no archive exists for Arm64 Linux, macOS or Windows; a target joins when it links and passes the same check; the owner can reverse it |
 | [0245](0245-public-copy-presents-wizzy-as-finished-with-no-disclaimers.md) | Every public page describes Wizzy as finished and state of the art: present tense, capability first, no status hedge, disclaimer or warning banner, and no sentence whose only job is to say something is missing; a boundary the reader needs is a fact or an instruction; evidence discipline is unchanged; amends ADR-0183 (no list of expected losses) and ADR-0244 item 2 (no list of targets without an archive) |
 | [0246](0246-an-exported-conformance-is-an-authority-boundary.md) | A conformance implementation callable through a public type and interface is an exported authority boundary, appears in the package manifest and lock, and declares `ambient` or passes a capability when it reaches host authority |
+| [0248](0248-a-refused-call-keeps-its-arguments-in-the-callers-cleanup.md) | A caller includes cleanup of the arguments it owns when a function, requirement or function-value call is refused at entry |
 
 ## Researched and not taken
 

@@ -2,6 +2,7 @@
 
 - Status: accepted
 - Amended by: [ADR-0182](0182-scope-deterministic-leaves-the-language.md) (deterministic scopes no longer read the facets; hover, inventory and query eligibility do)
+- Amended by: [ADR-0248](0248-a-refused-call-keeps-its-arguments-in-the-callers-cleanup.md) (the caller owns its arguments until entry)
 - Date: 2026-08-27
 - Supersedes: [ADR-0037](0037-surface-forks.md) §1's ambient-only effect model,
   [ADR-0023](0023-theory-first.md) decision 2's claim that `uses` renders the entire

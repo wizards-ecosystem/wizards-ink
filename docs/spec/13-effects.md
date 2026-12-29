@@ -237,6 +237,11 @@ hole, an unparsed mark or a call nothing resolves, fits no row (`unknown-authori
 and a function type nested inside another whose row does not fit by the order above is
 `row-exceeded`.
 
+A function that passes a resource by value includes its close's effects even when the
+callee only returns it. If the call cannot enter, the caller still owns the argument and
+closes it ([chapter 12](12-resources.md#every-exit-cleans-up)). Borrowing a place for
+a `read` parameter transfers no owner.
+
 The compiler keeps the authority a function retains apart from the authority calling it
 exercises. A function that stores, returns or passes a function value records that
 value's authority with `retained` provenance; it is not part of the function's own
