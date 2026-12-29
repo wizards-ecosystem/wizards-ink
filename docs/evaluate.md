@@ -1,20 +1,25 @@
 # Evaluate Wizzy in ten minutes
 
-Four programs show what Wizzy does today: a backend service, a package that holds less authority
-than its caller, an algorithm suite, and the compiler written in Wizzy. Each section gives the
-command and the output a run printed. Nothing here needs an account.
+Start a backend service, narrow a package's authority, run the algorithm suite and ask the
+Wizzy compiler to check its own source. The source route needs no account.
 
-You need x86-64 Linux, Git, Python 3, `curl` and the `wzi` command. Every command runs from the
-root of the checkout unless a line changes directory:
+## Get the compiler and examples
 
-```sh
-git clone https://github.com/wizards-ecosystem/wizards-ink
-cd wizards-ink
-```
+Use x86-64 Linux with Git, Python 3 and `curl`. Choose one installation path.
 
-For an archive, check out its matching tag with `git checkout vVERSION`, replacing `VERSION` with
-the archive version. For a source build, [install the toolchain](../site/src/content/docs/learn/installation.md)
-before starting the ten minutes.
+- **From source**, [build the toolchain](../site/src/content/docs/learn/installation.md#build-from-source).
+  Return to the root of that same checkout after running the hello project.
+- **From a release**, [verify and extract the archive](../site/src/content/docs/learn/release-archive.md#install)
+  and add its `bin` directory to `PATH`. Get the examples at the matching tag, replacing
+  `VERSION` with the version printed by `wzi --version`.
+
+  ```sh
+  git clone --depth 1 --branch vVERSION https://github.com/wizards-ecosystem/wizards-ink
+  cd wizards-ink
+  ```
+
+Once `wzi --version` works, start the ten minutes. Run the commands from the checkout root
+unless a step changes directory.
 
 ## How the parts connect
 
