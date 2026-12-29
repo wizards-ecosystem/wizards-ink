@@ -170,30 +170,15 @@ fn production_draws_differ() {
 
 #[test]
 fn a_fault_report_leaves_secret_text_out() {
-    let source = FAULT.to_owned();
-    let run = std::thread::spawn(move || {
-        let (modules, checked) = backends::checked(&source);
-        let units = backends::units(&modules);
-        let mut driver = SimulationDriver::new(7);
-        let outcome = vm::run_main_with_driver(
-            &checked,
-            &units,
-            &Launch::unflagged(&checked, &units).unwrap(),
-            &mut driver,
-        );
-        finished("VM", &driver, outcome)
-    })
-    .join()
-    .unwrap();
-    assert_eq!(run.failure, None);
     assert_eq!(
-        run.lines,
+        printed_everywhere(FAULT, 7),
         [
             "false",
             "false",
             "false",
             "false",
-            "panic: no session for <redacted>"
+            "panic: no session for <redacted>",
+            "<redacted>"
         ]
     );
 }

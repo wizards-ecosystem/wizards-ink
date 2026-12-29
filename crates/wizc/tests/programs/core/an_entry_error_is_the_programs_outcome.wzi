@@ -1,8 +1,11 @@
 // run
 // rules: R-MAIN
 import std.io
+import std.secrets
 
 fn main() -> Result<(), String> uses io {
     io.eprint("guest:")
-    Err("problem")
+    let text = "private entry text"
+    let _ = secrets.wrap(text)
+    Err("problem {text}")
 }

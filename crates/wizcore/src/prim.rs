@@ -20,7 +20,7 @@ pub(crate) struct Host<'run> {
     driver: &'run mut dyn Driver,
     stdout: &'run mut Vec<u8>,
     stderr: &'run mut String,
-    remembered: &'run mut Vec<String>,
+    remembered: &'run mut Option<Vec<String>>,
     requested: bool,
 }
 
@@ -30,7 +30,7 @@ impl<'run> Host<'run> {
         driver: &'run mut dyn Driver,
         stdout: &'run mut Vec<u8>,
         stderr: &'run mut String,
-        remembered: &'run mut Vec<String>,
+        remembered: &'run mut Option<Vec<String>>,
     ) -> Self {
         Self {
             program,
@@ -1428,20 +1428,31 @@ fn sealed(value: &Value) -> &[u8] {
     }
 }
 
-/// `[P-SECRET]`'s remembered texts: at most 1,024 distinct ones of at least 12 octets, the oldest forgotten first.
-fn remember(remembered: &mut Vec<String>, text: &str) {
-    if text.len() < 12 || remembered.iter().any(|known| known == text) {
+/// `[P-SECRET]`: once the set exceeds either bound, every eligible message is hidden.
+fn remember(remembered: &mut Option<Vec<String>>, text: &str) {
+    let Some(texts) = remembered else {
+        return;
+    };
+    if text.len() < 12 || texts.iter().any(|known| known == text) {
         return;
     }
-    if remembered.len() == 1024 {
-        remembered.remove(0);
+    if texts.len() == 1024 || texts.iter().map(String::len).sum::<usize>() + text.len() > 1_048_576
+    {
+        *remembered = None;
+    } else {
+        texts.push(text.to_string());
     }
-    remembered.push(text.to_string());
 }
 
 /// A panic message with each remembered secret text replaced by `<redacted>`, the longest first.
-pub(crate) fn redacted(remembered: &[String], message: String) -> String {
-    let mut longest: Vec<&String> = remembered.iter().collect();
+pub(crate) fn redacted(remembered: Option<&[String]>, message: String) -> String {
+    if message.len() < 12 {
+        return message;
+    }
+    let Some(texts) = remembered else {
+        return "<redacted>".to_owned();
+    };
+    let mut longest: Vec<&String> = texts.iter().collect();
     longest.sort_by_key(|known| std::cmp::Reverse(known.len()));
     longest.into_iter().fold(message, |message, known| {
         message.replace(known.as_str(), "<redacted>")

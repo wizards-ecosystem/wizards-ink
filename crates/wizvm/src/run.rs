@@ -60,19 +60,18 @@ fn launch_main(
             .map_err(|refusal| format!("error[{}]: {}", refusal.code, refusal.message))?;
         let args = entry_args(main, launch);
         let result = vm.call_named_fn_with(main.function, args);
-        Ok((result, vm.matrix_refusal().is_some()))
+        let outcome = main_outcome(
+            result,
+            &program.world,
+            &program.locations,
+            &mut vm.driver,
+            main.function,
+            &vm.capability_state,
+        );
+        Ok((outcome, vm.matrix_refusal().is_some()))
     });
     match prepared {
-        Ok(Ok((result, exhausted))) => (
-            main_outcome(
-                result,
-                &program.world,
-                &program.locations,
-                driver,
-                main.function,
-            ),
-            exhausted,
-        ),
+        Ok(Ok(finished)) => finished,
         Ok(Err(refusal)) => (finished(driver, RunOutcome::failed(refusal)), false),
         Err(error) => {
             let outcome = match error {

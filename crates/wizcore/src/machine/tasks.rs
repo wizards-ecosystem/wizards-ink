@@ -1652,6 +1652,8 @@ impl Machine<'_> {
                 let fault = Rc::clone(fault);
                 held.push(first);
                 let failure = &fault.failure;
+                let shown =
+                    |text| Value::str(&crate::prim::redacted(self.remembered.as_deref(), text));
                 let value = match prim {
                     Prim::FaultKind => {
                         let kind = match failure.kind {
@@ -1671,13 +1673,13 @@ impl Machine<'_> {
                         };
                         Value::datum(data, ctor as u32, Vec::new())
                     }
-                    Prim::FaultMessage => Value::str(&match failure.kind {
+                    Prim::FaultMessage => shown(match failure.kind {
                         Kind::Limit { .. } | Kind::ComponentFuel(_) => render::headline(failure),
                         _ => failure.message.clone(),
                     }),
-                    Prim::FaultSummary => Value::str(&render::summary(failure)),
-                    Prim::FaultReport => Value::str(&render::failure(program, failure)),
-                    Prim::FaultSite => Value::str(render::site(program, failure.site)),
+                    Prim::FaultSummary => shown(render::summary(failure)),
+                    Prim::FaultReport => shown(render::failure(program, failure)),
+                    Prim::FaultSite => shown(render::site(program, failure.site).to_owned()),
                     Prim::FaultRestarts => Value::Int(i64::from(fault.restarts)),
                     Prim::FaultSuppressed => Value::List(
                         failure

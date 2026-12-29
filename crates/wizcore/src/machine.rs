@@ -627,7 +627,7 @@ struct Machine<'program> {
     consts: Vec<Forced>,
     stdout: Vec<u8>,
     stderr: String,
-    remembered: Vec<String>,
+    remembered: Option<Vec<String>>,
     directories: Vec<(u64, std::rc::Weak<u64>)>,
     revoked: Vec<bool>,
     process: process::State,
@@ -681,7 +681,7 @@ impl<'program> Machine<'program> {
             consts,
             stdout: Vec::new(),
             stderr: String::new(),
-            remembered: Vec::new(),
+            remembered: Some(Vec::new()),
             directories: Vec::new(),
             revoked: Vec::new(),
             process: process::State::default(),
@@ -815,7 +815,7 @@ impl<'program> Machine<'program> {
         self.fire(Rule::GSignal);
         Failure {
             kind,
-            message: crate::prim::redacted(&self.remembered, message),
+            message: crate::prim::redacted(self.remembered.as_deref(), message),
             site,
             left: site,
             stack: self.stack.clone(),
@@ -2700,12 +2700,15 @@ impl<'program> Machine<'program> {
         self.control = Control::Signal(signal);
     }
 
-    /// `[R-MAIN]` for a root value: `Err(e)` is code 1 with `Show(e)`, anything else code 0.
+    /// `[R-MAIN]` for a root value: `Err(e)` is code 1 with redacted `Show(e)`, anything else code 0.
     fn finish_value(&mut self, value: &Value) {
         self.fire(Rule::RMain);
         let error = match value {
             Value::Datum(datum) if datum.data == self.program.result && datum.ctor == 1 => {
-                Some(crate::value::display(self.program, &datum.fields[0]))
+                Some(crate::prim::redacted(
+                    self.remembered.as_deref(),
+                    crate::value::display(self.program, &datum.fields[0]),
+                ))
             }
             _ => None,
         };

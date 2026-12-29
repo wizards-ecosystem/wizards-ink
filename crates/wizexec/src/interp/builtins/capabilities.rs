@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use crate::authority::Enforcer;
@@ -27,15 +27,27 @@ pub struct CapabilityState {
     issued: BTreeMap<i64, String>,
     revoked: BTreeSet<i64>,
     released: Rc<RefCell<Vec<u64>>>,
-    texts: VecDeque<ZeroedBytes>,
+    texts: ProtectedText,
     runners: i64,
     children: BTreeMap<u64, (i64, Option<ChildIdentity>)>,
 }
 
 /// The shortest text a report redacts: `<redacted>` itself is ten bytes, so nothing shorter is told from its own mark.
 const MIN_REDACTED: usize = 12;
-/// ADR-0139 redacts a `Secret` value; text given to `wrap` or taken by `expose` is ordinary text, so remembering it is bounded and the oldest is forgotten first.
 const MAX_REMEMBERED: usize = 1024;
+const MAX_TEXT_BYTES: usize = 1 << 20;
+
+#[derive(Debug)]
+enum ProtectedText {
+    Exact(Vec<ZeroedBytes>),
+    All,
+}
+
+impl Default for ProtectedText {
+    fn default() -> Self {
+        Self::Exact(Vec::new())
+    }
+}
 
 impl CapabilityState {
     pub(crate) fn take_directories(&mut self) -> Vec<u64> {
@@ -43,25 +55,33 @@ impl CapabilityState {
     }
     /// Remembers text a secret was made from or turned into, so a failure report can leave it out.
     pub(super) fn remember_text(&mut self, text: &str) {
+        let ProtectedText::Exact(texts) = &mut self.texts else {
+            return;
+        };
         if text.len() < MIN_REDACTED
-            || self
-                .texts
+            || texts
                 .iter()
                 .any(|known| known.as_slice() == text.as_bytes())
         {
             return;
         }
-        if self.texts.len() == MAX_REMEMBERED {
-            self.texts.pop_front();
+        let used: usize = texts.iter().map(|known| known.as_slice().len()).sum();
+        if texts.len() == MAX_REMEMBERED || text.len() > MAX_TEXT_BYTES - used {
+            self.texts = ProtectedText::All;
+        } else {
+            texts.push(ZeroedBytes::new(text.as_bytes().to_vec()));
         }
-        self.texts
-            .push_back(ZeroedBytes::new(text.as_bytes().to_vec()));
     }
 
     /// `message` with every remembered secret text replaced by `<redacted>`, the longest first.
     pub fn redact(&self, message: String) -> String {
-        let mut known: Vec<&str> = self
-            .texts
+        if message.len() < MIN_REDACTED {
+            return message;
+        }
+        let ProtectedText::Exact(texts) = &self.texts else {
+            return "<redacted>".to_owned();
+        };
+        let mut known: Vec<&str> = texts
             .iter()
             .filter_map(|text| std::str::from_utf8(text.as_slice()).ok())
             .filter(|text| message.contains(text))

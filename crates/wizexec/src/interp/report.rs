@@ -50,12 +50,13 @@ pub fn main_outcome(
     units: &(impl Locate + ?Sized),
     driver: &mut dyn RuntimeDriver,
     main: FnId,
+    capabilities: &builtins::CapabilityState,
 ) -> RunOutcome {
     let outcome = match result {
         Ok(Value::Enum(payload)) if payload.id() == world.result.0 && payload.variant() == 1 => {
             let text = value::render_display(&payload[0], world);
             RunOutcome {
-                entry_error: Some(text),
+                entry_error: Some(capabilities.redact(text)),
                 ..RunOutcome::exited(1)
             }
         }
