@@ -32,6 +32,10 @@ identifiers in the maintainer's private store.
 
 ## Finish the launch
 
+The [language owner](../../GOVERNANCE.md#releases-and-publication) owns the release,
+preview checks, promotion, rollback and cleanup. There is no backup release owner.
+If the owner is unavailable, the release waits.
+
 Use one reviewed candidate source commit C. Retain agent evidence in a separate commit
 E. [Rehearsal instructions](../../evals/agents/README.md)
 
@@ -71,9 +75,15 @@ further routing change before making it.
    only the `main` branch and `v*` tags and requires the release owner to review deployments.
    Confirm that `release` accepts only `v*` tags and requires a reviewer for crates.io Trusted
    Publishing. Verify that administrator bypass is disabled wherever available.
-2. Set `WIZZY_AGENT_EVIDENCE_COMMIT` to the full SHA of E. Verify that E binds the tag
+2. Check the [Trusted Publishing](https://crates.io/docs/trusted-publishing/) settings of
+   every crate in the [workflow](../../.github/workflows/release.yml) before tagging.
+   Each must name `wizards-ecosystem/wizards-ink`, workflow `release.yml` and environment
+   `release`. A rehearsal builds the crates without exercising their publish permissions.
+   The tag publishes the GitHub Release before the crates, and an interrupted publication
+   can leave only some versions on crates.io.
+3. Set `WIZZY_AGENT_EVIDENCE_COMMIT` to the full SHA of E. Verify that E binds the tag
    to C, to the exact rehearsal archives and to the bootstrap of C.
-3. Push the signed tag at C. GitHub compares the complete rebuilt native and skill
+4. Push the signed tag at C. GitHub compares the complete rebuilt native and skill
    archive set with the rehearsal manifest before public attestation and publication.
    Review and approve `crates-io` in `release` after the GitHub Release is published.
    Once that job and the candidate preview pass, review and approve `approve-site`
