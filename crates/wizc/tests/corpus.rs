@@ -57,7 +57,7 @@ use wizc::ast::{
     StrPart, TypeRefKind, UnOp,
 };
 use wizc::check::Checked;
-use wizc::compiler_control::{CompilerProfile, CompilerRequest};
+use wizc::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
 use wizc::diagnostics::{Diagnostic, Severity};
 use wizc::interp;
 use wizc::level::Level;
@@ -383,16 +383,18 @@ fn header(source: &str) -> Header {
     header
 }
 
-fn label_of(path: &Path) -> String {
+fn relative_label(path: &Path, base: &Path) -> Option<String> {
     let path = path.to_string_lossy();
-    let root = repo().to_string_lossy();
+    let base = base.to_string_lossy();
     let path = Path::new(path.strip_prefix(r"\\?\").unwrap_or(&path));
-    let root = Path::new(root.strip_prefix(r"\\?\").unwrap_or(&root));
-    path.strip_prefix(root)
-        .unwrap_or(path)
-        .display()
-        .to_string()
-        .replace('\\', "/")
+    let base = Path::new(base.strip_prefix(r"\\?\").unwrap_or(&base));
+    path.strip_prefix(base)
+        .ok()
+        .map(|relative| relative.to_string_lossy().replace('\\', "/"))
+}
+
+fn label_of(path: &Path) -> String {
+    relative_label(path, repo()).unwrap_or_else(|| path.to_string_lossy().replace('\\', "/"))
 }
 
 fn program_case(path: &Path, mode: Option<Mode>, golden: Golden, mut args: Vec<String>) -> Case {
@@ -1368,9 +1370,15 @@ fn check_project(case: &Case, root: &Path, bless: bool, peaks: &GuestPeaks) -> O
     let (modules, entry) = match project::load_project(root) {
         Ok(loaded) => loaded,
         Err(error) => {
+            let mut stderr = format!("{error}\n");
+            if let CompilerError::Load(load) = &error
+                && !load.path.is_empty()
+            {
+                stderr = stderr.replace(&load.path, &load.path.replace('\\', "/"));
+            }
             let refused = Observed {
                 stdout: Vec::new(),
-                stderr: format!("{error}\n"),
+                stderr,
                 exit: 1,
                 counted: Counted::default(),
             };

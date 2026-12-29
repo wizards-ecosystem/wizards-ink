@@ -1110,7 +1110,10 @@ mod tests {
     // Every point a commit can fail at leaves each original's bytes under its own name and nothing else behind.
     #[test]
     fn a_commit_that_fails_after_a_file_is_installed_restores_every_file() {
-        let root = std::env::temp_dir().join(format!("wzi-commit-{}", std::process::id()));
+        let root = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("wzi-commit-{}", std::process::id()));
         let dirs = [root.join("src"), root.join("tests")];
         for dir in &dirs {
             std::fs::create_dir_all(dir).unwrap();

@@ -1457,10 +1457,10 @@ fn seed_tree(dir: &Path, base: &Path, host: &mut Host) {
     for entry in entries {
         let entry = entry.expect("directory entry");
         let path = entry.path();
-        let Ok(relative) = path.strip_prefix(base) else {
+        let Some(relative) = relative_label(&path, base) else {
             continue;
         };
-        let key = format!("/{}", relative.to_string_lossy().replace('\\', "/"));
+        let key = format!("/{relative}");
         let kind = entry.file_type().expect("an entry's kind");
         if kind.is_symlink() {
             let target = std::fs::read_link(&path).expect("a link's target");

@@ -112,6 +112,7 @@ windows-sys = { version = "0.61.2", features = [
 # that says which characters take two of them is not one to keep by hand.
 unicode-width = "0.2"
 cranelift = { version = "0.137.1", features = ["jit", "module", "native"] }
+cranelift-codegen = { version = "0.137.1", default-features = false, features = ["x86"] }
 wasmtime = { version = "50", default-features = false, features = ["component-model", "cranelift", "runtime"] }
 wit-component = "0.261"
 wit-parser = "0.261"

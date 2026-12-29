@@ -1,10 +1,10 @@
 use cranelift::codegen::ir::UserFuncName;
-use cranelift::codegen::isa;
 use cranelift::module::{DataDescription, DataId, Linkage, Module, default_libcall_names};
 use cranelift::object::{ObjectBuilder, ObjectModule};
 use cranelift::prelude::{
     AbiParam, FunctionBuilder, FunctionBuilderContext, InstBuilder, settings, types,
 };
+use cranelift_codegen::isa;
 
 use super::{Target, isa_flags};
 

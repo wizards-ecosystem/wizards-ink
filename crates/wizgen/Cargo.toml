@@ -19,6 +19,7 @@ workspace = true
 wizexec.workspace = true
 wizir.workspace = true
 cranelift = { workspace = true, features = ["object"] }
+cranelift-codegen.workspace = true
 
 [dev-dependencies]
 wizc = { path = "../wizc" }

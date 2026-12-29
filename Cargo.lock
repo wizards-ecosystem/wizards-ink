@@ -1751,6 +1751,7 @@ name = "wizgen"
 version = "0.3.0"
 dependencies = [
  "cranelift",
+ "cranelift-codegen",
  "wizc",
  "wizexec",
  "wizir",
