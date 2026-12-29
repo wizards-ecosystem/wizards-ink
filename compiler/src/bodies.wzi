@@ -3997,7 +3997,7 @@ fn name(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
     }
     let variants = bare_variants(c, word.text)
     if variants.len() > 1 {
-        ambiguous_variant(&c, word, variants)
+        error_word(&c, "ambiguous-variant", word, variant_advice(c, word, variants))
         return c.world.types.failed()
     }
     if declared.len() == 0 && !c.world.modules[c.module].imports.contains_key(word.text) {
@@ -4289,7 +4289,7 @@ fn enum_named(c: Checker, written: String) -> Int? {
 
 /// A bare name several enums in scope declare a variant by, each shown by the first name this
 /// module calls its enum.
-fn ambiguous_variant(c: inout Checker, word: view.Word, candidates: List<(Int, Int)>) {
+fn variant_advice(c: Checker, word: view.Word, candidates: List<(Int, Int)>) -> String {
     let types = c.world.modules[c.module].types
     var qualifiers = Set<String>()
     for (def, _) in candidates {
@@ -4305,8 +4305,7 @@ fn ambiguous_variant(c: inout Checker, word: view.Word, candidates: List<(Int, I
         .map(fn(qualifier) { "{qualifier}.{word.text}" })
         .join(" or ")
     let message = "`{word.text}` is declared by more than one enum"
-    let advice = if choices == "" { message } else { "{message}; write {choices}" }
-    error_word(&c, "ambiguous-variant", word, advice)
+    if choices == "" { message } else { "{message}; write {choices}" }
 }
 
 fn protected_variant(c: Checker, owner: String, written: String) -> (Int, Int)? {
@@ -5295,7 +5294,7 @@ fn call_at(
             }
             let variants = bare_variants(c, word.text)
             if variants.len() > 1 {
-                ambiguous_variant(&c, word, variants)
+                error_at(&c, "ambiguous-variant", node, variant_advice(c, word, variants))
                 ignored(&c, args)
                 return c.world.types.failed()
             }
@@ -8474,7 +8473,7 @@ fn name_pattern(
     if capital {
         let variants = bare_variants(c, written)
         if variants.len() > 1 {
-            ambiguous_variant(&c, word, variants)
+            error_word(&c, "ambiguous-variant", word, variant_advice(c, word, variants))
             return mark_names(&c, node)
         }
         match (named, arguments) {
