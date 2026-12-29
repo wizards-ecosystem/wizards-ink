@@ -258,11 +258,12 @@ fn optional_call(
     }
     let located = typed.is_place(l.s, l.typed, base)
     let borrowed = reads && located && lower.moves(&l, ty)
-    let linear = borrowed || !lower_places.copyable(&l, ty)
+    let linear = !lower_places.copyable(&l, ty)
+    let lend_receiver = borrowed || (reads && linear)
     let retained =
         reads && !located
             && (linear || (param.is_none() && lower_cleanup.needs_release(&l, ty)))
-    let seats_owner = (!linear || !reads) && lower_cleanup.needs_release(&l, inner)
+    let seats_owner = !lend_receiver && lower_cleanup.needs_release(&l, inner)
     let at = lower.span(l, node)
     let dst = lower.target(&l, want)
     let mark = l.b.mark()
@@ -283,7 +284,7 @@ fn optional_call(
             let seated = Register(index: window.index + param)
             let mode = if !reads {
                 lower.taken(&l, ty)
-            } else if linear {
+            } else if lend_receiver {
                 Borrowed
             } else {
                 Copied
@@ -291,7 +292,7 @@ fn optional_call(
             let path = wirm.path(&l.program, [ToPayload(0, 0)])
             let source = wirm.Operand(place: wirm.Place(root: Local(value), path), mode)
             let pc = l.b.load(seated, source, at)
-            if reads && linear {
+            if lend_receiver {
                 lower.lends(&l, pc, inner)
             } else {
                 lower.writes(&l, pc, inner)
@@ -665,7 +666,7 @@ fn callee_of(
     }
 }
 
-/// Each linear place a `read` parameter borrows, lent into its window register.
+/// Seats the loans and reports whether any window register holds a linear value.
 fn lend(
     l: inout Lowering,
     items: List<Item>,
@@ -673,12 +674,10 @@ fn lend(
     window: Register,
     at: wirm.Span,
 ) -> Bool {
-    var lent = false
+    var linear = false
     for item in items {
         match item.seat {
-            Lent | LentTemporary(_) => {
-                lent = true
-            }
+            Lent | LentTemporary(_) => {}
             _ => continue
         }
         let (place, _) =
@@ -687,9 +686,10 @@ fn lend(
         let pc = l.b.load(Register(index: window.index + item.param), source, at)
         if let Some(ty) = lower.type_of(l, item.node) {
             lower.lends(&l, pc, ty)
+            linear = linear || !lower_places.copyable(&l, ty)
         }
     }
-    lent
+    linear
 }
 
 /// The writebacks of a call's `inout` arguments in parameter order: each place copied or moved
