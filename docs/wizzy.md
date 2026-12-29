@@ -502,7 +502,7 @@ Started with the command in its header, it prints `listening on :8080` and the p
 | `wzi new <name>` | Make a project directory with `wzi.toml`, `src/`, `tests/` and agent instructions |
 | `wzi run [file] [-- args]` | Run `main`. `--allow <effect>` (such as `fs.read`, `fs`, `fs.read:/tmp`, `net.connect:host:443`) and `--deny-all` grant less than the program declares, and the launch is refused before `main` if that is not enough; a native binding `main` reaches runs under them only with `--allow native:<module>.<binding>`, and only such a binding's library is loaded; `--seed <n>` fixes `std.random` |
 | `wzi check [file]` | Parse, resolve and type-check; `--deny-warnings` fails on warnings, `--format json` gives data |
-| `wzi test [file]` | Run the test blocks; `--filter <text>`, `--json`, and `run`'s authority flags |
+| `wzi test [file]` | Run the test blocks; `--filter <text>`, `--json`, `--schedules N`, and `run`'s authority flags |
 | `wzi fmt [path]` | Rewrite files in place into the canonical style; `--check` prints the diff instead |
 | `wzi fix [file]` | Apply the compiler's machine fixes, above all `uses` clauses, to the root package; `--check` only reports; `--to <level>` migrates the root package to the next language level |
 | `wzi capabilities [file]` | Report the authority of running the program, calling its public API and running its tests |

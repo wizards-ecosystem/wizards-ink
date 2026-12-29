@@ -37,6 +37,30 @@ test result: ok. 1 passed; 0 failed
 - `--allow` and `--deny-all` work as on `wzi run`; a test that needs more than the grant
   stops the run before any test starts.
 
+## Sample concurrent schedules
+
+Run the two-task example under two simulated schedules:
+
+```sh
+wzi test examples/site/concurrency.wzi --schedules 2 --seed 17 --deny-all
+```
+
+```text
+running 1 test
+test a scope joins both tasks (FIFO seed 17) ... ok
+test a scope joins both tasks (PCT seed 17) ... ok
+test a scope joins both tasks (FIFO seed 18) ... ok
+test a scope joins both tasks (PCT seed 18) ... ok
+
+test result: ok. 4 passed; 0 failed
+```
+
+The command runs a FIFO baseline and a PCT schedule at each seed for every selected test. Every
+sample is replayed with its recorded decisions and effects. A failed test names its
+schedule seed. Pass that seed with `--schedules 1` to repeat the sample. Add
+`--simulation world.json` to supply files, network peers, time and other simulated host
+inputs. `--json` includes the strategy and numeric seed for each result.
+
 ## Coverage
 
 ```sh

@@ -298,6 +298,84 @@ fn a_test_block_cannot_do_what_it_was_not_allowed() {
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
 }
 
+#[test]
+fn simulated_schedules_replay_and_name_the_failing_seed() {
+    let root = project("schedules");
+    write_main(
+        &root,
+        "fn square(value: Int) -> Int { value * value }\nfn pair() -> List<Int> {\n    scope {\n        let first = spawn square(3)\n        let second = spawn square(4)\n        [first.join(), second.join()]\n    }\n}\nfn main() {}\ntest \"passes\" { assert pair() == [9, 16] }\ntest \"fails\" { assert pair() == [16, 9] }\n",
+    );
+    std::fs::write(root.join("world.json"), "{}").expect("simulation world");
+    let checked = wzi(
+        &root,
+        &[
+            "test",
+            "--deny-all",
+            "--filter",
+            "passes",
+            "--schedules",
+            "2",
+            "--seed",
+            "17",
+            "--simulation",
+            "world.json",
+            "--json",
+        ],
+    );
+    assert!(checked.status.success(), "{}", text(&checked));
+    let rows: serde_json::Value = serde_json::from_slice(&checked.stdout).expect("JSON results");
+    assert_eq!(rows.as_array().expect("rows").len(), 4);
+    assert_eq!(rows[1]["schedule"], "PCT");
+    assert_eq!(rows[1]["seed"], 17);
+    assert_eq!(rows[3]["seed"], 18);
+    assert!(
+        rows.as_array()
+            .expect("rows")
+            .iter()
+            .all(|row| row["passed"] == true)
+    );
+
+    let failed = wzi(
+        &root,
+        &[
+            "test",
+            "--deny-all",
+            "--filter",
+            "fails",
+            "--schedules",
+            "2",
+            "--seed",
+            "17",
+            "--json",
+        ],
+    );
+    assert_eq!(failed.status.code(), Some(1), "{}", text(&failed));
+    let failures: serde_json::Value =
+        serde_json::from_slice(&failed.stdout).expect("JSON failures");
+    assert_eq!(failures[3]["seed"], 18);
+    assert_eq!(failures[3]["passed"], false);
+
+    let replayed = wzi(
+        &root,
+        &[
+            "test",
+            "--deny-all",
+            "--filter",
+            "fails",
+            "--schedules",
+            "1",
+            "--seed",
+            "18",
+            "--json",
+        ],
+    );
+    assert_eq!(replayed.status.code(), Some(1), "{}", text(&replayed));
+    let repeated: serde_json::Value =
+        serde_json::from_slice(&replayed.stdout).expect("JSON replay");
+    assert_eq!(repeated[1]["report"], failures[3]["report"]);
+    let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
+}
+
 fn repl(args: &[&str], input: &str) -> std::process::Output {
     use std::io::Write;
     use std::process::Stdio;

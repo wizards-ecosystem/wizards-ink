@@ -1,12 +1,16 @@
 //! A test command's settings, its run and what it prints.
 
+use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use wizexec::authority::Launch;
+use wizexec::authority::audit::audited;
 use wizexec::authority::{Allowance, AuditLog};
 use wizexec::execution::ExecutionProfile;
+use wizexec::runtime::{RuntimeDriver, ScheduleStrategy, SimulationDriver};
 use wizvm::matrix::MatrixOptions;
-use wizvm::testing::TestOutcome;
+use wizvm::testing::{TestOutcome, TestRun};
 
 use crate::console::{WriteFailure, out, outln};
 use crate::fault_matrix::{
@@ -25,8 +29,8 @@ pub struct ObservationArgs {
     /// Run fresh simulated single-fault cases and independently replay them
     #[arg(long, conflicts_with = "audit")]
     fault_matrix: bool,
-    /// Initial simulation world JSON for the fault matrix
-    #[arg(long, requires = "fault_matrix")]
+    /// Initial simulation world JSON for schedule samples or the fault matrix
+    #[arg(long)]
     simulation: Option<PathBuf>,
     /// Instruction quota for each ordinary and shielded-cleanup matrix phase
     #[arg(long, requires = "fault_matrix")]
@@ -53,9 +57,12 @@ pub struct ObservationArgs {
 
 #[derive(Debug, clap::Args)]
 pub struct TestOptions {
-    /// Seed every `std.random` draw
+    /// Seed `std.random` and select the first sampled schedule
     #[arg(long)]
     seed: Option<u64>,
+    /// Run each test under this many simulated PCT schedules and replay each run
+    #[arg(long, conflicts_with_all = ["coverage", "fault_matrix"])]
+    schedules: Option<NonZeroU32>,
     #[command(flatten)]
     execution: ExecutionArgs,
     /// Shrink what the tests may do, exactly as for `run`: a test that
@@ -93,6 +100,97 @@ pub struct Prepared<'args> {
     seed: u64,
 }
 
+struct ScheduledResult {
+    test: TestRun,
+    seed: u64,
+    strategy: &'static str,
+}
+
+struct ScheduleOutput {
+    json: bool,
+    nocapture: bool,
+    passed: usize,
+    failed: usize,
+}
+
+impl ScheduleOutput {
+    fn new(json: bool, nocapture: bool) -> Result<Self, WriteFailure> {
+        if json {
+            out!("[")?;
+        }
+        Ok(Self {
+            json,
+            nocapture,
+            passed: 0,
+            failed: 0,
+        })
+    }
+
+    fn result(&mut self, result: ScheduledResult) -> Result<(), WriteFailure> {
+        let test = result.test;
+        let passed = test.failure.is_none();
+        if self.json {
+            let row = serde_json::json!({
+                "test": test.name,
+                "schedule": result.strategy,
+                "seed": result.seed,
+                "passed": passed,
+                "output": test.output,
+                "report": test.failure,
+                "failure_detail": test.failure_detail.as_ref().map(wizexec::interp::Panic::to_json),
+            });
+            let separator = if self.passed + self.failed == 0 {
+                "\n"
+            } else {
+                ",\n"
+            };
+            out!(
+                "{separator}  {}",
+                serde_json::to_string(&row).expect("result serializes")
+            )?;
+        } else {
+            let name = format!("{} ({} seed {})", test.name, result.strategy, result.seed);
+            outln!("test {name} ... {}", if passed { "ok" } else { "FAILED" })?;
+            if let Some(failure) = &test.failure {
+                outln!("\n---- {name} ----")?;
+                print_indented(&test.output)?;
+                print_indented(failure)?;
+            } else if self.nocapture && !test.output.is_empty() {
+                outln!("\n---- {name} ----")?;
+                print_indented(&test.output)?;
+            }
+        }
+        if passed {
+            self.passed += 1;
+        } else {
+            self.failed += 1;
+        }
+        Ok(())
+    }
+
+    fn finish(&self, filtered_out: Option<usize>) -> Result<bool, WriteFailure> {
+        if self.json {
+            outln!(
+                "{}]",
+                if self.passed + self.failed == 0 {
+                    ""
+                } else {
+                    "\n"
+                }
+            )?;
+        } else {
+            outln!(
+                "\ntest result: {}. {} passed; {} failed{}",
+                if self.failed == 0 { "ok" } else { "FAILED" },
+                self.passed,
+                self.failed,
+                filtered_out.map_or(String::new(), |count| format!("; {count} filtered out")),
+            )?;
+        }
+        Ok(self.failed == 0)
+    }
+}
+
 impl Prepared<'_> {
     /// Admits the selected tests, runs them, and prints and records what they did.
     pub fn run<E: From<Failure>>(
@@ -109,7 +207,16 @@ impl Prepared<'_> {
         let mut log = report.as_ref().map(|_| {
             AuditLog::new(launch.allowance().mode(), units).acknowledging(launched.acknowledged)
         });
-        let passed = if self.observation.observing() {
+        let passed = if let Some(schedules) = options.schedules {
+            options.execute_schedules(
+                &launch,
+                &self.world,
+                self.seed,
+                schedules,
+                self.profile,
+                log.as_mut(),
+            )
+        } else if self.observation.observing() {
             let matrix = self
                 .observation
                 .fault_matrix
@@ -142,13 +249,30 @@ impl TestOptions {
         observation: &'args ObservationArgs,
         simulation_sha256: Option<&str>,
     ) -> Result<Prepared<'args>, Failure> {
+        if observation.simulation.is_some() && !observation.fault_matrix && self.schedules.is_none()
+        {
+            return Err(Failure::Message {
+                code: "simulation-configuration",
+                message: "--simulation requires --fault-matrix or --schedules".to_string(),
+            });
+        }
+        let seed = self.seed.unwrap_or_else(wizexec::runtime::fresh_seed);
+        if self
+            .schedules
+            .is_some_and(|count| seed.checked_add(u64::from(count.get() - 1)).is_none())
+        {
+            return Err(Failure::Message {
+                code: "schedule-configuration",
+                message: "schedule seeds exceed the 64-bit range".to_string(),
+            });
+        }
         Ok(Prepared {
             options: self,
             observation,
             matrix: matrix_options(observation)?,
             world: simulation_world(observation, simulation_sha256)?,
             profile: self.execution.profile()?,
-            seed: self.seed.unwrap_or_else(wizexec::runtime::fresh_seed),
+            seed,
         })
     }
 
@@ -222,6 +346,123 @@ impl TestOptions {
             .map_err(|error| execution_preparation(error.to_string()))?;
         self.report(launch, &outcome, None, seed, profile)
     }
+
+    fn execute_schedules(
+        &self,
+        launch: &wizvm::testing::AdmittedTests<'_>,
+        world: &SimulationWorld,
+        seed: u64,
+        count: NonZeroU32,
+        profile: ExecutionProfile,
+        mut audit: Option<&mut AuditLog>,
+    ) -> Result<bool, Failure> {
+        let program = launch.selection().program();
+        let mut output = ScheduleOutput::new(self.json, self.nocapture)?;
+        for &index in launch.selection().indices() {
+            let name = &program.body(program.tests[index]).name;
+            let test_launch = Launch::derive_test(program, index, launch.allowance());
+            if let Some(log) = audit.as_deref_mut() {
+                log.block(name);
+                log.minted(&test_launch, program.body(program.tests[index]).module);
+            }
+            for offset in 0..count.get() {
+                let schedule_seed = seed + u64::from(offset);
+                let mut fifo = world.driver(schedule_seed, profile);
+                fifo.strategy = ScheduleStrategy::Fifo;
+                let baseline = simulated_test(
+                    program,
+                    index,
+                    &test_launch,
+                    &mut fifo,
+                    profile,
+                    audit.as_deref_mut(),
+                )?;
+                let steps = fifo.decisions().len().saturating_sub(1) as u64;
+                output.result(ScheduledResult {
+                    test: baseline,
+                    seed: schedule_seed,
+                    strategy: "FIFO",
+                })?;
+                let mut driver = world.driver(schedule_seed, profile);
+                driver.strategy = ScheduleStrategy::Pct {
+                    seed: schedule_seed,
+                    depth: 3,
+                    steps,
+                };
+                let mut run = simulated_test(
+                    program,
+                    index,
+                    &test_launch,
+                    &mut driver,
+                    profile,
+                    audit.as_deref_mut(),
+                )?;
+                let mut replay = world.replay(driver.recording());
+                let repeated = simulated_test(
+                    program,
+                    index,
+                    &test_launch,
+                    &mut replay,
+                    profile,
+                    audit.as_deref_mut(),
+                )?;
+                if replay.divergence().is_some()
+                    || repeated != run
+                    || replay.stderr != driver.stderr
+                {
+                    run.failure = Some(format!(
+                        "schedule replay diverged: {}",
+                        replay
+                            .divergence()
+                            .unwrap_or("observed test result changed")
+                    ));
+                    run.failure_detail = None;
+                }
+                output.result(ScheduledResult {
+                    test: run,
+                    seed: schedule_seed,
+                    strategy: "PCT",
+                })?;
+            }
+        }
+        let filtered_out = self
+            .filter
+            .as_ref()
+            .map(|_| launch.selection().total() - launch.selection().indices().len());
+        Ok(output.finish(filtered_out)?)
+    }
+}
+
+fn simulated_test(
+    program: &wizir::code::Program,
+    index: usize,
+    launch: &Launch,
+    driver: &mut SimulationDriver,
+    profile: ExecutionProfile,
+    audit: Option<&mut AuditLog>,
+) -> Result<TestRun, Failure> {
+    let failure = audited(driver, audit, |driver| {
+        let mut vm = wizvm::Vm::start(program, driver, profile)?;
+        Ok::<_, wizexec::interp::ExecutionError>(
+            vm.call_test_launched(index, launch)
+                .err()
+                .map(|failure| *failure),
+        )
+    })
+    .map_err(|error| execution_preparation(error.to_string()))?;
+    driver
+        .finish()
+        .map_err(|error| execution_preparation(error.to_string()))?;
+    let name = program.body(program.tests[index]).name.clone();
+    let rendered = failure
+        .as_ref()
+        .map(|failure| wizexec::interp::report::render_with(failure, &program.locations));
+    Ok(TestRun {
+        name,
+        output: driver.stdout_text(),
+        failure: rendered,
+        failure_detail: failure,
+    })
 }
 
 fn matrix_options(observation: &ObservationArgs) -> Result<MatrixOptions, Failure> {
