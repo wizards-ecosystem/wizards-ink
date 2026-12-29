@@ -269,6 +269,8 @@ decision instead.
 | [0256](0256-test-samples-simulated-schedules.md) | `wzi test --schedules N` samples PCT schedules in a simulated world, replays each run and reports its seed |
 | [0257](0257-project-references-use-resolved-occurrences.md) | Find references uses resolved project occurrences and follows imported symbol bindings |
 | [0258](0258-a-program-graph-hash-binds-declarations-and-resolved-targets.md) | A whole-program graph key covers formatted modules, declarations and resolved function targets separately from the declaration hash |
+| [0259](0259-a-private-name-grant-admits-its-resolved-addresses.md) | A private name grant admits loopback and private addresses resolved for the granted name and port |
+| [0260](0260-direct-host-observations-replay-at-their-effect-index.md) | File existence, terminal status and clock readings replay as typed observations |
 
 ## Researched and not taken
 
