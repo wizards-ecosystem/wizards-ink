@@ -22,7 +22,8 @@ and system-allocation totals and the peak are evidence from the untimed run.
 
 Each workload takes its size as an optional argument and runs the full workload without one. The
 corpus runs each once at the small size its `// args:` line names, on the VM, as native code and as
-a linked executable, against the `.stdout` beside it.
+a linked executable, against the `.stdout` beside it. The memory and linked suites run without
+arguments and check the full result against `.full.stdout`, the checksum from the Go reference.
 
 `python3 benchmarks/run.py memory --time --go <go>` runs them ([benchmarks/README.md](../README.md)):
 it counts each workload on native code, then, on a quiet host, builds the Go reference and times both,

@@ -231,6 +231,7 @@ def memory(args: argparse.Namespace) -> list[dict]:
             continue
         source = HERE / "memory" / f"{case}.wzi"
         row = {"name": f"memory/{case}", **counted([str(source)], native=True)}
+        golden(row, source.with_suffix(".full.stdout"))
         if args.timing:
             memory_bench = TARGET / "examples" / f"memory_bench{EXE}"
             wizzy = [json.loads(capture([str(memory_bench), str(source)])) for _ in range(args.samples)]
@@ -348,7 +349,7 @@ def linked(args: argparse.Namespace) -> list[dict]:
             for source in sorted((HERE / directory).rglob("*.wzi")):
                 if args.only and source.stem not in args.only:
                     continue
-                expected_path = source.with_suffix(".stdout")
+                expected_path = source.with_suffix(".full.stdout" if directory == "memory" else ".stdout")
                 if not expected_path.is_file():
                     raise BenchError(f"missing expected output: {expected_path}")
                 expected = expected_path.read_bytes()
