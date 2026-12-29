@@ -973,24 +973,20 @@ const EACH: &str = "interface Each {\n fn each(value: Self, f: fn(Int))\n}\n\
 
 /// `total` borrows the cell its closure replaces, calls the requirement, and reads the borrow.
 fn borrow_across_a_requirement(program: &mut Program) {
-    let captures = program.captures.clone();
     let total = body_named(program, "total");
-    let cell = total.code.iter().find_map(|op| match *op {
-        Op::Closure(_, _, at) => captures[at as usize]
-            .iter()
-            .find_map(|source| match source {
-                CaptureSrc::Shared(root) => Some(*root),
-                _ => None,
-            }),
-        _ => None,
-    });
+    let cell = total
+        .cells
+        .iter()
+        .copied()
+        .find(|&reg| reg >= total.param_count())
+        .expect("the local list captured by the callback");
     let bound = |op: &Op| matches!(op, Op::Call(_, Callee::Bound(..), ..));
     let at = total.code.iter().position(bound).expect("a bound call");
     let (borrowed, same) = (fresh(total), fresh(total));
     let (before, after) = (total.unwind[at], total.unwind[at + 1]);
     let read = Op::Assign(same, Operand::local(borrowed, Mode::Copy));
     insert(program, ("total", at + 1), read, after, None);
-    let cell = Operand::new(cell.expect("a shared cell"), Mode::Borrow);
+    let cell = Operand::local(cell, Mode::Borrow);
     insert(program, ("total", at), Op::Load(borrowed, cell), before, None);
 }
 
