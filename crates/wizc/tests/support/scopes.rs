@@ -116,7 +116,7 @@ impl<C: Choices> Writer<'_, C> {
                 22 | 23 if tasks.is_some() => {
                     let kept = self.rng.below(2) == 1;
                     let taken = if self.rng.below(3) == 1 {
-                        format!("let taken{at} = {}\n", self.made(at, depth))
+                        format!("let taken{at} = {}\n", self.made(at, depth, true))
                     } else {
                         String::new()
                     };
@@ -136,11 +136,11 @@ impl<C: Choices> Writer<'_, C> {
                 26 => self.taking(at, depth),
                 27 if tasks.is_some() => {
                     let body = self.statements(depth + 1, None);
-                    let made = self.made(at, depth);
+                    let made = self.made(at, depth, true);
                     format!("let _ = spawn {{\n{body}{made}\n}}")
                 }
                 27 | 28 => {
-                    let made = self.made(at, depth);
+                    let made = self.made(at, depth, false);
                     format!(
                         "match Some({made}) {{\nSome(held{at}) => print(\"arm {at}\")\nNone => ()\n}}"
                     )
@@ -163,7 +163,7 @@ impl<C: Choices> Writer<'_, C> {
     /// A call of a function that takes a resource and leaves at its end, by a `return`, or by one out of a scope.
     fn taking(&mut self, at: usize, depth: usize) -> String {
         let before = self.listeners.len();
-        let made = self.made(at, depth);
+        let made = self.made(at, depth, false);
         let inside = self.listeners.len();
         let exit = self.rng.below(3);
         let mut scoped = Vec::new();
@@ -220,7 +220,7 @@ impl<C: Choices> Writer<'_, C> {
     /// channel that is kept until then or replaced.
     fn resource(&mut self, at: usize, depth: usize) -> String {
         let form = self.rng.below(5);
-        let made = self.made(at, depth);
+        let made = self.made(at, depth, matches!(form, 3 | 4));
         let queue = format!(
             "c{at}: Channel<R{}x{at}> = channel(1)\nc{at}.send({made})",
             self.index
@@ -234,25 +234,52 @@ impl<C: Choices> Writer<'_, C> {
     }
 
     /// The construction of a new resource whose `close` runs a block.
-    fn made(&mut self, at: usize, depth: usize) -> String {
+    fn made(&mut self, at: usize, depth: usize, transfer: bool) -> String {
         let before = self.listeners.len();
-        let mut body = self.block(depth + 1, None);
+        let mut body = if transfer {
+            match self.rng.below(4) {
+                0 => format!("time.sleep_ms({})\n", self.delay()),
+                1 => format!(
+                    "tick({}, {})\n",
+                    1 + self.rng.below(12),
+                    1 + self.rng.below(3)
+                ),
+                2 => format!("scope {{\ntime.sleep_ms({})\n}}\n", self.delay()),
+                _ => format!("time.sleep_ms({})\nboom(\"close {at}\")\n", self.delay()),
+            }
+        } else {
+            self.block(depth + 1, None)
+        };
         if self.rng.below(2) == 1 {
             body = format!("time.sleep_ms({})\n{body}", self.delay());
         }
         let name = format!("R{}x{at}", self.index);
-        let held = &self.listeners[before..];
+        let held = if transfer {
+            &[][..]
+        } else {
+            &self.listeners[before..]
+        };
         let fields = each(held, |listener| format!("idle{listener}: net.Listener\n"));
         let parts = each(held, |listener| format!(", idle{listener}: idle{listener}"));
         let effects = effects(!held.is_empty());
+        let channels = if transfer {
+            ""
+        } else {
+            "g0: Channel<Int>\ng1: Channel<Int>\n"
+        };
+        let bindings = if transfer {
+            String::new()
+        } else {
+            format!("g0: g0, g1: g1{parts}")
+        };
         let item = format!(
-            "resource {name} {{\ng0: Channel<Int>\ng1: Channel<Int>\n{fields}}}\n\n\
+            "resource {name} {{\n{channels}{fields}}}\n\n\
              fn close(closing: {name}) uses {effects} {{\n\
-             match closing {{\n{name}(g0: g0, g1: g1{parts}) => {{\n{body}\
+             match closing {{\n{name}({bindings}) => {{\n{body}\
              print(\"closed {at} at {{time.monotonic_ms()}}\")\n}}\n}}\n}}\n\n"
         );
         self.items.push_str(&item);
-        format!("{name}(g0: g0, g1: g1{parts})")
+        format!("{name}({bindings})")
     }
 }
 
