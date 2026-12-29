@@ -541,7 +541,9 @@ impl Lowerer<'_, '_, '_> {
         match self.kind(node)? {
             N::LetStmt => {
                 inputs.add(Role::Pat, self.pat_child(node)?)?;
-                inputs.add_present(Role::Type, self.type_child(node)?)?;
+                if self.has(node, T::Colon)? {
+                    inputs.add_present(Role::Type, self.type_child(node)?)?;
+                }
                 inputs.add(Role::Expr, self.expr_after(node, T::Eq)?)?;
             }
             N::RejectedFunction => {

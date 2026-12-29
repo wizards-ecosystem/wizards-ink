@@ -171,8 +171,8 @@ fn holds_error(s: Syntax, parent: NodeId, node: NodeId) -> Bool {
             RejectedStringHole |
             MapEntry |
             MatchGuard |
-            LetCondition |
-            Param => true
+            LetCondition => true
+        Param => view.constant_value(s, parent) == Some(node)
         LetStmt | ConstItem => view.value_after(s, parent, Eq) == Some(node)
         MatchArm => view.value_after(s, parent, FatArrow) == Some(node)
         ForStmt => view.value_after(s, parent, In) == Some(node)
