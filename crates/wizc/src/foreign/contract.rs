@@ -54,7 +54,25 @@ pub fn validate(def: &ForeignDef, module: &Module) -> Vec<Finding> {
     }
     spliced(def, module, &mut found);
     receivers(def, module, &mut found);
+    for member in &def.members {
+        reject_transfer_params(member, module, &mut found);
+    }
     found
+}
+
+fn reject_transfer_params(member: &ForeignMember, module: &Module, found: &mut Vec<Finding>) {
+    for param in &member.params {
+        if param.transfer {
+            found.push(Finding::new(
+                "foreign-transfer-callback",
+                module.pat(param.pat).span,
+                "`transfer fn` proves a Wizzy task crossing; foreign callbacks use their declared boundary contract".to_string(),
+            ));
+        }
+    }
+    for method in &member.methods {
+        reject_transfer_params(method, module, found);
+    }
 }
 
 /// A parameter spelled like the receiver its wrapper takes before it: a call may label both, so they cannot share a name ([ADR-0229]).

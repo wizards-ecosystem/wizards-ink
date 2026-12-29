@@ -481,9 +481,11 @@ The [prelude inventory](spec/prelude-inventory.md) lists every signature of the 
 the modules the compiler provides, with its effect. `std.crypto`, `std.date`, `std.http`,
 `std.json`, `std.math` and `std.unicode` are written in Wizzy and are not in it.
 
-`http.serve(listener, handler)` answers each connection on its own task and runs the handler
-under `supervise`, so a handler that panics answers 500 on its own connection and the service
-keeps serving. This service narrows its root into a listener and a secrets source:
+`http.serve(caps, listener, handler)` delegates the root to each connection task. The
+handler may read files or call another service, and its effects enter the caller's row.
+The two-argument form accepts an authority-free handler. Both forms run the handler under
+`supervise`, so a panic answers 500 on its own connection and the service keeps serving.
+This service narrows its root into a listener and a secrets source:
 
 [examples/v0.3/http_service.wzi](../examples/v0.3/http_service.wzi)
 
@@ -491,6 +493,7 @@ Started with the command in its header, it prints `listening on :8080` and the p
 `GET /greet?name=Ada%20L` answers 200 with `content-type: application/json` and the body
 `{"name":"Ada L","message":"Hello, Ada L!"}`, `/health` answers `up`, an unknown path 404, and
 `/preview` 401 unless the request's `x-preview-token` header carries the printed token.
+`/readme` reads `README.md`, and `/upstream` calls this service's `/health` route over HTTP.
 
 ## The command line
 

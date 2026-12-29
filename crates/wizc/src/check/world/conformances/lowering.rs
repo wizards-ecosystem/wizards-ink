@@ -907,6 +907,15 @@ impl World {
         for param in &written.params {
             meter.work(1)?;
             let ty = self.lower_parameter_type(meter, scope, param.ty, param.inout, output)?;
+            if param.transfer && !matches!(ty, Ty::Fn(..)) {
+                report_error(
+                    meter,
+                    output.diagnostics,
+                    "transfer-needs-fn",
+                    scope.module.pat(param.pat).span,
+                    format_args!("`transfer` is a contract for a function parameter"),
+                )?;
+            }
             if let Some(default) = param.default {
                 report_error(
                     meter,

@@ -152,7 +152,28 @@ pub fn checked(s: Syntax, node: NodeId, names: world.Names) -> (List<Diagnostic>
     }
     let spliced = spliced(&c, def)
     receivers(&c, def)
+    for member in def.members {
+        reject_transfer_params(&c, member)
+    }
     (c.found, spliced)
+}
+
+fn reject_transfer_params(c: inout Contract, member: Member) {
+    for param in params(c.s, member.node) {
+        if view.transfers(c.s, param) {
+            let pattern = view.patterns(c.s, param).get(0) ?? param
+            push(
+                &c,
+                "foreign-transfer-callback",
+                view.start(c.s, pattern),
+                view.end(c.s, pattern),
+                "`transfer fn` proves a Wizzy task crossing; foreign callbacks use their declared boundary contract",
+            )
+        }
+    }
+    for method in member.methods {
+        reject_transfer_params(&c, method)
+    }
 }
 
 /// A parameter spelled like the receiver its wrapper takes before it: a call may label both, so

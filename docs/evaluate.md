@@ -28,12 +28,13 @@ authority with what you allow, before any of the program runs.
 ## 1. A backend service
 
 [http_service.wzi](../examples/v0.3/http_service.wzi) answers HTTP requests. Each request runs
-under `supervise`, so a handler that fails ends its own request and not the service. Start it with
-the three kinds of authority it uses:
+under `supervise`, so a handler that fails ends its own request and not the service. The
+handler reads `README.md` and calls its own `/health` route over a second connection. Start it
+with the five kinds of authority it uses:
 
 ```sh
-wzi run examples/v0.3/http_service.wzi --allow io --allow secrets \
-  --allow net.listen:127.0.0.1:8080
+wzi run examples/v0.3/http_service.wzi --allow fs.read:. --allow io --allow secrets \
+  --allow net.listen:127.0.0.1:8080 --allow net.connect:127.0.0.1:8080
 ```
 
 ```text
@@ -55,7 +56,7 @@ preview preview
 Stop it with Ctrl-C. Now leave out the grant for the port:
 
 ```text
-$ wzi run examples/v0.3/http_service.wzi --allow io --allow secrets
+$ wzi run examples/v0.3/http_service.wzi --allow fs.read:. --allow io --allow secrets --allow net.connect:127.0.0.1:8080
 error: this program uses net.listen, which you did not allow
   = help: add --allow net.listen, or drop the flags for an open launch
 ```

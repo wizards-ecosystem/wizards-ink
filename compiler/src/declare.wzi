@@ -1279,7 +1279,7 @@ fn lower_param(
             "`transfer` is a contract for a function parameter",
         )
     }
-    if transfer && default.is_some() {
+    if transfer && default.is_some() && !requirement {
         complain(
             &d,
             "transfer-default",

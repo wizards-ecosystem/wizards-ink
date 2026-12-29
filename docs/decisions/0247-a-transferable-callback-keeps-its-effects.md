@@ -70,8 +70,9 @@ authority-free `serve` remains available.
 - **Concurrency:** each connection retains its own task and supervised handler.
 - **Tooling:** parsing, formatting, hover, interface diff and diagnostics preserve
   or display the parameter contract; first-class erasure is an error.
-- **Native and component boundaries:** native and component callbacks do not gain
-  the contract implicitly. The VM and native worker paths enforce the same call.
+- **Native and component boundaries:** foreign callback declarations reject this
+  task contract; their binding clauses govern that boundary. The VM and native
+  worker paths enforce the same call.
 - **Self-hosting:** the Wizzy compiler parses and checks the same contract as stage 0.
 
 ## Migration status
