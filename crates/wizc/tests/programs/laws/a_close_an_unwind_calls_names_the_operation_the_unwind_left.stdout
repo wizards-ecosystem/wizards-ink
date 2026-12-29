@@ -44,6 +44,6 @@ panic: a cancelled loop
 panic: a task that never started
   --> a_close_an_unwind_calls_names_the_operation_the_unwind_left.wzi:12:5
   in fail at a_close_an_unwind_calls_names_the_operation_the_unwind_left.wzi:19:17
-  in close at a_close_an_unwind_calls_names_the_operation_the_unwind_left.wzi:111:26
+  in close at a_close_an_unwind_calls_names_the_operation_the_unwind_left.wzi:111:20
   in main at a_close_an_unwind_calls_names_the_operation_the_unwind_left.wzi:84:1
 
