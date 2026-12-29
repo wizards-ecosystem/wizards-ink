@@ -114,7 +114,8 @@
     "check": "tsc --noEmit",
     "build": "esbuild src/extension.ts --bundle --platform=node --format=cjs --external:vscode --outfile=dist/extension.js --minify",
     "vscode:prepublish": "pnpm run build",
-    "package": "vsce package --no-dependencies --skip-license --out wizzy.vsix"
+    "package": "vsce package --no-dependencies --skip-license --out wizzy.vsix",
+    "install-extension": "pnpm install --frozen-lockfile && pnpm run package && code --install-extension wizzy.vsix"
   },
   "dependencies": {
     "vscode-languageclient": "12.0.0"

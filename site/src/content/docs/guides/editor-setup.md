@@ -12,16 +12,14 @@ live diagnostics, hover, completion, go-to-definition, find references, formatti
 ## Install in Visual Studio Code
 
 Use VS Code 1.145 or later, Node.js 22.20 or later, and pnpm 11.25.0.
-Build and install from the repository root.
+With `code` on your `PATH`, run this command from the repository root.
 
 ```sh
-cd editors/vscode
-pnpm install --frozen-lockfile
-pnpm package
-code --install-extension wizzy.vsix
+pnpm --dir editors/vscode run install-extension
 ```
 
-Packaging prints `DONE  Packaged: wizzy.vsix`. Reload VS Code and open a `.wzi` file
+The command installs the locked dependencies, builds `wizzy.vsix` and installs it in VS Code.
+Reload VS Code and open a `.wzi` file
 in a trusted workspace. The status bar names the language **Wizzy**. The language
 status menu shows whether the server is running.
 

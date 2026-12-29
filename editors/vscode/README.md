@@ -8,15 +8,15 @@ fixes. Set an untitled buffer's language mode to **Wizzy** to try a standalone p
 
 Build and install `wzi` from the same checkout, as shown in the
 [installation guide](../../site/src/content/docs/learn/installation.md). Use VS Code 1.145
-or later, Node.js 22.20 or later, and pnpm 11.25.0. Build and install from `editors/vscode/`.
+or later, Node.js 22.20 or later, and pnpm 11.25.0.
+With `code` on your `PATH`, run this command from the repository root.
 
 ```sh
-pnpm install --frozen-lockfile
-pnpm package
-code --install-extension wizzy.vsix
+pnpm --dir editors/vscode run install-extension
 ```
 
-Packaging prints `DONE  Packaged: wizzy.vsix`. Reload VS Code and open a `.wzi` file.
+The command installs the locked dependencies, builds `wizzy.vsix` and installs it in VS Code.
+Reload VS Code and open a `.wzi` file.
 The language status menu shows the name and version reported by the running server.
 If its release differs from the extension’s, check `wizzy.server.path`.
 
