@@ -90,6 +90,10 @@ impl Names<'_> {
                         NameClass::Snake
                     };
                     self.check(&member.name, class, "foreign member")?;
+                    for method in &member.methods {
+                        self.budget.work(1)?;
+                        self.check(&method.name, NameClass::Snake, "foreign member")?;
+                    }
                 }
                 Ok(())
             }

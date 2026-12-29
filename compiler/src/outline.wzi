@@ -154,31 +154,14 @@ fn imports_json(imports: List<Import>) -> Bool {
     )
 }
 
-/// A generated item named and registered as a written one of its kind is.
 fn generated_item(o: inout Outliner, built: generated.Item) {
     let name = Word(text: built.name, start: built.start, end: built.end)
     let index = o.items.kinds.len()
     let kind = match built.form {
-        generated.Form.Structure(fields, linear) => {
-            check(&o, name, UpperCamel, "type")
-            for (field, _) in fields {
-                check(
-                    &o,
-                    Word(text: field, start: built.start, end: built.end),
-                    Snake,
-                    "field",
-                )
-            }
+        generated.Form.Structure(fields: _, linear) =>
             if linear { ResourceDecl } else { StructDecl }
-        }
-        generated.Form.Value(_) => {
-            check(&o, name, Snake, "module value")
-            ValueDecl
-        }
-        generated.Form.Function(params: _, result: _, row: _) => {
-            check(&o, name, Snake, "function")
-            FnDecl
-        }
+        generated.Form.Value(_) => ValueDecl
+        generated.Form.Function(params: _, result: _, row: _) => FnDecl
     }
     o.items.kinds.push(kind)
     o.items.names.push(built.name)
