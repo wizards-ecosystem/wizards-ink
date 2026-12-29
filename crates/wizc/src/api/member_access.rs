@@ -662,20 +662,7 @@ impl ProgramView<'_> {
         {
             return Ok(Some(best));
         }
-        if let Some(exact) = widest_expr_ending_at(meter, module, access.receiver_end)? {
-            return Ok(Some(exact));
-        }
-        if let Some(expr) = projection.expr_at(index, access.receiver_start)? {
-            meter.work(1)?;
-            if !matches!(module.expr(expr).kind, ast::ExprKind::Missing(_)) {
-                return Ok(Some(expr));
-            }
-        }
-        if let Some(expr) = projection.first_non_missing_widening(index, access.receiver_start)? {
-            return Ok(Some(expr));
-        }
-        meter.poll()?;
-        Ok(None)
+        widest_expr_ending_at(meter, module, access.receiver_end)
     }
 }
 

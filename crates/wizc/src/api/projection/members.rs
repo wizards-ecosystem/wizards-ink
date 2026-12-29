@@ -84,34 +84,6 @@ impl Projection<'_, '_> {
         Ok(output)
     }
 
-    pub(in crate::api) fn first_non_missing_widening(
-        &self,
-        index: usize,
-        offset: u32,
-    ) -> Result<Option<ExprId>, CompilerError> {
-        let meter = self.meter();
-        let widening = self.widening(index, offset)?;
-        let result = (|| {
-            for expression in &widening {
-                meter.work(1)?;
-                if !matches!(
-                    self.view.modules[index]
-                        .lowered
-                        .module
-                        .expr(*expression)
-                        .kind,
-                    ast::ExprKind::Missing(_)
-                ) {
-                    return Ok(Some(*expression));
-                }
-            }
-            meter.poll()?;
-            Ok(None)
-        })();
-        let allocated = !widening.is_empty();
-        finish_collection(meter, widening, allocated, result, |_, _| Ok(()))
-    }
-
     pub(in crate::api) fn map_place_projection_type(
         &self,
         index: usize,
