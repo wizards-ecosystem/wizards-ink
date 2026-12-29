@@ -362,7 +362,7 @@ DEEP: dict[str, tuple[Step, ...]] = {
         (*TEST, "-p", "wizards-ink-fuzz", "--lib", "--", "every_target_holds_its_invariant_on_its_seeds_and_regressions"),
         sweep("every_program_compiles_to_one_image", "every_program_runs_alike_from_its_image"),
     ),
-    "schedules": (sweep("every_concurrent_program_holds_under_pct_schedules", "every_schedule_of_a_law_program"),),
+    "schedules": (sweep("every_concurrent_program_holds_under_pct_schedules", "every_schedule_of_a_law_program", "--nocapture"),),
     "oracle": (sweep("every_covered_program_agrees_with_the_oracle", "every_schedule_of_a_law_program", "--nocapture"),),
     "syntax-stage": (sweep("every_input_lexes_parses_and_formats_alike"),),
     "outline-stage": (sweep("every_input_outlines_alike"),),

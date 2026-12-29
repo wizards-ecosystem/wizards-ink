@@ -163,6 +163,14 @@ impl Sweep {
             }
         };
         self.explored.fetch_add(1, Ordering::Relaxed);
+        let started = std::time::Instant::now();
+        if self.full {
+            eprintln!(
+                "scheduling {}: {} FIFO decisions",
+                case.label,
+                decisions.len()
+            );
+        }
         let steps = decisions.len().saturating_sub(1) as u64;
         let mut replayed_on_oracle = BTreeSet::new();
         let mut not_judged = None;
@@ -206,6 +214,15 @@ impl Sweep {
             }
             let replay = vm(SimulationDriver::replay(run.driver.recording()));
             failures.extend(replay_failures(&run, &replay, "VM", &schedule));
+        }
+        if self.full {
+            eprintln!(
+                "scheduled {}: {} seeds, {} distinct schedules in {:.2}s",
+                case.label,
+                self.seeds,
+                replayed_on_oracle.len(),
+                started.elapsed().as_secs_f64()
+            );
         }
         let mut replays = self.replays.lock().unwrap();
         if let Some(why) = not_judged {
