@@ -24,10 +24,10 @@ pub(super) fn timed_out() -> io::Error {
 }
 
 /// Admits every candidate address before any is dialled.
-pub(super) fn admit_all(host: &str, addresses: &[SocketAddr]) -> io::Result<()> {
+pub(super) fn admit_all(host: &str, addresses: &[SocketAddr], private: bool) -> io::Result<()> {
     addresses
         .iter()
-        .try_for_each(|address| network::admit(host, address.ip()))
+        .try_for_each(|address| network::admit(host, address.ip(), private))
 }
 
 /// getaddrinfo has no asynchronous form, so a name resolves on a short-lived thread and the waker ends the host wait; an address answers at once.

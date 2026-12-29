@@ -112,8 +112,8 @@ pub fn literal(host: &str) -> Option<IpAddr> {
     }
 }
 
-/// Admits a resolved or connected address for the host a grant spelled: a literal reaches only itself, a name never reaches an internal network.
-pub fn admit(host: &str, address: IpAddr) -> io::Result<()> {
+/// Admits a resolved or connected address for the host and its private name grant.
+pub fn admit(host: &str, address: IpAddr, private: bool) -> io::Result<()> {
     let denied = |reason| {
         io::Error::new(
             io::ErrorKind::PermissionDenied,
@@ -127,7 +127,25 @@ pub fn admit(host: &str, address: IpAddr) -> io::Result<()> {
     match literal(host) {
         Some(named) if named == address => Ok(()),
         Some(_) => Err(denied("any other address")),
+        None if private && private_address(address) => Ok(()),
         None => internal(address).map_or(Ok(()), |class| Err(denied(class))),
+    }
+}
+
+fn private_address(address: IpAddr) -> bool {
+    let private_v4 = |address: Ipv4Addr| address.is_loopback() || address.is_private();
+    match address {
+        IpAddr::V4(address) => private_v4(address),
+        IpAddr::V6(address) => {
+            let first = address.segments()[0];
+            if address.segments()[..3] == [0x64, 0xff9b, 1] {
+                return false;
+            }
+            embedded_v4(address).map_or_else(
+                || address.is_loopback() || address.is_unique_local() || first & 0xffc0 == 0xfec0,
+                private_v4,
+            )
+        }
     }
 }
 

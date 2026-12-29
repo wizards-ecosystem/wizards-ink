@@ -33,6 +33,12 @@ pub struct Bound {
     pub target: String,
 }
 
+impl Bound {
+    pub fn is_public_network(&self) -> bool {
+        self.effect == "net.connect" && self.target == "*"
+    }
+}
+
 /// The effects the entry's code reaches and the bounds the allowance put on them.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct RootGrant {
@@ -51,6 +57,32 @@ impl RootGrant {
 
     pub fn bounds(&self) -> &[Bound] {
         &self.bounds
+    }
+
+    pub fn unscoped(&self, effect: &str) -> bool {
+        !self.bounds.iter().any(|bound| bound.effect == effect)
+            || self.bounds.iter().any(Bound::is_public_network) && effect == "net.connect"
+    }
+
+    pub fn grants(&self) -> Vec<(&str, Option<&str>)> {
+        let mut grants = Vec::new();
+        for effect in &self.effects {
+            let bounds: Vec<_> = self
+                .bounds
+                .iter()
+                .filter(|bound| bound.effect == *effect)
+                .collect();
+            if self.unscoped(effect) {
+                grants.push((effect.as_str(), None));
+            }
+            grants.extend(
+                bounds
+                    .into_iter()
+                    .filter(|bound| !bound.is_public_network())
+                    .map(|bound| (effect.as_str(), Some(bound.target.as_str()))),
+            );
+        }
+        grants
     }
 
     pub(crate) fn storage_bytes(&self) -> usize {
@@ -136,9 +168,16 @@ impl Launch {
     }
 }
 
-/// The host and optional port a `net` grant names: `host`, `host:port`, `address` or `[address]:port`.
-pub fn net_target(target: &str) -> Option<(String, Option<u16>)> {
+/// The host, optional port and private admission of a scoped `net` grant.
+pub fn net_target(target: &str) -> Option<(String, Option<u16>, bool)> {
     use crate::runtime::network::{canonical_host, literal, valid_host};
+    let (target, private) = match target.strip_prefix("private@") {
+        Some(target) => (target, true),
+        None => (target, false),
+    };
+    if private && (literal(target).is_some() || target.starts_with('[')) {
+        return None;
+    }
     if let Some(bracketed) = target.strip_prefix('[') {
         let (host, rest) = bracketed.split_once(']')?;
         let port = match rest {
@@ -146,14 +185,17 @@ pub fn net_target(target: &str) -> Option<(String, Option<u16>)> {
             rest => Some(rest.strip_prefix(':')?.parse().ok()?),
         };
         literal(host)?;
-        return Some((canonical_host(host), port));
+        return Some((canonical_host(host), port, private));
     }
     if literal(target).is_some() {
-        return Some((canonical_host(target), None));
+        return Some((canonical_host(target), None, private));
     }
     let (host, port) = match target.split_once(':') {
         Some((host, port)) => (host, Some(port.parse().ok()?)),
         None => (target, None),
     };
-    valid_host(host).then(|| (canonical_host(host), port))
+    if private && literal(host).is_some() {
+        return None;
+    }
+    valid_host(host).then(|| (canonical_host(host), port, private))
 }

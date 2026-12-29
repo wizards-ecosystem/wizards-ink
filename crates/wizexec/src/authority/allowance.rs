@@ -116,6 +116,22 @@ impl Allowance {
         let mut bounds = Vec::new();
         for effect in effects {
             if granted.iter().any(|grant| within(effect, grant)) {
+                if effect == "net.connect" {
+                    for (grant, target) in &self.scoped {
+                        if within(effect, grant) && target.starts_with("private@") {
+                            bounds.push(Bound {
+                                effect: effect.clone(),
+                                target: target.clone(),
+                            });
+                        }
+                    }
+                    if bounds.iter().any(|bound| bound.effect == *effect) {
+                        bounds.push(Bound {
+                            effect: effect.clone(),
+                            target: "*".to_string(),
+                        });
+                    }
+                }
                 continue;
             }
             for (grant, target) in &self.scoped {
@@ -454,12 +470,15 @@ fn fits(form: Target, effect: &str, target: &str) -> Result<(), String> {
         Target::Path | Target::Executable => Ok(()),
         Target::Host => match net_target(target) {
             None => Err(format!(
-                "`{effect}` takes a host, `host:port` or `[address]:port`"
+                "`{effect}` takes a host, `host:port`, `[address]:port` or `private@host[:port]`"
             )),
+            Some((_, _, true)) if effect != "net.connect" => {
+                Err("only `net.connect` takes a private name".to_string())
+            }
             Some(_) => Ok(()),
         },
         Target::HostAndPort => match net_target(target) {
-            Some((_, Some(_))) => Ok(()),
+            Some((_, Some(_), false)) => Ok(()),
             _ => Err(format!("`{effect}` takes a host and a port")),
         },
         Target::Variables if target.split(',').all(identifier) => Ok(()),

@@ -3,7 +3,8 @@
 - Status: accepted
 - Date: 2026-11-09
 - Amended by: [ADR-0203](0203-eight-corrections-close-the-m2-audit.md),
-  [ADR-0223](0223-eight-corrections-close-the-security-audit.md) (the IPv4-translated form and the local-use NAT64 prefix are classified)
+  [ADR-0223](0223-eight-corrections-close-the-security-audit.md) (the IPv4-translated form and the local-use NAT64 prefix are classified),
+  [ADR-0259](0259-a-private-name-grant-admits-its-resolved-addresses.md) (an explicit grant admits private results for one name)
 - Extends: [ADR-0139](0139-secrets-are-minted-under-their-own-effect.md) (its ordering: `std.secrets`
   before `net`), [ADR-0184](0184-a-capability-is-a-value-its-minting-module-narrows.md) (`net.Host` is a
   narrowed capability value), [ADR-0185](0185-a-host-wait-is-a-completion-the-driver-reports.md) (every

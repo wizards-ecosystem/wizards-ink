@@ -251,6 +251,10 @@ pub(super) fn root_grants(caps: &Value) -> impl Iterator<Item = &str> {
     root(caps).effects().iter().map(String::as_str)
 }
 
+pub(super) fn root_unscoped(caps: &Value, effect: &str) -> bool {
+    root(caps).unscoped(effect)
+}
+
 /// Whether `grant` covers `effect`: the effect itself, or the namespace it belongs to.
 pub(super) fn covers(grant: &str, effect: &str) -> bool {
     effect

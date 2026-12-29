@@ -15,17 +15,45 @@ pub trait Host {
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum HostOp {
-    Sleep { ms: u64 },
+    Sleep {
+        ms: u64,
+    },
     StdinLine,
-    StdinRead { count: u64, until: Option<u8> },
-    Read { pipe: u64, max: u64 },
-    Write { pipe: u64, bytes: Vec<u8> },
-    Wait { child: u64 },
-    Connect { host: String, port: u16 },
-    Listen { host: String, port: u16 },
-    Accept { listener: u64 },
-    Recv { socket: u64, max: u64 },
-    Send { socket: u64, bytes: Vec<u8> },
+    StdinRead {
+        count: u64,
+        until: Option<u8>,
+    },
+    Read {
+        pipe: u64,
+        max: u64,
+    },
+    Write {
+        pipe: u64,
+        bytes: Vec<u8>,
+    },
+    Wait {
+        child: u64,
+    },
+    Connect {
+        host: String,
+        port: u16,
+        private: bool,
+    },
+    Listen {
+        host: String,
+        port: u16,
+    },
+    Accept {
+        listener: u64,
+    },
+    Recv {
+        socket: u64,
+        max: u64,
+    },
+    Send {
+        socket: u64,
+        bytes: Vec<u8>,
+    },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

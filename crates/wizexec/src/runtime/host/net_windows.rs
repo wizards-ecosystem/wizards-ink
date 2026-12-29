@@ -49,6 +49,7 @@ enum Purpose {
 struct Resolving {
     op: OpId,
     host: String,
+    private: bool,
     purpose: Purpose,
     answer: Receiver<Resolved>,
     deadline: Option<Instant>,
@@ -57,6 +58,7 @@ struct Resolving {
 enum Kind {
     Connect {
         host: String,
+        private: bool,
         socket: Option<OwnedSocket>,
         remaining: VecDeque<SocketAddr>,
         deadline: Instant,
@@ -262,10 +264,15 @@ impl Net {
     ) -> io::Result<Option<Reply>> {
         startup();
         match request {
-            HostOp::Connect { host, port: to } => {
+            HostOp::Connect {
+                host,
+                port: to,
+                private,
+            } => {
                 self.resolving.push(Resolving {
                     op,
                     host: host.clone(),
+                    private: *private,
                     purpose: Purpose::Connect,
                     answer: resolve(host, *to, Self::waker(port))?,
                     deadline: Some(Instant::now() + CONNECT_LIMIT),
@@ -276,6 +283,7 @@ impl Net {
                 self.resolving.push(Resolving {
                     op,
                     host: host.clone(),
+                    private: false,
                     purpose: Purpose::Listen,
                     answer: resolve(host, *at, Self::waker(port))?,
                     deadline: None,
@@ -478,6 +486,7 @@ impl Net {
             let Resolving {
                 op,
                 host,
+                private,
                 purpose,
                 answer,
                 deadline,
@@ -485,7 +494,7 @@ impl Net {
             let outcome = match answer.try_recv() {
                 Ok(Ok(addresses)) => Some(match purpose {
                     Purpose::Connect => {
-                        self.dial(port, op, &host, addresses, deadline.unwrap_or(now))
+                        self.dial(port, op, &host, private, addresses, deadline.unwrap_or(now))
                     }
                     Purpose::Listen => Some(self.listen_on(port, &host, &addresses)),
                 }),
@@ -502,6 +511,7 @@ impl Net {
                 None => self.resolving.push(Resolving {
                     op,
                     host,
+                    private,
                     purpose,
                     answer,
                     deadline,
@@ -519,7 +529,7 @@ impl Net {
         addresses: &[SocketAddr],
     ) -> io::Result<Reply> {
         let address = addresses[0];
-        network::admit(host, address.ip())?;
+        network::admit(host, address.ip(), false)?;
         let listener = TcpListener::bind(address)?;
         associate(port, &listener)?;
         let bound = listener.local_addr()?.port();
@@ -537,13 +547,14 @@ impl Net {
         port: HANDLE,
         op: OpId,
         host: &str,
+        private: bool,
         addresses: Vec<SocketAddr>,
         deadline: Instant,
     ) -> Option<io::Result<Reply>> {
-        if let Err(error) = admit_all(host, &addresses) {
+        if let Err(error) = admit_all(host, &addresses, private) {
             return Some(Err(error));
         }
-        self.next_candidate(port, op, host, addresses.into(), deadline, None)
+        self.next_candidate(port, op, host, private, addresses.into(), deadline, None)
     }
 
     fn next_candidate(
@@ -551,12 +562,13 @@ impl Net {
         port: HANDLE,
         op: OpId,
         host: &str,
+        private: bool,
         mut remaining: VecDeque<SocketAddr>,
         deadline: Instant,
         mut failure: Option<io::Error>,
     ) -> Option<io::Result<Reply>> {
         while let Some(address) = remaining.pop_front() {
-            match self.connect_ex(port, op, host, address, &remaining, deadline) {
+            match self.connect_ex(port, op, host, private, address, &remaining, deadline) {
                 Ok(()) => return None,
                 Err(error) => failure = Some(error),
             }
@@ -569,6 +581,7 @@ impl Net {
         port: HANDLE,
         op: OpId,
         host: &str,
+        private: bool,
         address: SocketAddr,
         remaining: &VecDeque<SocketAddr>,
         deadline: Instant,
@@ -594,6 +607,7 @@ impl Net {
             raw as usize,
             Kind::Connect {
                 host: host.to_string(),
+                private,
                 socket: None,
                 remaining: remaining.clone(),
                 deadline,
@@ -663,6 +677,7 @@ impl Net {
             }),
             Kind::Connect {
                 host,
+                private,
                 socket,
                 remaining,
                 deadline,
@@ -684,7 +699,7 @@ impl Net {
                     stream
                         .peer_addr()
                         .and_then(|peer| {
-                            network::admit(&host, peer.ip())?;
+                            network::admit(&host, peer.ip(), private)?;
                             stream.set_nodelay(true)?;
                             Ok(peer)
                         })
@@ -693,7 +708,15 @@ impl Net {
                 Err(_) if expired => Err(timed_out()),
                 Err(error) if remaining.is_empty() => Err(error),
                 Err(error) => {
-                    match self.next_candidate(port, op, &host, remaining, deadline, Some(error)) {
+                    match self.next_candidate(
+                        port,
+                        op,
+                        &host,
+                        private,
+                        remaining,
+                        deadline,
+                        Some(error),
+                    ) {
                         Some(result) => result,
                         None => return,
                     }

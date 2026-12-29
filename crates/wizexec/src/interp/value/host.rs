@@ -40,6 +40,7 @@ impl fmt::Debug for Lease {
 #[derive(Clone)]
 pub(in crate::interp) struct NetHost {
     pub name: String,
+    pub private_ports: Vec<Option<u16>>,
     pub rights: i64,
     pub chain: Vec<i64>,
     pub connect: Vec<i64>,
@@ -64,6 +65,11 @@ impl NetHost {
                 self.listen
                     .capacity()
                     .saturating_mul(std::mem::size_of::<i64>()),
+            )
+            .saturating_add(
+                self.private_ports
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<Option<u16>>()),
             )
     }
 }

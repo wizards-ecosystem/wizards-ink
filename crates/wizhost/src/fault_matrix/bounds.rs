@@ -702,9 +702,14 @@ pub(super) fn host_op(op: &HostOp) -> Result<HostOp, AggregateReason> {
             socket: *socket,
             bytes: bytes(data)?,
         },
-        HostOp::Connect { host, port } => HostOp::Connect {
+        HostOp::Connect {
+            host,
+            port,
+            private,
+        } => HostOp::Connect {
             host: text(host)?,
             port: *port,
+            private: *private,
         },
         HostOp::Listen { host, port } => HostOp::Listen {
             host: text(host)?,

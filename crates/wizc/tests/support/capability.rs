@@ -535,21 +535,12 @@ fn out_of_scope(op: Op, line: &str, grants: &[Grant]) -> Option<String> {
 
 /// The grants a launch's root holds, written back as the flags that grant it.
 fn printed(launch: &Launch) -> Vec<String> {
-    let root = launch.root();
-    root.effects()
-        .iter()
-        .flat_map(|effect| {
-            let bounds: Vec<String> = root
-                .bounds()
-                .iter()
-                .filter(|bound| &bound.effect == effect)
-                .map(|bound| format!("{effect}:{}", bound.target))
-                .collect();
-            if bounds.is_empty() {
-                vec![effect.clone()]
-            } else {
-                bounds
-            }
+    launch
+        .root()
+        .grants()
+        .into_iter()
+        .map(|(effect, target)| {
+            target.map_or_else(|| effect.to_string(), |target| format!("{effect}:{target}"))
         })
         .collect()
 }

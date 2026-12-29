@@ -111,6 +111,7 @@ pub enum HostOp {
     Connect {
         host: String,
         port: u16,
+        private: bool,
     },
     Listen {
         host: String,
@@ -139,7 +140,7 @@ impl HostOp {
             Self::Read { pipe, max } => format!("process.read:#{pipe}:{max}"),
             Self::Write { pipe, bytes } => format!("process.write:#{pipe}:{} bytes", bytes.len()),
             Self::Wait { child } => format!("process.wait:#{child}"),
-            Self::Connect { host, port } => format!("net.connect:{host}:{port}"),
+            Self::Connect { host, port, .. } => format!("net.connect:{host}:{port}"),
             Self::Listen { host, port } => format!("net.listen:{host}:{port}"),
             Self::Accept { listener } => format!("net.accept:#{listener}"),
             Self::Recv { socket, max } => format!("net.read:#{socket}:{max}"),

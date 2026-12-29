@@ -282,26 +282,15 @@ impl AuditLog {
 }
 
 fn root_entries(launch: &Launch) -> Vec<RootEntry> {
-    let root = launch.root();
-    let mut entries = Vec::new();
-    for effect in root.effects() {
-        let bounds: Vec<_> = root
-            .bounds()
-            .iter()
-            .filter(|bound| &bound.effect == effect)
-            .collect();
-        if bounds.is_empty() {
-            entries.push(RootEntry {
-                effect: effect.clone(),
-                target: None,
-            });
-        }
-        entries.extend(bounds.into_iter().map(|bound| RootEntry {
-            effect: effect.clone(),
-            target: Some(bound.target.clone()),
-        }));
-    }
-    entries
+    launch
+        .root()
+        .grants()
+        .into_iter()
+        .map(|(effect, target)| RootEntry {
+            effect: effect.to_string(),
+            target: target.map(str::to_string),
+        })
+        .collect()
 }
 
 /// Wraps a driver and records every admission it sees; the wrapped driver decides, unchanged.

@@ -10,7 +10,7 @@ use wizir::ids::ModuleId;
 use wizir::prelude::{HOST, NET_ERROR};
 use wizir::span::Span;
 
-use super::capabilities::{Denial, covers, int, root_bounds, root_grants};
+use super::capabilities::{Denial, covers, int, root_bounds, root_grants, root_unscoped};
 use super::process::Prepared;
 use super::{BuiltinArgs, Host, RawOutcome};
 
@@ -202,6 +202,7 @@ impl dyn Host + '_ {
         }
         let granted: Vec<&str> = root_grants(&args[0]).collect();
         let (mut held, mut rights) = (0, 0);
+        let mut private_ports = Vec::new();
         let mut ports = [Vec::new(), Vec::new()];
         let mut limits = Vec::new();
         for (at, right) in [CONNECT, LISTEN].into_iter().enumerate() {
@@ -211,24 +212,37 @@ impl dyn Host + '_ {
             }
             held |= right;
             let scoped: Vec<&str> = root_bounds(&args[0], effect).collect();
-            if scoped.is_empty() {
-                rights |= right;
-                continue;
-            }
-            limits.extend(scoped.iter().map(|target| format!("{effect}:{target}")));
-            let matching: Vec<Option<u16>> = scoped
+            let unscoped = root_unscoped(&args[0], effect);
+            limits.extend(
+                scoped
+                    .iter()
+                    .filter(|target| **target != "*")
+                    .map(|target| format!("{effect}:{target}")),
+            );
+            let matching: Vec<(Option<u16>, bool)> = scoped
                 .iter()
                 .filter_map(|target| net_target(target))
-                .filter(|(host, _)| *host == name)
-                .map(|(_, port)| port)
-                .filter(|port| right == CONNECT || port.is_some())
+                .filter(|(host, _, _)| *host == name)
+                .map(|(_, port, private)| (port, private))
+                .filter(|(port, _)| right == CONNECT || port.is_some())
                 .collect();
-            if matching.is_empty() {
+            if matching.is_empty() && !unscoped {
                 continue;
             }
             rights |= right;
-            if !matching.contains(&None) {
-                ports[at] = matching.into_iter().flatten().map(i64::from).collect();
+            if right == CONNECT {
+                private_ports.extend(
+                    matching
+                        .iter()
+                        .filter_map(|(port, allowed)| allowed.then_some(*port)),
+                );
+            }
+            if !unscoped && !matching.iter().any(|(port, _)| port.is_none()) {
+                ports[at] = matching
+                    .into_iter()
+                    .filter_map(|(port, _)| port)
+                    .map(i64::from)
+                    .collect();
             }
         }
         if rights == 0 {
@@ -253,6 +267,7 @@ impl dyn Host + '_ {
         let [connect, listen] = ports;
         self.ok_value(Value::hold(HostValue::Net(NetHost {
             name,
+            private_ports,
             rights,
             chain: Vec::new(),
             connect,
@@ -313,6 +328,12 @@ impl dyn Host + '_ {
         };
         self.ok_value(Value::hold(HostValue::Net(NetHost {
             name,
+            private_ports: held
+                .private_ports
+                .iter()
+                .filter(|allowed| allowed.is_none_or(|allowed| i64::from(allowed) == port))
+                .map(|_| Some(port as u16))
+                .collect(),
             rights,
             chain: held.chain.clone(),
             connect: narrowed(CONNECT),
@@ -342,6 +363,10 @@ impl dyn Host + '_ {
                     Some(port) => Prepared::Submit(HostOp::Connect {
                         host: host_parts(host).name.clone(),
                         port,
+                        private: host_parts(host)
+                            .private_ports
+                            .iter()
+                            .any(|allowed| allowed.is_none_or(|allowed| allowed == port)),
                     }),
                     None => Prepared::Done(Err(io::Error::new(
                         io::ErrorKind::InvalidInput,

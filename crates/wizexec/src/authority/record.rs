@@ -150,16 +150,12 @@ impl<'program> VerifiedLaunch<'program> {
         if !matches(Launch::unflagged_for(program)) {
             let root = launch.root();
             let mut grants = root
-                .bounds()
-                .iter()
-                .map(|b| format!("{}:{}", b.effect, b.target))
+                .grants()
+                .into_iter()
+                .map(|(effect, target)| {
+                    target.map_or_else(|| effect.to_string(), |target| format!("{effect}:{target}"))
+                })
                 .collect::<Vec<_>>();
-            grants.extend(
-                root.effects()
-                    .iter()
-                    .filter(|effect| !root.bounds().iter().any(|b| &b.effect == *effect))
-                    .cloned(),
-            );
             grants.extend(
                 launch
                     .natives

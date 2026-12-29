@@ -28,6 +28,7 @@ pub enum Op {
 pub struct Grant {
     name: String,
     connect: Option<Rc<[u16]>>,
+    private_ports: Rc<[Option<u16>]>,
     listen: Option<Rc<[u16]>>,
     chain: Rc<[usize]>,
 }
@@ -131,7 +132,14 @@ fn valid_host(name: &str) -> bool {
                 .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_')))
 }
 
-fn bound(target: &str) -> Option<(String, Option<u16>)> {
+fn bound(target: &str) -> Option<(String, Option<u16>, bool)> {
+    let (target, private) = match target.strip_prefix("private@") {
+        Some(target) => (target, true),
+        None => (target, false),
+    };
+    if target == "*" {
+        return Some((target.to_string(), None, false));
+    }
     if let Some(inner) = target.strip_prefix('[') {
         let (host, rest) = inner.split_once(']')?;
         host.parse::<Ipv6Addr>().ok()?;
@@ -140,16 +148,16 @@ fn bound(target: &str) -> Option<(String, Option<u16>)> {
         } else {
             Some(rest.strip_prefix(':')?.parse().ok()?)
         };
-        return Some((host_name(host), port));
+        return Some((host_name(host), port, private));
     }
     if target.parse::<IpAddr>().is_ok() {
-        return Some((host_name(target), None));
+        return Some((host_name(target), None, private));
     }
     let (host, port) = match target.split_once(':') {
         Some((host, port)) => (host, Some(port.parse().ok()?)),
         None => (target, None),
     };
-    valid_host(host).then(|| (host_name(host), port))
+    valid_host(host).then(|| (host_name(host), port, private))
 }
 
 fn granted(program: &Program, effect: &str, name: &str, listening: bool) -> Option<Rc<[u16]>> {
@@ -171,8 +179,8 @@ fn granted(program: &Program, effect: &str, name: &str, listening: bool) -> Opti
     let matching: Vec<_> = scoped
         .iter()
         .filter_map(|(_, target)| bound(target))
-        .filter(|(host, port)| host == name && (!listening || port.is_some()))
-        .map(|(_, port)| port)
+        .filter(|(host, port, _)| (host == name || host == "*") && (!listening || port.is_some()))
+        .map(|(_, port, _)| port)
         .collect();
     if matching.is_empty() {
         return None;
@@ -182,6 +190,18 @@ fn granted(program: &Program, effect: &str, name: &str, listening: bool) -> Opti
     } else {
         Some(matching.into_iter().flatten().collect::<Vec<_>>().into())
     }
+}
+
+fn private_ports(program: &Program, name: &str) -> Rc<[Option<u16>]> {
+    program
+        .bounds
+        .iter()
+        .filter(|(effect, _)| effect == "net.connect")
+        .filter_map(|(_, target)| bound(target))
+        .filter(|(host, _, private)| *private && host == name)
+        .map(|(_, port, _)| port)
+        .collect::<Vec<_>>()
+        .into()
 }
 
 fn admits(ports: &[u16], port: u16) -> bool {
@@ -251,6 +271,7 @@ impl Machine<'_> {
                     );
                 }
                 let connect = granted(self.program, "net.connect", &name, false);
+                let private_ports = private_ports(self.program, &name);
                 let listen = granted(self.program, "net.listen", &name, true);
                 if connect.is_none() && listen.is_none() {
                     let mut limits = Vec::new();
@@ -287,6 +308,7 @@ impl Machine<'_> {
                     Value::Capability(Sealed::Net(Capability::Host(Rc::new(Grant {
                         name,
                         connect,
+                        private_ports,
                         listen,
                         chain: Rc::default(),
                     })))),
@@ -300,6 +322,7 @@ impl Machine<'_> {
                 let Grant {
                     name,
                     connect,
+                    private_ports,
                     listen,
                     chain,
                 } = grant.as_ref();
@@ -350,6 +373,12 @@ impl Machine<'_> {
                     Value::Capability(Sealed::Net(Capability::Host(Rc::new(Grant {
                         name: name.clone(),
                         connect: narrowed_connect,
+                        private_ports: private_ports
+                            .iter()
+                            .filter(|allowed| allowed.is_none_or(|allowed| allowed == port))
+                            .map(|_| Some(port))
+                            .collect::<Vec<_>>()
+                            .into(),
                         listen: narrowed_listen,
                         chain: Rc::clone(chain),
                     })))),
@@ -377,6 +406,7 @@ impl Machine<'_> {
                 let Grant {
                     name,
                     connect,
+                    private_ports,
                     listen,
                     chain,
                 } = grant.as_ref();
@@ -436,6 +466,9 @@ impl Machine<'_> {
                     HostOp::Connect {
                         host: name.clone(),
                         port,
+                        private: private_ports
+                            .iter()
+                            .any(|allowed| allowed.is_none_or(|allowed| allowed == port)),
                     }
                 } else {
                     HostOp::Listen {

@@ -413,6 +413,7 @@ fn a_name_that_resolves_to_loopback_is_denied_naming_the_address_and_the_literal
     let port = listener.local_addr().unwrap().port();
     let named = "    let named = net.host(caps, \"localhost\").unwrap()
     attempt(\"name\", named, PORT)
+    attempt(\"name other port\", named, 1)
 ";
     let source = LOCALHOST
         .replace("NAMED", named)
@@ -426,7 +427,45 @@ fn a_name_that_resolves_to_loopback_is_denied_naming_the_address_and_the_literal
         lines[2] == "name: denied 127.0.0.1" || lines[2] == "name: denied ::1",
         "{lines:?}"
     );
+    assert!(
+        lines[3].starts_with("name other port: denied "),
+        "{lines:?}"
+    );
     assert_eq!(run.leaked, 0);
+    let flags = [
+        "io".to_string(),
+        format!("net.connect:127.0.0.1:{port}"),
+        format!("net.connect:private@localhost:{port}"),
+    ];
+    let private = host(&source, &flags);
+    assert_eq!(private.failure, None);
+    assert_eq!(
+        private.stdout.lines().collect::<Vec<_>>(),
+        [
+            "literal: connected",
+            "other port: denied port 1",
+            "name: connected",
+            "name other port: denied port 1"
+        ]
+    );
+    assert_eq!(private.leaked, 0);
+    let with_public = host(
+        &source,
+        &[
+            "io".to_string(),
+            "net.connect".to_string(),
+            flags[2].clone(),
+        ],
+    );
+    assert_eq!(with_public.failure, None);
+    let lines: Vec<&str> = with_public.stdout.lines().collect();
+    assert_eq!(lines[2], "name: connected");
+    assert!(
+        lines[3] == "name other port: denied 127.0.0.1"
+            || lines[3] == "name other port: denied ::1",
+        "{lines:?}"
+    );
+    assert_eq!(with_public.leaked, 0);
     drop(listener);
 }
 

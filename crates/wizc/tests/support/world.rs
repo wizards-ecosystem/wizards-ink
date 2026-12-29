@@ -102,7 +102,15 @@ fn host_op(operation: host::HostOp) -> HostOp {
         host::HostOp::Read { pipe, max } => HostOp::Read { pipe, max },
         host::HostOp::Write { pipe, bytes } => HostOp::Write { pipe, bytes },
         host::HostOp::Wait { child } => HostOp::Wait { child },
-        host::HostOp::Connect { host, port } => HostOp::Connect { host, port },
+        host::HostOp::Connect {
+            host,
+            port,
+            private,
+        } => HostOp::Connect {
+            host,
+            port,
+            private,
+        },
         host::HostOp::Listen { host, port } => HostOp::Listen { host, port },
         host::HostOp::Accept { listener } => HostOp::Accept { listener },
         host::HostOp::Recv { socket, max } => HostOp::Recv { socket, max },

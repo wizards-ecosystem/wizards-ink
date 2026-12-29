@@ -360,13 +360,20 @@ returns `Denied` for a name no grant spells, and the `Host` it returns holds onl
 its grants name. A `net:<host>` grant with no port admits connecting to any port of that host and no
 listening, because a listen grant names its port. A connection is admitted at the address it reaches, not the name it was asked for: the
 driver resolves the host, admits every candidate address before it connects to one, and admits the peer
-it reached. A host spelled as a name never reaches a loopback, link-local, private, unspecified,
+it reached. A host spelled as a name with an ordinary grant never reaches a loopback, link-local,
+private, unspecified,
 shared carrier-grade, multicast or reserved address; an IPv6 address that embeds an IPv4 one (mapped,
 translated `::ffff:0:a.b.c.d`, compatible, NAT64 `64:ff9b::/96` or 6to4) is judged by the IPv4
 address, and the local-use NAT64 prefix `64:ff9b:1::/48` is internal as a whole. A host spelled as an
 address reaches that address and no other. The refusal is `Denied`, names the address, and happens on every resolution, so a name
 that answers differently the second time is checked the second time
 ([ADR-0188](../decisions/0188-net-is-a-namespace-admitted-at-the-resolved-endpoint.md)).
+`--allow net.connect:private@<host>[:<port>]` admits loopback and private answers for the named
+host, with the same optional port bound. It does not admit link-local, unspecified, shared
+carrier-grade, multicast, reserved or local-use NAT64 answers. The driver checks every candidate
+and the connected peer. The private grant covers only its named host and does not change the
+public address rule of an ordinary scoped or unscoped grant
+([ADR-0259](../decisions/0259-a-private-name-grant-admits-its-resolved-addresses.md)).
 `revocable` covers `net.Host`, whose operations return a `Result`; a `net.Socket` or `net.Listener` obtained
 from it carries the same revocation, so once the revoker fires every later `read`, `write`, `shutdown_write`
 and `accept` on it returns `Denied`, and `close` still works. `net.listen` takes the `net.Host` that holds the

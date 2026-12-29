@@ -40,7 +40,7 @@ struct Wake {
 }
 
 enum Purpose {
-    Connect { host: String },
+    Connect { host: String, private: bool },
     Listen { host: String },
 }
 
@@ -54,6 +54,7 @@ enum Pending {
     Dial {
         op: OpId,
         host: String,
+        private: bool,
         stream: TcpStream,
         remaining: VecDeque<SocketAddr>,
         deadline: Instant,
@@ -188,9 +189,16 @@ impl Net {
 
     pub(super) fn start(&mut self, op: OpId, request: &HostOp) -> io::Result<Option<Reply>> {
         let pending = match request {
-            HostOp::Connect { host, port } => Pending::Resolve {
+            HostOp::Connect {
+                host,
+                port,
+                private,
+            } => Pending::Resolve {
                 op,
-                purpose: Purpose::Connect { host: host.clone() },
+                purpose: Purpose::Connect {
+                    host: host.clone(),
+                    private: *private,
+                },
                 answer: resolve(host, *port, self.waker()?)?,
                 deadline: Some(Instant::now() + CONNECT_LIMIT),
             },
@@ -286,19 +294,21 @@ impl Net {
         &mut self,
         op: OpId,
         host: String,
+        private: bool,
         addresses: Vec<SocketAddr>,
         deadline: Instant,
     ) -> Step {
-        if let Err(error) = admit_all(&host, &addresses) {
+        if let Err(error) = admit_all(&host, &addresses, private) {
             return Step::Done(Err(error));
         }
-        self.next_candidate(op, host, addresses.into(), deadline, None)
+        self.next_candidate(op, host, private, addresses.into(), deadline, None)
     }
 
     fn next_candidate(
         &mut self,
         op: OpId,
         host: String,
+        private: bool,
         mut remaining: VecDeque<SocketAddr>,
         deadline: Instant,
         mut failure: Option<io::Error>,
@@ -307,10 +317,11 @@ impl Net {
             match open(address) {
                 Ok(stream) => {
                     return match Self::reached(&stream) {
-                        Ok(Some(peer)) => Step::Done(self.admit_peer(&host, stream, peer)),
+                        Ok(Some(peer)) => Step::Done(self.admit_peer(&host, private, stream, peer)),
                         Ok(None) => Step::Wait(Pending::Dial {
                             op,
                             host,
+                            private,
                             stream,
                             remaining,
                             deadline,
@@ -339,15 +350,21 @@ impl Net {
         }
     }
 
-    fn admit_peer(&mut self, host: &str, stream: TcpStream, peer: SocketAddr) -> io::Result<Reply> {
-        network::admit(host, peer.ip())?;
+    fn admit_peer(
+        &mut self,
+        host: &str,
+        private: bool,
+        stream: TcpStream,
+        peer: SocketAddr,
+    ) -> io::Result<Reply> {
+        network::admit(host, peer.ip(), private)?;
         stream.set_nodelay(true)?;
         Ok(self.adopt(stream, peer))
     }
 
     fn listen_on(&mut self, host: &str, addresses: &[SocketAddr]) -> io::Result<Reply> {
         let address = addresses[0];
-        network::admit(host, address.ip())?;
+        network::admit(host, address.ip(), false)?;
         let listener = TcpListener::bind(address)?;
         listener.set_nonblocking(true)?;
         let port = listener.local_addr()?.port();
@@ -372,8 +389,8 @@ impl Net {
                     deadline,
                 } => match answer.try_recv() {
                     Ok(Ok(addresses)) => match purpose {
-                        Purpose::Connect { host } => {
-                            self.dial(op, host, addresses, deadline.unwrap_or(now))
+                        Purpose::Connect { host, private } => {
+                            self.dial(op, host, private, addresses, deadline.unwrap_or(now))
                         }
                         Purpose::Listen { host } => Step::Done(self.listen_on(&host, &addresses)),
                     },
@@ -394,21 +411,25 @@ impl Net {
                 Pending::Dial {
                     op,
                     host,
+                    private,
                     stream,
                     remaining,
                     deadline,
                 } => match Self::reached(&stream) {
-                    Ok(Some(peer)) => Step::Done(self.admit_peer(&host, stream, peer)),
+                    Ok(Some(peer)) => Step::Done(self.admit_peer(&host, private, stream, peer)),
                     Ok(None) if now >= deadline => Step::Done(Err(timed_out())),
                     Ok(None) => Step::Wait(Pending::Dial {
                         op,
                         host,
+                        private,
                         stream,
                         remaining,
                         deadline,
                     }),
                     Err(error) if remaining.is_empty() => Step::Done(Err(error)),
-                    Err(error) => self.next_candidate(op, host, remaining, deadline, Some(error)),
+                    Err(error) => {
+                        self.next_candidate(op, host, private, remaining, deadline, Some(error))
+                    }
                 },
                 Pending::Accept { op, listener } => match self.listeners.get(&listener) {
                     None => Step::Done(Err(gone(listener))),

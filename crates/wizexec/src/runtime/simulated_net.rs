@@ -259,10 +259,10 @@ impl SimulationDriver {
         })
     }
 
-    fn net_connect(&mut self, host: &str, port: u16) -> io::Result<Reply> {
+    fn net_connect(&mut self, host: &str, port: u16, private: bool) -> io::Result<Reply> {
         let candidates = self.resolve_host(host)?;
         for address in &candidates {
-            network::admit(host, *address)?;
+            network::admit(host, *address, private)?;
         }
         for address in candidates {
             let own = self
@@ -272,7 +272,7 @@ impl SimulationDriver {
                 .find(|(_, bound)| bound.port == port && hears(bound.address, address))
                 .map(|(handle, _)| *handle);
             if let Some(listener) = own {
-                network::admit(host, address)?;
+                network::admit(host, address, private)?;
                 return self.connect_to_listener(listener, address, port);
             }
             let reached = self
@@ -297,7 +297,7 @@ impl SimulationDriver {
             if server.refuse {
                 continue;
             }
-            network::admit(host, address)?;
+            network::admit(host, address, private)?;
             let peer = format!("{address}:{port}");
             let handle = self.open_stream(&server.response, server.delay_ms);
             return Ok(Reply::Socket { handle, peer });
@@ -312,7 +312,7 @@ impl SimulationDriver {
         let address = *self.resolve_host(host)?.first().ok_or_else(|| {
             io::Error::new(io::ErrorKind::NotFound, format!("{host}: no address"))
         })?;
-        network::admit(host, address)?;
+        network::admit(host, address, false)?;
         let port = match port {
             0 => self.free_port().ok_or_else(|| {
                 io::Error::new(io::ErrorKind::AddrInUse, "no port is free to listen on")
@@ -365,7 +365,11 @@ impl SimulationDriver {
             _ => u64::MAX,
         };
         match op {
-            HostOp::Connect { host, port } => self.net_connect(&host, port),
+            HostOp::Connect {
+                host,
+                port,
+                private,
+            } => self.net_connect(&host, port, private),
             HostOp::Listen { host, port } => self.net_listen(&host, port),
             HostOp::Accept { listener } => {
                 let bound = self
