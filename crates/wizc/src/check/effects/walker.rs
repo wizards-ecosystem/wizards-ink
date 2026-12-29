@@ -714,12 +714,25 @@ impl<'budget> Walk<'budget> {
         }
         self.budget.lookup(12)?;
         if let Some(drops) = tables.unwind_drops(body, at) {
-            let retiring = self.in_own_close();
-            for drop in drops {
-                self.budget.work(1)?;
-                let argument = drop.slot == 0 || Some(drop.slot) == self.argument;
-                self.absorb_drop(drop, retiring && argument)?;
-            }
+            self.absorb_unwind(drops)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn absorb_pre_call_cleanup(&mut self, call: ExprId) -> Result<(), CompilerError> {
+        self.budget.lookup(4)?;
+        match self.tables.pre_call_drops(call) {
+            Some(drops) => self.absorb_unwind(drops),
+            None => Ok(()),
+        }
+    }
+
+    fn absorb_unwind(&mut self, drops: &[Drop]) -> Result<(), CompilerError> {
+        let retiring = self.in_own_close();
+        for drop in drops {
+            self.budget.work(1)?;
+            let argument = drop.slot == 0 || Some(drop.slot) == self.argument;
+            self.absorb_drop(drop, retiring && argument)?;
         }
         Ok(())
     }

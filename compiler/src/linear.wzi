@@ -1789,6 +1789,10 @@ fn call(w: inout Walk, node: NodeId, parts: List<NodeId>) {
         CallsValue(_) => true
         _ => false
     }
+    let needs_frame = match found.callee {
+        CallsFunction(_) | CallsRequirement(_, _, _) | CallsValue(_) => true
+        _ => false
+    }
     let base = if field && (receiver.is_some() || optional || calls_value) {
         view.children(w.s, callee).get(0)
     } else {
@@ -1809,7 +1813,7 @@ fn call(w: inout Walk, node: NodeId, parts: List<NodeId>) {
             if passing == Read {
                 lend(&w, taken)
             }
-            if usage == Value && (passing == Read || args.len() > 0) {
+            if usage == Value && (passing == Read || args.len() > 0 || needs_frame) {
                 release_value(&w, taken)
             }
         }
@@ -1848,7 +1852,7 @@ fn call(w: inout Walk, node: NodeId, parts: List<NodeId>) {
         expr(&w, args[index].value, usages[index])
         if usages[index] == Borrow {
             lend(&w, args[index].value)
-        } else if usages[index] == Value && index + 1 < args.len() {
+        } else if usages[index] == Value && (index + 1 < args.len() || needs_frame) {
             release_value(&w, args[index].value)
         }
     }

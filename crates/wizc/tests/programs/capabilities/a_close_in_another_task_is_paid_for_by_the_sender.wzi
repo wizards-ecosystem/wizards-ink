@@ -9,6 +9,14 @@ fn close(ledger: Ledger) uses io {
     }
 }
 
+fn hand(ledger: Ledger) -> Ledger {
+    ledger
+}
+
+fn through(ledger: Ledger) -> Ledger { //~ ERROR missing-effect
+    hand(ledger)
+}
+
 fn queue() { //~ ERROR missing-effect
     let ch: Channel<Ledger> = channel(1)
     ch.send(Ledger(name: "queued"))

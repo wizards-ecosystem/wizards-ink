@@ -457,6 +457,12 @@ impl<'budget> Walk<'budget> {
         target: Option<CallTarget>,
         pending: &mut Pending<'budget>,
     ) -> Result<(), CompilerError> {
+        if matches!(
+            target,
+            Some(CallTarget::Fn(_) | CallTarget::Requirement { .. } | CallTarget::Value)
+        ) {
+            self.absorb_pre_call_cleanup(expr)?;
+        }
         match target {
             Some(CallTarget::Fn(id)) => {
                 self.calls.insert_in(self.budget, id)?;
