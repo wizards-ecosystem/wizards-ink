@@ -2,8 +2,10 @@ name: verify
 
 # The landing check, the deep checks and the night of `scripts/verify.py`, one runner for each, at one commit.
 # GitHub's standard runners are free only for a public repository, so every job is skipped in a private one.
-run-name: "verify: ${{ inputs.checks }} at ${{ inputs.ref || github.ref_name }}"
+run-name: "verify: ${{ inputs.checks || 'night' }} at ${{ inputs.ref || github.ref_name }}"
 on:
+  schedule:
+    - cron: "23 8 * * *"
   workflow_dispatch:
     inputs:
       checks:
@@ -31,7 +33,7 @@ permissions:
 
 jobs:
   plan:
-    if: "!github.event.repository.private"
+    if: "!github.event.repository.private && (github.event_name != 'schedule' || github.repository == 'wizards-ecosystem/wizards-ink')"
     runs-on: ubuntu-24.04
     outputs:
       revision: ${{ steps.plan.outputs.revision }}
@@ -47,8 +49,8 @@ jobs:
           python-version: "3.13.7"
       - id: plan
         env:
-          CHECKS: ${{ inputs.checks }}
-          SINCE: ${{ inputs.since }}
+          CHECKS: ${{ inputs.checks || 'night' }}
+          SINCE: ${{ inputs.since || 'origin/main' }}
         run: |
           read -ra names <<< "$CHECKS"
           checks=$(python scripts/verify.py plan --since "$SINCE" "${names[@]}")

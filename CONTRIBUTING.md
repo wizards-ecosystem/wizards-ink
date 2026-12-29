@@ -135,7 +135,10 @@ standalone package and the runtime benchmarks on Windows and macOS, and keeps th
 artifacts; [G-139](ROADMAP.md#v05-first-public-preview-m5) holds on one such run, and a release does not wait for it.
 The [site build](.github/workflows/site.yml) runs on request.
 [Verify](.github/workflows/verify.yml) runs the landing check, the deep checks and the night on request, one runner
-for each check. It checks one commit: the head of the branch it starts on, or the one `ref` names.
+for each check. It checks the head of the branch it starts on or the commit `ref` names.
+On the public repository, the hosted night also runs on `main` at 08:23 UTC each day.
+It includes the seed replay and the comparison between compiler generations. The benchmark
+job stays on the reference host.
 
 ```sh
 gh workflow run verify.yml --ref <branch> -f checks="land changed"
