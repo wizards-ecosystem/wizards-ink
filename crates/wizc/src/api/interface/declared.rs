@@ -321,14 +321,28 @@ struct Shaped {
 
 /// Interned across both revisions of one comparison. The ids never leave it.
 #[derive(Default)]
-pub(super) struct Targets(HashMap<Nominal, usize>);
+pub(super) struct Targets {
+    names: HashMap<Nominal, usize>,
+    functions: HashMap<usize, Option<u32>>,
+}
 
 impl Targets {
+    pub(super) fn function_names(&self) -> HashMap<usize, (&str, &str, Option<u32>)> {
+        self.names
+            .iter()
+            .filter_map(|(name, id)| {
+                let site = *self.functions.get(id)?;
+                let (function, _) = name.name.split_once('(')?;
+                Some((*id, (name.module.as_str(), function, site)))
+            })
+            .collect()
+    }
+
     fn intern(&mut self, meter: &dyn Budget, name: Nominal) -> Result<usize, CompilerError> {
         let bytes = name.module.len() as u64 + name.name.len() as u64;
         meter.lookup(bytes)?;
-        let next = self.0.len();
-        match self.0.entry(name) {
+        let next = self.names.len();
+        match self.names.entry(name) {
             std::collections::hash_map::Entry::Occupied(entry) => Ok(*entry.get()),
             std::collections::hash_map::Entry::Vacant(entry) => {
                 meter.nodes(1)?;
@@ -972,6 +986,15 @@ impl Reader<'_> {
                 }
                 target.name.push(')');
                 let identity = names.intern(meter, target)?;
+                let site = if world.is_standard_module(info.module) {
+                    None
+                } else {
+                    match info.site {
+                        wizir::ids::ItemId::Main => None,
+                        wizir::ids::ItemId::Item(site) => Some(site),
+                    }
+                };
+                names.functions.insert(identity, site);
                 self.function_targets.insert(id.0, identity);
                 return Ok(Some(identity));
             }

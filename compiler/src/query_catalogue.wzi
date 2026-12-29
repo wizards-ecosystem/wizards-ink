@@ -20,6 +20,7 @@ pub enum Question {
     Hover
     Format
     DefHash
+    GraphHash
     PublicInterface
     InterfaceDiff
     DiffCertificate
@@ -286,6 +287,12 @@ pub fn catalogue() -> List<Entry> {
             question: Question.DefHash,
             name: "defHash",
             summary: "The content hash of every declaration in the program containing a file: the sha256 of its canonical formatted text, tagged with the scheme that formats it.",
+            params: [text("file", "path of a file in the program")],
+        ),
+        Entry(
+            question: Question.GraphHash,
+            name: "graphHash",
+            summary: "The checked program's graph-1 content hash, covering its declarations and resolved function targets. Combine it with toolchain and external input identities for a result cache.",
             params: [text("file", "path of a file in the program")],
         ),
         Entry(

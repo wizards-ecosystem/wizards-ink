@@ -1,8 +1,8 @@
 use std::fmt;
 
 use crate::api::{
-    AuthorityTransition, DefinitionHash, DiffCertificate, FileDiagnostic, FnEffects, HoleAt,
-    HoleContext, Hover, InterfaceDiff, Location, OwnedSarifReport, PrefixTypability,
+    AuthorityTransition, DefHash, DefinitionHash, DiffCertificate, FileDiagnostic, FnEffects,
+    HoleAt, HoleContext, Hover, InterfaceDiff, Location, OwnedSarifReport, PrefixTypability,
     PublicInterface, RetireWithRequest, Symbol, WorkspaceChange,
 };
 use crate::compiler_control::{CompilerError, CompilerRequest};
@@ -92,6 +92,7 @@ pub enum QueryAnswer<'request> {
     InterfaceDiff(InterfaceDiff),
     DiffCertificate(DiffCertificate),
     DefHashes(Vec<DefinitionHash>),
+    GraphHash(DefHash),
     Formatted(String),
     FormatDiagnostics(Vec<Diagnostic>),
     Explain {
@@ -128,6 +129,7 @@ impl QueryAnswer<'_> {
             Self::InterfaceDiff(diff) => diff.retire_with_request(request),
             Self::DiffCertificate(certificate) => certificate.retire_with_request(request),
             Self::DefHashes(hashes) => hashes.retire_with_request(request),
+            Self::GraphHash(hash) => hash.retire_with_request(request),
             Self::Formatted(text) => text.retire_with_request(request),
             Self::FormatDiagnostics(diagnostics) => diagnostics.retire_with_request(request),
             Self::Explain {
@@ -176,6 +178,7 @@ impl serde::Serialize for QueryAnswer<'_> {
             Self::InterfaceDiff(diff) => diff.serialize(serializer),
             Self::DiffCertificate(certificate) => certificate.serialize(serializer),
             Self::DefHashes(hashes) => hashes.serialize(serializer),
+            Self::GraphHash(hash) => hash.serialize(serializer),
             Self::Formatted(text) => FormattedAnswer { text }.serialize(serializer),
             Self::FormatDiagnostics(diagnostics) => {
                 FormatDiagnosticsAnswer { diagnostics }.serialize(serializer)

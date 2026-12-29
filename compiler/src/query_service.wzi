@@ -280,6 +280,11 @@ pub fn call_entry(
             let found = try def_hash.collect(snapshot, "program")
             Ok(json.Value.Array(found.map(def_hash.structured)))
         }
+        Question.GraphHash => {
+            let file = tool_json.text(params, "file") ?? return Err("missing query file")
+            let (snapshot, _) = try file_of(service, file)
+            Ok(def_hash.graph_json(try def_hash.graph(snapshot, "program")))
+        }
         Question.Explain => {
             let code =
                 tool_json.text(params, "code") ?? return Err("missing diagnostic code")

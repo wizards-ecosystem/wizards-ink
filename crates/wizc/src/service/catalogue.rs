@@ -310,6 +310,16 @@ pub const QUERIES: &[Query] = &[
         )],
     },
     Query {
+        kind: QueryKind::GraphHash,
+        name: "graphHash",
+        summary: "The checked program's graph-1 content hash, covering its declarations and resolved function targets. Combine it with toolchain and external input identities for a result cache.",
+        params: &[text(
+            "file",
+            ParamRule::Required,
+            "path of a file in the program",
+        )],
+    },
+    Query {
         kind: QueryKind::Format,
         name: "format",
         summary: "One file in canonical style.",
@@ -384,6 +394,7 @@ pub(super) enum QueryKind {
     DiffCertificate,
     VersionCheck,
     DefHash,
+    GraphHash,
     Format,
     Explain,
     Explained,

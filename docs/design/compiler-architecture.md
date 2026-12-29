@@ -893,6 +893,7 @@ holes()                          fits(position)
 contextFor(position)             prefixTypability(position, revision)
 rename(position, new_name)       format(file)
 capabilities(file)               authorityTransition(file, source, positions, expectedRevision)
+defHash(file)                     graphHash(file)
 explain(code) / explained()
 ```
 

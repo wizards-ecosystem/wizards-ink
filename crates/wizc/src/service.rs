@@ -449,6 +449,7 @@ impl Service {
             QueryKind::Capabilities => self.capabilities_query(request, params),
             QueryKind::PublicInterface
             | QueryKind::DefHash
+            | QueryKind::GraphHash
             | QueryKind::InterfaceDiff
             | QueryKind::DiffCertificate
             | QueryKind::VersionCheck => self.interface_query(request, kind, params),
@@ -618,6 +619,10 @@ impl Service {
                 QueryKind::DefHash => QueryAnswer::DefHashes(
                     self.session_by(request, params, "file")?
                         .def_hashes_with_request(request)?,
+                ),
+                QueryKind::GraphHash => QueryAnswer::GraphHash(
+                    self.session_by(request, params, "file")?
+                        .graph_hash_with_request(request)?,
                 ),
                 QueryKind::InterfaceDiff => {
                     let (base, patch) = self.sessions_of(request, params)?;

@@ -8,6 +8,7 @@ import query_inputs.Snapshot
 import resolve
 import token.TokenKind
 import tool_json
+import typed
 import types
 import types.TypeId
 import view
@@ -114,6 +115,77 @@ pub fn collect(snapshot: Snapshot, side: String) -> Result<List<DefinitionHash>,
     Ok(answer)
 }
 
+pub fn graph(snapshot: Snapshot, side: String) -> Result<String, String> {
+    let hashes = try collect(snapshot, side)
+    let checked = snapshot.analysis.program
+    let found = checked.world
+    var nodes = List<String>()
+    var functions = Map<(Int, Int), String>()
+    for index in 0..snapshot.count {
+        let module = snapshot.modules[index]
+        let name = resolve.qualified(module.key)
+        let sha256 = try digest(
+            name,
+            "source",
+            module.outlined.syntax.source,
+            module.outlined.syntax.level,
+        )
+        nodes.push(graph_fields([name, "source", "", sha256]))
+    }
+    for hash in hashes {
+        let node = graph_fields([hash.module, hash.kind, hash.name, hash.sha256])
+        nodes.push(node)
+        if hash.kind == "fn" {
+            if let Declaration.Item(index, row) = hash.declaration {
+                functions[(found.hosts + index, row)] = node
+            }
+        }
+    }
+    var edges = List<String>()
+    for index in 0..snapshot.count {
+        for body in checked.modules[index].bodies {
+            let id = match body.owner {
+                typed.Owner.OfFunction(id) => id
+                _ => continue
+            }
+            let function = found.fns[id]
+            let caller = functions[(function.module, function.item)] ?? continue
+            var links = Set<String>()
+            for name in body.names {
+                if let Some(typed.Resolution.FunctionRef(target)) = name {
+                    links.add("{caller}{function_target(found, target)}")
+                }
+            }
+            for call in body.calls {
+                let call = call ?? continue
+                if let typed.Callee.CallsFunction(target) = call.callee {
+                    links.add("{caller}{function_target(found, target)}")
+                }
+            }
+            edges.extend(links.to_list())
+        }
+    }
+    let ordered = nodes.sorted()
+    let links = edges.sorted()
+    let canonical =
+        "graph-1\n{ordered.len()}\n{ordered.join("")}{links.len()}\n{links.join("")}"
+    Ok(hash_hex(crypto.sha256(canonical.encode_utf8())))
+}
+
+fn graph_fields(fields: List<String>) -> String {
+    var row = ""
+    for field in fields {
+        row = "{row}{field.encode_utf8().len()}:{field}"
+    }
+    row
+}
+
+fn function_target(found: World, id: Int) -> String {
+    let function = found.fns[id]
+    let module = found.modules.get(function.module).map(fn(home) { home.name }) ?? "std"
+    graph_fields([module, function.name])
+}
+
 fn rank_of(kind: ItemKind) -> Int? {
     match kind {
         ItemKind.StructDecl | ItemKind.ResourceDecl => Some(0)
@@ -177,12 +249,15 @@ fn digest(
             return Err("the declaration `{module}.{name}` has an invalid source span")
     }
     let formatted = try canonical(module, name, text, level)
-    let hash = crypto.sha256(formatted.encode_utf8())
+    Ok(hash_hex(crypto.sha256(formatted.encode_utf8())))
+}
+
+fn hash_hex(hash: Bytes) -> String {
     var digits = List<String>()
     for byte in hash {
         digits.push("{Int(byte):02x}")
     }
-    Ok(digits.join(""))
+    digits.join("")
 }
 
 pub fn canonical(
@@ -212,6 +287,15 @@ pub fn hash_json(sha256: String) -> json.Value {
     tool_json.object(
         [
             tool_json.member("scheme", json.Value.Text("fmt-1")),
+            tool_json.member("sha256", json.Value.Text(sha256)),
+        ],
+    )
+}
+
+pub fn graph_json(sha256: String) -> json.Value {
+    tool_json.object(
+        [
+            tool_json.member("scheme", json.Value.Text("graph-1")),
             tool_json.member("sha256", json.Value.Text(sha256)),
         ],
     )

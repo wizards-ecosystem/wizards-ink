@@ -1,13 +1,17 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt;
+use std::fmt::Write as _;
 
+use crate::RootDatabase;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
     admit_aggregate_owner, copy_prepaid_text, push_admitting_shell, retire_aggregate_owner,
     retire_text,
 };
 use crate::compiler_control::{CompilerError, CompilerRequest};
+use crate::fmt::FormatError;
 use crate::package::Version;
+use wizexec::sha256::sha256_hex;
 
 use super::{NominalAuthority, ProgramView, RetireWithRequest, Session};
 use declared::{Declared, body_text};
@@ -362,6 +366,87 @@ impl Session {
         declared::retire_all(request, declared)?;
         Ok(rows)
     }
+
+    pub fn graph_hash_with_request(
+        &self,
+        request: &CompilerRequest,
+    ) -> Result<DefHash, InterfaceError> {
+        let mut targets = declared::Targets::default();
+        let declared = declared::read(self, request, "program", Some(&mut targets))?;
+        let result = (|| {
+            let names = targets.function_names();
+            let mut nodes = Vec::new();
+            let mut edges = Vec::new();
+            let database = RootDatabase::default();
+            for data in &self.modules {
+                request.poll()?;
+                let formatted = match crate::fmt::format_file_with_request(
+                    request,
+                    &database,
+                    &data.path,
+                    &data.source,
+                    data.level(),
+                ) {
+                    Ok(formatted) => formatted,
+                    Err(FormatError::Compiler(error)) => return Err(error.into()),
+                    Err(FormatError::Diagnostics(_)) => {
+                        return Err(InterfaceError::Unformattable {
+                            module: data.name.clone(),
+                            name: "source".to_string(),
+                        });
+                    }
+                };
+                request.control().work(formatted.len() as u64 / 64 + 1)?;
+                nodes.push(graph_fields(&[
+                    &data.name,
+                    "source",
+                    "",
+                    &sha256_hex(formatted.as_bytes()),
+                ]));
+            }
+            for declaration in &declared {
+                request.control().work(1)?;
+                let node = graph_fields(&[
+                    &declaration.module,
+                    declaration.kind,
+                    &declaration.name,
+                    &declaration.hash.sha256,
+                ]);
+                let mut reached = BTreeSet::new();
+                for target in &declaration.resolved {
+                    request.control().work(1)?;
+                    if let Some((module, function)) = names.get(target) {
+                        reached.insert(format!("{node}{}", graph_fields(&[module, function])));
+                    }
+                }
+                edges.extend(reached);
+                nodes.push(node);
+            }
+            nodes.sort_unstable();
+            edges.sort_unstable();
+            let canonical = format!(
+                "graph-1\n{}\n{}{}\n{}",
+                nodes.len(),
+                nodes.concat(),
+                edges.len(),
+                edges.concat()
+            );
+            Ok(DefHash {
+                scheme: "graph-1",
+                sha256: sha256_hex(canonical.as_bytes()),
+            })
+        })();
+        declared::retire_all(request, declared)?;
+        result
+    }
+}
+
+fn graph_fields(fields: &[&str]) -> String {
+    let mut row = String::new();
+    for field in fields {
+        let _ = write!(row, "{}:{field}", field.len());
+    }
+    row
 }
 
 struct Sides {
