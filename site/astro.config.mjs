@@ -223,6 +223,16 @@ export default defineConfig({
           ],
         },
         {
+          label: "Measurements",
+          items: [
+            { slug: "design/evidence/benchmarks" },
+            { slug: "design/evidence/linked-results" },
+            { slug: "design/evidence/memory-results" },
+            { slug: "design/evidence/runtime-results" },
+            { slug: "design/evidence/scale-results" },
+          ],
+        },
+        {
           label: "Project",
           items: [
             { slug: "project/documentation" },

@@ -35,9 +35,12 @@ The evidence words are defined in [design/formal.md](../design/formal.md#evidenc
 | Editors and tools can ask the compiler for diagnostics, types and the values that fit a hole | `implemented`, with the language server and part of the queries `tested`: [saved sessions](../evaluate.md#ask-the-compiler) |
 | The compiler written in Wizzy handles a subset of programs that includes its own source | `tested` against the Rust compiler: [reproducing the compiler](../design/compiler-architecture.md#reproducing-the-compiler) |
 
-Measurements are in the [memory results](../../benchmarks/memory/RESULTS.md) and the
-[scale results](../../benchmarks/scale/RESULTS.md), with the machine, the commit and every row,
-slower ones included. Quote a ratio only with those.
+The [linked native results](../../benchmarks/LINKED_RESULTS.md) time 19 standalone
+workloads built by the self-hosted compiler. Rust was faster on all eight workloads
+paired with the bytecode VM in the [runtime results](../../benchmarks/runtime/RESULTS.md).
+The [compiler results](../../benchmarks/scale/RESULTS.md) measure editor operations on
+three projects of more than a million lines each. See the [method](../../benchmarks/README.md)
+for the machine and sample counts. Quote a ratio with its workload, host and full table.
 
 ## How the parts connect
 

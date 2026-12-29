@@ -1,6 +1,6 @@
 # Memory results
 
-This page holds the current record. Every earlier run and the raw records are at the
+This run measured the native engine retired by [ADR-0236](../../docs/decisions/0236-native-code-holds-machine-values-and-runs-each-task-on-its-own-stack.md). Earlier runs and raw records are at the
 [evidence tag](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/benchmarks/memory/RESULTS.md).
 
 ## Candidate 80cf76c on the laptop reference machine

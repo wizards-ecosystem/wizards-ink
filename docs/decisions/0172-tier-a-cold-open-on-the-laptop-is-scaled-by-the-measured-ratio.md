@@ -14,7 +14,7 @@
 The first Tier A run on the laptop runner, of the M1 candidate `52e456e2` on 2026-10-29,
 met every Tier A bound but one: the regular 100K workload opened in 7.330 s against a
 cold-open bound of 5 s set on the owner's desktop (the record is identified in
-[RESULTS.md](../../benchmarks/scale/RESULTS.md#2026-10-29-the-laptop-runners-host-ratio)).
+[RESULTS.md](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/benchmarks/scale/RESULTS.md#2026-10-29-the-laptop-runners-host-ratio)).
 ADR-0171 named the laptop the reference machine and said what follows when a bound is missed
 only because the laptop is slower: the desktop's revision `0476ae39` is measured again on
 the laptop under the same conditions, the ratio between the two hosts is recorded, and a

@@ -21,6 +21,21 @@ python3 benchmarks/run.py results RUN.json   # rewrites that suite's RESULTS.md
 | `compiler` | The Wizzy compiler (`compiler/`) checking its own project and typing the bodies of every example; stage 0 opening the generated [scale](scale/README.md) projects | The Wizzy compiler's VM counters; stage 0's work and storage units for a cold open; `perf stat` user instructions for `wzi check compiler` when `perf` can count them, otherwise the record says why it could not | Cold open and the editor operations at `--lines` (100,000 by default) |
 | `linked` | All Are We Fast Yet ports, including Havlak, and all seven memory workloads at their full default size | Each executable must match its committed `.stdout` (Are We Fast Yet) or `.full.stdout` (memory) byte for byte | Builds with the supplied staged `wzi`, pins one allowed Linux CPU, and times each executable as a fresh process. An optional staged reference is built and timed identically. |
 
+## Measured results
+
+All three December 29 runs used the same Intel Core i7-10510U machine.
+
+- The [linked native results](LINKED_RESULTS.md) cover 19 standalone executables built by
+  the self-hosted compiler from `dc80a5f35`. The workloads and harness came from
+  `5929066b1`. Each workload had 14 timed launches with one compiler candidate.
+- The [runtime results](runtime/RESULTS.md) compare the bytecode VM with Rust.
+  Rust was faster on all eight paired workloads.
+- The [compiler results](scale/RESULTS.md) cover three projects of more than a million
+  lines each. All three opened within 40 seconds. Completion and rename exceeded their
+  [reference times](scale/README.md#thresholds).
+
+The [older memory comparison](memory/RESULTS.md) used the retired native engine.
+
 Counters do not depend on the machine or its load, so they are the regression signal: `compare`
 flags any that moved by more than half a percent. A program whose result depends on host network
 timing (`http`, `crawl`) is timed but not counted, and one that reads standard input is counted but not timed. Wall time, peak RSS and binary size are information

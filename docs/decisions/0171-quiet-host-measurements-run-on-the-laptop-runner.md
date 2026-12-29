@@ -16,7 +16,7 @@
 
 Every published threshold in [benchmarks/scale/README.md](../../benchmarks/scale/README.md)
 is a bound on one sample on the reference machine of the retained record, and the
-retained records in [RESULTS.md](../../benchmarks/scale/RESULTS.md) were measured on the
+retained records in [RESULTS.md](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/benchmarks/scale/RESULTS.md) were measured on the
 owner's desktop (Windows 11, Intel Core i7-13700KF, 24 logical processors). That machine is
 the owner's working computer: it is never quiet, and since 2026-10-25 every build and
 measurement has moved off it. The ADR-0163 memory gate and the retention soak were
@@ -78,7 +78,7 @@ changes; the retained desktop records keep their dates and hosts.
 The first laptop `benchmarks/scale/gate-<date>.json` for Tier A at 10K and 100K lines
 and the first laptop `benchmarks/memory/gate-<date>.json` are retained, each naming the
 host, and the G-028 and ADR-0163 entries of the M1 declaration cite them.
-[RESULTS.md](../../benchmarks/scale/RESULTS.md) gains a section for the run that names the
+[RESULTS.md](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/benchmarks/scale/RESULTS.md) gains a section for the run that names the
 laptop.
 
 ## Rationale

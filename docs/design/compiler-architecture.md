@@ -772,8 +772,8 @@ Effect analysis retains immutable results with validated semantic dependencies. 
 are solved together. The unifier shares canonical composite types while expanded
 type size still obeys ADR-0121. These mechanisms are `implemented` and `tested` in
 the [spine record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/compiler-owned-spine-2026-10-02.md). The
-[October 10 matrix](../../benchmarks/scale/RESULTS.md#2026-10-10-current-compiler-matrix)
-met Tier A on the desktop. On the laptop the [M1 candidate](../../benchmarks/scale/RESULTS.md#candidate-80cf76c-on-the-laptop-reference-machine)
+[October 10 matrix](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/benchmarks/scale/RESULTS.md#2026-10-10-current-compiler-matrix)
+met Tier A on the desktop. On the laptop the [M1 candidate](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/benchmarks/scale/RESULTS.md#candidate-80cf76c-on-the-laptop-reference-machine)
 opened in 7.246 s against the original laptop allowance of 7.41 s. The current cold-open
 reference value is 5 s. These values are information ([ADR-0176](../decisions/0176-performance-numbers-are-information-not-doors.md)).
 [STATUS.md](../../STATUS.md) states the invalidation limit and
@@ -865,7 +865,7 @@ isolated candidates on the session's database, retaining unchanged module inputs
 altering its published versions. Request-local source admission shares genuine immutable
 owners after validation; full-value collision checks and source limits remain enforced.
 These paths are `implemented` and `tested`; their full-source validation cost remains
-inside the [current scale measurements](../../benchmarks/scale/RESULTS.md#2026-10-10-current-compiler-matrix),
+inside the [million-line measurements](../../benchmarks/scale/RESULTS.md#stage-0-editor-operations),
 alongside repeated edits, concurrent clients and process resident memory.
 
 ### Execution is a fallible transition

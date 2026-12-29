@@ -153,12 +153,14 @@ These runs predate the native engine in
 [ADR-0236](docs/decisions/0236-native-code-holds-machine-values-and-runs-each-task-on-its-own-stack.md).
 `wzi run` executes on the VM.
 
-On the same machine and revision, a one-token edit in a 100,000-line project rechecks in 0.747 s, and
-the project opens cold in 7.246 s
-([scale results](benchmarks/scale/RESULTS.md#candidate-80cf76c-on-the-laptop-reference-machine)). Every
-number is information, not a gate
-([ADR-0176](docs/decisions/0176-performance-numbers-are-information-not-doors.md)), and the M1
-runs are at the [evidence tag](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/benchmarks/memory/RESULTS.md).
+The [December 29 benchmarks](benchmarks/README.md#measured-results) cover 19 linked native
+programs, the VM and three projects of over a million lines each. On the Core i7-10510U,
+stage 0 at `5929066b1` opened the projects in 38.356 to 39.891 seconds. One-token edits
+took 3.861 to 13.851 seconds. Each operation has one sample per shape
+([scale results](benchmarks/scale/RESULTS.md#stage-0-editor-operations)).
+The [M1 measurements](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/benchmarks/scale/RESULTS.md)
+used smaller projects. [ADR-0176](docs/decisions/0176-performance-numbers-are-information-not-doors.md)
+treats these values as reference points.
 
 ## Distribution
 

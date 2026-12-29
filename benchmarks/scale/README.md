@@ -135,15 +135,22 @@ when it exits.
 
 ## Qualification limits
 
-The example does not establish a quiet host. Bounded smoke runs while other work compiles
-validate the measurement path; their timings do not establish a regression or a comparison
-with Tier A. The coordinator retains separate pre-change and final integrated release
-artifacts and schedules qualification on a quiet host. Raw samples from one machine do
-not establish a general latency distribution. The
-[October 10 matrix](RESULTS.md#2026-10-10-current-compiler-matrix)
-met Tier A on the desktop. On the laptop, [`80cf76c`](RESULTS.md#candidate-80cf76c-on-the-laptop-reference-machine)
+The example does not establish a quiet host. A record reports the host and load under which
+it ran. Raw samples from one machine do not establish a general latency distribution. The
+[October 10 matrix](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/benchmarks/scale/RESULTS.md#2026-10-10-current-compiler-matrix)
+met Tier A on the desktop. On the laptop, [`80cf76c`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/benchmarks/scale/RESULTS.md#candidate-80cf76c-on-the-laptop-reference-machine)
 opened in 7.246 s, inside the original laptop allowance of 7.41 s and above the 5 s reference value.
-A current 1M-line record has yet to be reported; the 2026-10-09 matrix at the evidence tag retains the preceding
-edit, completion and rename results above Tier B's values. Semantic reuse counts and
-opaque identities come from the integrated checker API; the compiler's independent
-semantic and rollback controls are separate evidence from this latency harness.
+
+The [December 29 record](RESULTS.md#stage-0-editor-operations) measures three projects of
+1,002,500 to 1,053,377 lines on the Intel Core i7-10510U machine named in the
+[companion linked run](../LINKED_RESULTS.md). One cold open per shape took 38.356 to
+39.891 seconds, within Tier B's 60-second reference. Single no-op edits took 12.246 to
+14.770 ms, one-token edits took 3.861 to 13.851 seconds, completions took 14.972 to
+15.690 seconds, and renames took 18.817 to 26.014 seconds. Those four operations exceed
+Tier B's reference values. Hover took 8.857 to 11.271 ms, crossing the 10 ms reference in
+two shapes. The benchmark process peaked at 7.275 to 8.756 GiB. All eight repeated edits
+and all 32 replies from four clients completed for each shape. Each cold open and named
+editor operation is one sample. The repeated-edit and client percentiles use their
+recorded samples. Semantic reuse counts and opaque identities come from the integrated
+checker API. The compiler's independent semantic and rollback controls are separate
+evidence from this latency harness.

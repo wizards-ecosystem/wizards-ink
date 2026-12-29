@@ -56,7 +56,13 @@ const exactRoutes = [
   ["docs/launch/positioning.md", "project/launch/positioning", "Positioning"],
   ["docs/launch/press.md", "project/launch/press", "Press and evidence"],
   ["docs/launch/readiness.md", "project/launch/readiness", "Launch readiness"],
+  ["benchmarks/README.md", "design/evidence/benchmarks", "Benchmark methods"],
   ["benchmarks/memory/README.md", "design/evidence/memory", "Memory evidence"],
+  [
+    "benchmarks/LINKED_RESULTS.md",
+    "design/evidence/linked-results",
+    "Linked native results",
+  ],
   [
     "benchmarks/memory/RESULTS.md",
     "design/evidence/memory-results",
@@ -66,6 +72,11 @@ const exactRoutes = [
     "benchmarks/runtime/README.md",
     "design/evidence/runtime",
     "Runtime evidence",
+  ],
+  [
+    "benchmarks/runtime/RESULTS.md",
+    "design/evidence/runtime-results",
+    "Runtime measurement results",
   ],
   ["benchmarks/scale/README.md", "design/evidence/scale", "Scale evidence"],
   [
