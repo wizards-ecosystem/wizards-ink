@@ -200,7 +200,7 @@ impl<'budget> Walk<'budget> {
                 let found = self.name_effects(expr)?;
                 self.place_fn_value(expr, position, found)?;
             }
-            ExprKind::Field { .. } if self.names_module_value(expr)? => {
+            ExprKind::Field { .. } if self.is_qualified_name(expr)? => {
                 let found = self.name_effects(expr)?;
                 self.place_fn_value(expr, position, found)?;
             }
@@ -964,13 +964,9 @@ impl<'budget> Walk<'budget> {
         Ok(())
     }
 
-    /// Whether `module.name` names a function, a builtin or a constant, which reaches what naming it unqualified does.
-    fn names_module_value(&self, expr: ExprId) -> Result<bool, CompilerError> {
+    fn is_qualified_name(&self, expr: ExprId) -> Result<bool, CompilerError> {
         self.budget.lookup(4)?;
-        Ok(matches!(
-            self.tables.name_resolutions.get(&expr),
-            Some(NameRes::Fn(_) | NameRes::Builtin(_) | NameRes::Const(_))
-        ))
+        Ok(self.tables.name_resolutions.contains_key(&expr))
     }
 
     fn method_field_row(
