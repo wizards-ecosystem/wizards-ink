@@ -272,6 +272,7 @@ decision instead.
 | [0259](0259-a-private-name-grant-admits-its-resolved-addresses.md) | A private name grant admits loopback and private addresses resolved for the granted name and port |
 | [0260](0260-direct-host-observations-replay-at-their-effect-index.md) | File existence, terminal status and clock readings replay as typed observations |
 | [0261](0261-replaying-a-recording-preserves-its-observed-inputs.md) | A replay retains consumed inputs, including ordinary random draws |
+| [0262](0262-http-exchanges-bound-framing-and-keep-request-headers-on-one-hop.md) | HTTP exchanges bound framing and keep request headers on one hop |
 
 ## Researched and not taken
 
