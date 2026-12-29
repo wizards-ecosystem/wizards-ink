@@ -14,7 +14,7 @@ use NodeKind::ErrorTree;
 use TokenKind as T;
 
 use crate::compiler_control::budget::Budget;
-use crate::compiler_control::materialize::next_len;
+use crate::compiler_control::materialize::{next_len, retire_owned_text, text_eq};
 use crate::compiler_control::{CompilerError, CompilerUsage};
 use crate::diagnostics::{Applicability, Diagnostic};
 use crate::syntax::kind::NodeKind;
@@ -418,7 +418,22 @@ impl<'source, M: Budget> Parser<'source, '_, M> {
         if self.at(T::Error)? {
             return Ok(());
         }
-        let diagnostic = self.meter.diagnostic(code, self.current_span()?, message)?;
+        let span = self.current_span()?;
+        for previous in self.diagnostics.iter().rev() {
+            self.meter.work(1)?;
+            if previous.span != span {
+                break;
+            }
+            if previous.code == code && previous.labels.is_empty() && previous.fixits.is_empty() {
+                let rendered = self.meter.format_text(message)?;
+                let repeated = text_eq(self.meter, &previous.message, &rendered)?;
+                retire_owned_text(self.meter, rendered)?;
+                if repeated {
+                    return Ok(());
+                }
+            }
+        }
+        let diagnostic = self.meter.diagnostic(code, span, message)?;
         self.push_diagnostic(diagnostic)
     }
 

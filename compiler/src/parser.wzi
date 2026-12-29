@@ -421,7 +421,19 @@ pub fn error_here(p: inout Parser, code: String, message: String) {
         return
     }
     let (start, end) = current_span(p)
-    error_at(&p, code, start, end, message)
+    let issue = report.error(code, start, end, message)
+    var at = p.diagnostics.len()
+    while at > 0 {
+        at -= 1
+        let previous = p.diagnostics[at]
+        if previous.start != start || previous.end != end {
+            break
+        }
+        if previous == issue {
+            return
+        }
+    }
+    p.diagnostics.push(issue)
 }
 
 /// Refuses the current token as an error node; a string goes whole, so its insides are never read as code.
