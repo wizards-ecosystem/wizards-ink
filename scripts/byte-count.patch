@@ -1,8 +1,8 @@
 diff --git a/compiler/src/bodies.wzi b/compiler/src/bodies.wzi
-index 7b6de40..e940b20 100644
+index a83b57f..2fc958f 100644
 --- a/compiler/src/bodies.wzi
 +++ b/compiler/src/bodies.wzi
-@@ -4153,7 +4153,7 @@ fn suggestion(c: inout Checker, written: String) -> String? {
+@@ -4173,7 +4173,7 @@ fn suggestion(c: inout Checker, written: String) -> String? {
  }
  
  fn charge_nearness(c: inout Checker, name: String, written: String) -> Bool {
@@ -25,10 +25,10 @@ index d5d1349..fcdc632 100644
  }
  
 diff --git a/compiler/src/foreign.wzi b/compiler/src/foreign.wzi
-index 65223c3..b311948 100644
+index d872952..239f791 100644
 --- a/compiler/src/foreign.wzi
 +++ b/compiler/src/foreign.wzi
-@@ -1387,7 +1387,7 @@ fn span(s: Syntax, written: NodeId?) -> (Int, Int) {
+@@ -1408,7 +1408,7 @@ fn span(s: Syntax, written: NodeId?) -> (Int, Int) {
  pub fn integer(text: String, signed: Bool) -> Int? {
      let negative = signed && text.starts_with("-")
      let digits = if negative || text.starts_with("+") {
@@ -323,10 +323,10 @@ index d9e3e76..1112534 100644
              holes.push(
                  tool_json.object(fields(snapshot, describe(snapshot, index, hole))),
 diff --git a/compiler/src/query_service.wzi b/compiler/src/query_service.wzi
-index dffdd62..e93dc4b 100644
+index d2a623e..a5ee2dc 100644
 --- a/compiler/src/query_service.wzi
 +++ b/compiler/src/query_service.wzi
-@@ -453,7 +453,7 @@ pub fn read(service: Service, request: inout Request) -> Result<(), String> {
+@@ -458,7 +458,7 @@ pub fn read(service: Service, request: inout Request) -> Result<(), String> {
              rows += sources.len()
          }
          for module in program.snapshot.modules {
@@ -335,7 +335,7 @@ index dffdd62..e93dc4b 100644
          }
      }
      query_accounting.charge(&request, 1 + bytes + rows, 1 + bytes)
-@@ -907,17 +907,17 @@ fn admit(
+@@ -934,17 +934,17 @@ fn admit(
          let target = match program.target {
              Target.File(path) | Target.Project(path) | Target.Virtual(path) => path
          }
@@ -518,7 +518,7 @@ index db68860..9e35af0 100644
      }
  }
 diff --git a/compiler/src/tool_lsp.wzi b/compiler/src/tool_lsp.wzi
-index 8ac9075..8316eb0 100644
+index a38e605..cb352ce 100644
 --- a/compiler/src/tool_lsp.wzi
 +++ b/compiler/src/tool_lsp.wzi
 @@ -350,7 +350,7 @@ fn encode_replies(request: inout Request, replies: List<Outgoing>) -> List<Strin

@@ -142,6 +142,7 @@ job stays on the reference host.
 
 ```sh
 gh workflow run verify.yml --ref <branch> -f checks="land changed"
+gh workflow run verify.yml --ref main -f checks="algorithms migration" -f ref=<full commit SHA>
 gh workflow run verify.yml --ref main -f checks=night -f ref=<full commit SHA>
 gh workflow run verify.yml --ref main -f checks=fixed-point -f ref=<full commit SHA>
 ```

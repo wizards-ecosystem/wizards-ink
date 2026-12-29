@@ -256,6 +256,31 @@ BENCH_OUT = Path.home() / "wizzy-bench"
 SUITES = ("runtime", "memory", "compiler")
 
 
+def algorithms(root: Path) -> str | None:
+    command = [PY, "evals/leetcode/compare.py", "--wzi", str(release_wzi()), "--output", str(OUT / "algorithms.json")]
+    return "the algorithm comparison failed" if run(command, root).returncode else None
+
+
+def migration(root: Path) -> str | None:
+    OUT.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(prefix="wizzy-migration-") as directory:
+        for frontend in ("stage0", "wizzy"):
+            staged = Path(directory) / frontend
+            evidence = Path(directory) / f"migration-{frontend}"
+            build = [PY, "scripts/toolchain.py", str(staged), "--frontend", frontend, "--rehearsal-level"]
+            if run(build, root).returncode:
+                return f"could not stage the {frontend} rehearsal toolchain"
+            result = run([
+                PY, "scripts/rehearse_migration.py", "--wzi", str(staged / "bin" / f"wzi{EXE}"),
+                "--resolutions", "scripts/byte-count.patch", "--out", str(evidence),
+            ], root)
+            if evidence.exists():
+                shutil.make_archive(str(OUT / evidence.name), "gztar", evidence)
+            if result.returncode:
+                return f"the {frontend} migration failed"
+    return None
+
+
 def tool_frontends(root: Path) -> str | None:
     if sys.platform != "linux":
         if run([*RELEASE_WZI, "-p", "wizhost"], root).returncode:
@@ -327,6 +352,8 @@ MIRI: tuple[Command, ...] = (
 )
 
 DEEP: dict[str, tuple[Step, ...]] = {
+    "algorithms": (RELEASE_WZI, algorithms),
+    "migration": (migration,),
     "sanitizers": (ASAN, *MIRI),
     "images": (
         (*TEST, "-p", "wizc", "--lib", "--", "vm::verify::"),
