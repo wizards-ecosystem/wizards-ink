@@ -326,7 +326,9 @@ impl Projection<'_, '_> {
         let result = (|| {
             for name in &names {
                 meter.work(1)?;
-                self.append_dot_candidates(module, name, receiver, caller, output, capacity)?;
+                if !name.is_empty() && !crate::check::world::is_anonymous(name) {
+                    self.append_dot_candidates(module, name, receiver, caller, output, capacity)?;
+                }
             }
             meter.poll()
         })();

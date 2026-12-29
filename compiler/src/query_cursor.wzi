@@ -50,8 +50,8 @@ pub fn under(s: Syntax, offset: Int) -> Under {
     var pending = [(root, root)]
     while let Some((node, parent)) = pending.pop() {
         // A tree the parser made for what is not there has no place, and stands for all its parent is.
-        let empty =
-            view.kind(s, node) == ErrorTree && view.start(s, node) == view.end(s, node)
+        let kind = view.kind(s, node)
+        let empty = kind == ErrorTree && view.start(s, node) == view.end(s, node)
         let placed = if empty { parent } else { node }
         let start = view.start(s, placed)
         let end = view.end(s, placed)
@@ -59,20 +59,21 @@ pub fn under(s: Syntax, offset: Int) -> Under {
             continue
         }
         let written = Spot(node, form: Written, start, end)
-        if empty {
-            if holds_error(s, parent, node) {
-                found.expressions.push(Spot(node: parent, form: Absent, start, end))
+        let failed = kind == ErrorTree && holds_error(s, parent, node)
+        if empty || failed {
+            if failed {
+                let expression = if empty {
+                    Spot(node: parent, form: Absent, start, end)
+                } else {
+                    written
+                }
+                found.expressions.push(expression)
             }
             if is_pattern(s, parent, node) {
                 found.patterns.push(written)
             }
             continue
         }
-        if view.kind(s, node) == ErrorTree && holds_error(s, parent, node) {
-            found.expressions.push(written)
-            continue
-        }
-        let kind = view.kind(s, node)
         if kind != BreakStmt && kind != ContinueStmt {
             let value = match kind {
                 LetStmt | ConstItem => view.value_after(s, node, Eq)

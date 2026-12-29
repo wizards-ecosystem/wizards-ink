@@ -7557,6 +7557,9 @@ pub fn receiver_candidates(
     }
     var candidates = List<(String, typed.Callee)>()
     for name in names.to_list().sorted() {
+        if name == "" {
+            continue
+        }
         for tier in dot_tiers(&c, name, receiver) {
             if tier.len() == 0 {
                 continue
