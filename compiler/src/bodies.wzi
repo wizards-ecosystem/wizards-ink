@@ -94,6 +94,7 @@ struct Catalog {
     fns: Map<(Int, String), List<Int>>
     builtins: Map<(Int, String), List<Int>>
     consts: Map<(Int, String), Int>
+    unnamed_enums: Map<Int, List<Int>>
 }
 
 /// The compiler-owned types the body pass names, found once per world.
@@ -186,7 +187,7 @@ struct Checker {
     used: List<Int>
     discarded: List<(NodeId, TypeId)>
     /// The types of written holes and unknowns derived from them.
-    hole_roots: List<TypeId>
+    hole_roots: List<(NodeId?, TypeId)>
     /// The locals read in a rejected function, and the names of such functions, and where each is declared.
     marks: Map<Int, view.Word>
     scope_depth: Int
@@ -619,6 +620,7 @@ fn enter(c: inout Checker, unit: Unit, module: Int) {
     for (_, def) in c.world.modules[module].types {
         holders.push(def)
     }
+    holders.extend(c.catalog.unnamed_enums[module] ?? [])
     holders.extend(world.variant_enums(c.world))
     for def in holders {
         let variants = c.world.defs[def].variants
@@ -683,7 +685,16 @@ fn catalog(found: World) -> Catalog {
     for at in 0..found.consts.len() {
         consts[(found.consts[at].module, found.consts[at].name)] = at
     }
-    Catalog(fns, builtins, consts)
+    var unnamed_enums = Map<Int, List<Int>>()
+    for at in 0..found.defs.len() {
+        let def = found.defs[at]
+        if def.name == "" && def.kind == DefKind.EnumDef {
+            var local = unnamed_enums[def.module] ?? []
+            local.push(at)
+            unnamed_enums[def.module] = local
+        }
+    }
+    Catalog(fns, builtins, consts, unnamed_enums)
 }
 
 /// Starts a body: a fresh inference, no locals, and the type parameter names its types show by.
@@ -932,17 +943,20 @@ fn finish(c: inout Checker) {
                     open.add(node.index)
                 }
             }
-            if view.kind(c.s, node) == HoleExpr {
-                let found = infer.resolved(c.infer, &c.world.types, entry.ty)
-                let expected = match c.world.types.kind(found) {
-                    Unsolved(_) | Failed => None
-                    _ => Some(types.display(c.world.types, names, found))
-                }
-                holes[node.index] = typed.Hole(expected, ty: found)
-            }
         }
     }
-    for ty in c.hole_roots {
+    for (written, ty) in c.hole_roots {
+        if let Some(node) = written {
+            let found = infer.resolved(c.infer, &c.world.types, ty)
+            let expected = match c.world.types.kind(found) {
+                Unsolved(_) | Failed => None
+                _ => Some(types.display(c.world.types, names, found))
+            }
+            holes[node.index] = typed.Hole(expected, ty: found)
+        }
+    }
+    let before_holes = if c.hole_roots.len() > 0 { Some(c.infer) } else { None }
+    for (_, ty) in c.hole_roots {
         infer.settle_uninhabited(&c.infer, &c.world.types, ty)
     }
     var unreached = List<NodeId>()
@@ -1131,17 +1145,20 @@ fn finish(c: inout Checker) {
     body.marks = c.marks
     for (index, pending) in c.calls.entries {
         let site = NodeId(index)
-        let settled = settled_call(&c, &memo, pending, site, ended: true)
+        let settled = settled_call(
+            &c,
+            &memo,
+            pending,
+            site,
+            ended: true,
+            before_holes: before_holes,
+        )
         if recovered.contains(index) {
             continue
         }
         if let Some(at) = typed.row(body, site) {
             body.calls[at] = Some(settled)
         }
-    }
-    check_discarded(&c, &memo, names)
-    for (start, end) in unknown {
-        cannot_infer_at(&c, start, end, "the type here can't be inferred: annotate it")
     }
     for flow in c.infer.flows {
         let row = flow.into.map(fn(found) { infer.row(c.infer, found) })
@@ -1279,6 +1296,10 @@ fn finish(c: inout Checker) {
         }
     }
     c.diagnostics.extend(exclusivity.check(c.s, body, &c.world.types.meter))
+    check_discarded(&c, &memo, names)
+    for (start, end) in unknown {
+        cannot_infer_at(&c, start, end, "the type here can't be inferred: annotate it")
+    }
     c.bodies.push(body)
 }
 
@@ -1425,6 +1446,7 @@ fn settled_call(
     pending: Pending,
     site: NodeId,
     ended: Bool,
+    before_holes: infer.Infer? = None,
 ) -> typed.Call {
     var type_args = List<TypeId>()
     for ty in pending.type_args {
@@ -1455,10 +1477,7 @@ fn settled_call(
         _ => None
     }
     for witness in pending.witnesses {
-        let subject = type_args.get(witness.param) ?? c.world.types.failed()
-        let wanted = witness
-            .args
-            .map(fn(arg) { c.world.types.instantiate(arg, type_args) })
+        let (subject, wanted) = witness_types(&c, witness, type_args)
         let answer = entail.entails(
             &c.world,
             c.known,
@@ -1471,15 +1490,32 @@ fn settled_call(
             entail.Entailment.Holds =>
                 evidence.push(evidence_for(&c, held, subject, witness.wanted, wanted))
             entail.Entailment.Missing => {
-                missing_interface(
-                    &c,
-                    site,
-                    pending.callee,
-                    subject,
-                    witness.wanted,
-                    wanted,
-                )
                 evidence.push(typed.Evidence.Unmet)
+                let (checked, args) = if let Some(earlier) = before_holes {
+                    let prior = pending
+                        .type_args
+                        .map(
+                            fn(ty) {
+                                infer.resolved(earlier, &c.world.types, ty, failing: true)
+                            },
+                        )
+                    let (value, args) = witness_types(&c, witness, prior)
+                    if entail.entails(
+                        &c.world,
+                        c.known,
+                        value,
+                        witness.wanted,
+                        args,
+                        held,
+                    )
+                        != entail.Entailment.Missing {
+                        continue
+                    }
+                    (value, args)
+                } else {
+                    (subject, wanted)
+                }
+                missing_interface(&c, site, pending.callee, checked, witness.wanted, args)
             }
             entail.Entailment.Unknown => {
                 let open =
@@ -1676,6 +1712,16 @@ fn require_copyable(
         "`{name}` takes copyable values, and {detail}",
     )
     c.diagnostics.push(report.with_fix(diagnostic, report.suggest(help, [])))
+}
+
+fn witness_types(
+    c: inout Checker,
+    witness: world.Witness,
+    type_args: List<TypeId>,
+) -> (TypeId, List<TypeId>) {
+    let subject = type_args.get(witness.param) ?? c.world.types.failed()
+    let args = witness.args.map(fn(arg) { c.world.types.instantiate(arg, type_args) })
+    (subject, args)
 }
 
 fn missing_interface(
@@ -2446,7 +2492,7 @@ fn synthesize(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
         }
         HoleExpr => {
             let ty = expected ?? fresh(&c)
-            c.hole_roots.push(ty)
+            c.hole_roots.push((Some(node), ty))
             ty
         }
         RejectedStringExpr => {
@@ -3324,7 +3370,7 @@ fn element_of(c: inout Checker, iterable: NodeId, ty: TypeId) -> TypeId {
         Unsolved(_) if through_hole(&c, found) => {
             c.deferred.push(Deferred(site: iterable, selector: found, check: Iteration))
             let element = fresh(&c)
-            c.hole_roots.push(element)
+            c.hole_roots.push((None, element))
             element
         }
         Unsolved(_) => {
@@ -4216,19 +4262,19 @@ fn ambiguous_variant(c: inout Checker, word: view.Word, candidates: List<(Int, I
     var qualifiers = Set<String>()
     for (def, _) in candidates {
         let names = types.keys().filter(fn(name) { types[name] == Some(def) }).sorted()
-        qualifiers.add(names.get(0) ?? c.world.defs[def].name)
+        let qualifier = names.get(0) ?? c.world.defs[def].name
+        if qualifier != "" {
+            qualifiers.add(qualifier)
+        }
     }
     let choices = qualifiers
         .to_list()
         .sorted()
         .map(fn(qualifier) { "{qualifier}.{word.text}" })
         .join(" or ")
-    error_word(
-        &c,
-        "ambiguous-variant",
-        word,
-        "`{word.text}` is declared by more than one enum; write {choices}",
-    )
+    let message = "`{word.text}` is declared by more than one enum"
+    let advice = if choices == "" { message } else { "{message}; write {choices}" }
+    error_word(&c, "ambiguous-variant", word, advice)
 }
 
 fn protected_variant(c: Checker, owner: String, written: String) -> (Int, Int)? {
@@ -5344,7 +5390,7 @@ fn through_hole(c: inout Checker, ty: TypeId) -> Bool {
     }
     let found = shallow(&c, ty)
     if let Unsolved(_) = c.world.types.kind(found) {
-        for root in c.hole_roots {
+        for (_, root) in c.hole_roots {
             if infer.open_in(c.infer, &c.world.types, found, root) {
                 return true
             }
@@ -5841,7 +5887,7 @@ fn provided(target: Target) -> Bool {
 
 fn hole_root(c: inout Checker) -> TypeId {
     let ty = fresh(&c)
-    c.hole_roots.push(ty)
+    c.hole_roots.push((None, ty))
     ty
 }
 

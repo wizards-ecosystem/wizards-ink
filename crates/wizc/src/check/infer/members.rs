@@ -2,7 +2,7 @@ use crate::ast::{self, ExprKind};
 use crate::check::NameRes;
 use crate::check::transaction::retire;
 use crate::check::types::{Row, Ty, Unifier};
-use crate::check::world::{TypeDef, ValueDef, World};
+use crate::check::world::{TypeDef, ValueDef, World, is_anonymous};
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{append_format, append_text, format_text, text_eq};
 use wizir::ids::ExprId;
@@ -431,7 +431,9 @@ impl Checker<'_> {
             for (enumeration, _) in candidates {
                 budget.work(1)?;
                 let qualifier = enum_qualifier_in(budget, world, module, *enumeration)?;
-                choices.push_candidate(budget, qualifier, 0, true)?;
+                if !is_anonymous(qualifier) && !qualifier.is_empty() {
+                    choices.push_candidate(budget, qualifier, 0, true)?;
+                }
             }
             Ok(())
         })?;
@@ -443,13 +445,12 @@ impl Checker<'_> {
                     budget,
                     &mut message,
                     &mut capacity,
-                    format_args!("`{name}` is declared by more than one enum; write "),
+                    format_args!("`{name}` is declared by more than one enum"),
                 )?;
                 let mut first = true;
                 for_each_unique_candidate(budget, choices, |qualifier| {
-                    if !first {
-                        append_text(budget, &mut message, &mut capacity, " or ")?;
-                    }
+                    let separator = if first { "; write " } else { " or " };
+                    append_text(budget, &mut message, &mut capacity, separator)?;
                     first = false;
                     append_text(budget, &mut message, &mut capacity, qualifier)?;
                     append_text(budget, &mut message, &mut capacity, ".")?;
