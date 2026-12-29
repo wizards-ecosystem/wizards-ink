@@ -60,12 +60,92 @@ impl fmt::Display for EffectOperation {
     }
 }
 
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Recording {
     pub seed: u64,
     pub decisions: Vec<usize>,
     pub effects: Vec<EffectEvent>,
     profile: ExecutionProfile,
+    reads: Option<Vec<RecordedRead>>,
+}
+
+impl fmt::Debug for Recording {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Recording")
+            .field("seed", &self.seed)
+            .field("decisions", &self.decisions)
+            .field("effects", &self.effects)
+            .field("profile", &self.profile)
+            .field("read_count", &self.reads.as_ref().map(Vec::len))
+            .finish()
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+enum RecordedRead {
+    Text {
+        index: u64,
+        path: HostPath,
+        answer: Result<String, RecordedIoError>,
+    },
+    Bytes {
+        index: u64,
+        path: HostPath,
+        answer: Result<Vec<u8>, RecordedIoError>,
+    },
+    Directory {
+        index: u64,
+        path: HostPath,
+        answer: Result<Vec<String>, RecordedIoError>,
+    },
+}
+
+impl fmt::Debug for RecordedRead {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let kind = match self {
+            Self::Text { .. } => "text",
+            Self::Bytes { .. } => "bytes",
+            Self::Directory { .. } => "directory",
+        };
+        formatter
+            .debug_struct("RecordedRead")
+            .field("index", &self.index())
+            .field("kind", &kind)
+            .finish()
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct RecordedIoError {
+    kind: io::ErrorKind,
+    raw_os_error: Option<i32>,
+    message: String,
+}
+
+impl RecordedIoError {
+    fn capture(error: &io::Error) -> Self {
+        Self {
+            kind: error.kind(),
+            raw_os_error: error.raw_os_error(),
+            message: error.to_string(),
+        }
+    }
+
+    fn restore(self) -> io::Error {
+        self.raw_os_error.map_or_else(
+            || io::Error::new(self.kind, self.message),
+            io::Error::from_raw_os_error,
+        )
+    }
+}
+
+fn capture_read<T: Clone>(answer: &io::Result<T>) -> Result<T, RecordedIoError> {
+    answer.as_ref().cloned().map_err(RecordedIoError::capture)
+}
+
+fn restore_read<T>(answer: Result<T, RecordedIoError>) -> io::Result<T> {
+    answer.map_err(RecordedIoError::restore)
 }
 
 impl Recording {
@@ -84,6 +164,7 @@ impl Recording {
             decisions,
             effects,
             profile,
+            reads: None,
         }
     }
 }
@@ -438,6 +519,10 @@ pub struct ProductionDriver<'stdout> {
     stdout: Sink<'stdout>,
     stderr: Sink<'stdout>,
     rng: u64,
+    seed: u64,
+    profile: ExecutionProfile,
+    decisions: Vec<usize>,
+    reads: Option<Vec<RecordedRead>>,
     files: files::HostFiles,
     host: HostIo,
     leaked_handles: usize,
@@ -485,6 +570,10 @@ impl<'stdout> ProductionDriver<'stdout> {
             stdout,
             stderr,
             rng: seed,
+            seed,
+            profile: ExecutionProfile::default(),
+            decisions: Vec::new(),
+            reads: None,
             files: files::HostFiles::default(),
             host: HostIo::default(),
             leaked_handles: 0,
@@ -505,8 +594,40 @@ impl<'stdout> ProductionDriver<'stdout> {
     /// Keeps the effect trace `effect_trace` answers; without it the trace is empty.
     #[must_use]
     pub fn traced(mut self) -> Self {
-        self.trace = Some(Vec::new());
+        self.trace.get_or_insert_with(Vec::new);
         self
+    }
+
+    #[must_use]
+    pub fn recording_reads(mut self) -> Self {
+        self.trace.get_or_insert_with(Vec::new);
+        self.reads.get_or_insert_with(Vec::new);
+        self
+    }
+
+    pub fn recording(&self) -> Option<Recording> {
+        let effects = self.trace.as_ref()?;
+        let recorded = self.reads.as_ref()?;
+        let mut reads = recorded.iter().peekable();
+        let replayable = effects.iter().all(|event| {
+            if reads.peek().is_some_and(|read| read.index() == event.index) {
+                let read = reads.next().expect("peek found an answer");
+                read.path().to_str().is_ok()
+                    && event.operation.as_str().starts_with(&read.operation())
+            } else {
+                replayable_effect(event.operation.as_str())
+            }
+        });
+        if !replayable || reads.next().is_some() {
+            return None;
+        }
+        Some(Recording {
+            seed: self.seed,
+            decisions: self.decisions.clone(),
+            effects: effects.clone(),
+            profile: self.profile,
+            reads: Some(recorded.clone()),
+        })
     }
 
     /// Scoped file grants and a child's relative working directory name directories below `base` instead of below the working directory.
@@ -537,6 +658,11 @@ impl fmt::Debug for ProductionDriver<'_> {
 }
 
 impl RuntimeDriver for ProductionDriver<'_> {
+    fn begin_execution(&mut self, profile: ExecutionProfile) -> Result<(), ConfigurationError> {
+        self.profile = profile;
+        Ok(())
+    }
+
     fn stdout(&mut self, bytes: &[u8]) -> io::Result<()> {
         let result = self.stdout.writer.write_all(bytes);
         trace!(
@@ -578,7 +704,7 @@ impl RuntimeDriver for ProductionDriver<'_> {
     }
 
     fn args(&mut self) -> &[String] {
-        trace!(self, format!("env.args=>{:?}", self.args));
+        trace!(self, format!("env.args=>{} args", self.args.len()));
         &self.args
     }
 
@@ -586,13 +712,19 @@ impl RuntimeDriver for ProductionDriver<'_> {
         let path = std::env::current_exe()
             .ok()
             .and_then(|path| path.into_os_string().into_string().ok());
-        trace!(self, format!("env.executable=>{path:?}"));
+        trace!(
+            self,
+            format!("env.executable=>{}", redacted_option(path.as_ref()))
+        );
         path
     }
 
     fn env_var(&mut self, name: &str) -> Option<String> {
         let value = std::env::var(name).ok();
-        trace!(self, format!("env:{name:?}=>{value:?}"));
+        trace!(
+            self,
+            format!("env:{name:?}=>{}", redacted_option(value.as_ref()))
+        );
         value
     }
 
@@ -602,7 +734,7 @@ impl RuntimeDriver for ProductionDriver<'_> {
             .filter(|name| allowed(name))
             .collect();
         names.sort();
-        trace!(self, format!("env.names=>{names:?}"));
+        trace!(self, format!("env.names=>{} names", names.len()));
         names
     }
 
@@ -639,7 +771,20 @@ impl RuntimeDriver for ProductionDriver<'_> {
 
     fn fs_read_text(&mut self, path: &HostPath) -> io::Result<String> {
         let result = path.to_path().and_then(std::fs::read_to_string);
-        trace!(self, format!("fs.read:{path:?}=>{}", io_result(&result)));
+        if let Some(reads) = &mut self.reads {
+            reads.push(RecordedRead::Text {
+                index: self.trace.as_ref().map_or(0, |trace| trace.len() as u64),
+                path: path.clone(),
+                answer: capture_read(&result),
+            });
+        }
+        trace!(
+            self,
+            format!(
+                "fs.read:{path:?}=>{}",
+                read_result(&result, String::len, "bytes")
+            )
+        );
         result
     }
 
@@ -658,9 +803,19 @@ impl RuntimeDriver for ProductionDriver<'_> {
 
     fn fs_read_bytes(&mut self, path: &HostPath) -> io::Result<Vec<u8>> {
         let result = path.to_path().and_then(std::fs::read);
+        if let Some(reads) = &mut self.reads {
+            reads.push(RecordedRead::Bytes {
+                index: self.trace.as_ref().map_or(0, |trace| trace.len() as u64),
+                path: path.clone(),
+                answer: capture_read(&result),
+            });
+        }
         trace!(
             self,
-            format!("fs.read_bytes:{path:?}=>{}", bytes_result(&result))
+            format!(
+                "fs.read_bytes:{path:?}=>{}",
+                read_result(&result, Vec::len, "bytes")
+            )
         );
         result
     }
@@ -693,9 +848,19 @@ impl RuntimeDriver for ProductionDriver<'_> {
             names.sort();
             Ok(names)
         })();
+        if let Some(reads) = &mut self.reads {
+            reads.push(RecordedRead::Directory {
+                index: self.trace.as_ref().map_or(0, |trace| trace.len() as u64),
+                path: path.clone(),
+                answer: capture_read(&result),
+            });
+        }
         trace!(
             self,
-            format!("fs.list_dir:{path:?}=>{}", io_result(&result))
+            format!(
+                "fs.list_dir:{path:?}=>{}",
+                read_result(&result, Vec::len, "entries")
+            )
         );
         result
     }
@@ -787,12 +952,18 @@ impl RuntimeDriver for ProductionDriver<'_> {
         trace!(self, format!("proc.exit:{code}=>Ok"));
     }
 
-    fn choose_task(&mut self, _runnable: &[usize], _event: u64) -> usize {
+    fn choose_task(&mut self, runnable: &[usize], _event: u64) -> usize {
+        if self.reads.is_some() {
+            self.decisions.push(runnable[0]);
+        }
         trace!(self, "schedule");
         0
     }
 
-    fn choose_queued_task(&mut self, _runnable: &VecDeque<usize>, _event: u64) -> usize {
+    fn choose_queued_task(&mut self, runnable: &VecDeque<usize>, _event: u64) -> usize {
+        if self.reads.is_some() {
+            self.decisions.push(runnable[0]);
+        }
         trace!(self, "schedule");
         0
     }
@@ -855,6 +1026,8 @@ pub struct SimulationDriver {
     decisions: Vec<usize>,
     replay_at: usize,
     expected_effects: Option<Vec<EffectEvent>>,
+    expected_reads: Option<Vec<RecordedRead>>,
+    replay_read_at: usize,
     divergence: Option<String>,
     faults: Vec<ScriptedFault>,
     fault_counts: BTreeMap<String, u64>,
@@ -912,6 +1085,8 @@ impl SimulationDriver {
             decisions: Vec::new(),
             replay_at: 0,
             expected_effects: None,
+            expected_reads: None,
+            replay_read_at: 0,
             divergence: None,
             faults: Vec::new(),
             fault_counts: BTreeMap::new(),
@@ -937,6 +1112,7 @@ impl SimulationDriver {
         let mut driver = Self::with_profile(recording.seed, recording.profile);
         driver.strategy = ScheduleStrategy::Replay(recording.decisions);
         driver.expected_effects = Some(recording.effects);
+        driver.expected_reads = recording.reads;
         driver
     }
 
@@ -958,11 +1134,36 @@ impl SimulationDriver {
             decisions: self.decisions.clone(),
             effects: self.trace.clone(),
             profile: self.profile,
+            reads: None,
         }
     }
 
     pub fn profile(&self) -> ExecutionProfile {
         self.profile
+    }
+
+    fn replay_read<T>(
+        &mut self,
+        path: &HostPath,
+        extract: impl FnOnce(RecordedRead) -> Option<Result<T, RecordedIoError>>,
+    ) -> Option<io::Result<T>> {
+        let expected = self.expected_reads.as_ref()?;
+        let index = self.trace.len() as u64;
+        let answer = expected
+            .get(self.replay_read_at)
+            .filter(|answer| answer.index() == index && answer.path() == path)
+            .cloned()
+            .and_then(extract);
+        if let Some(answer) = answer {
+            self.replay_read_at += 1;
+            return Some(restore_read(answer));
+        }
+        self.divergence
+            .get_or_insert_with(|| format!("host read replay diverged at event {index}"));
+        Some(Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "host read replay diverged",
+        )))
     }
 
     pub fn script_fault(&mut self, fault: ScriptedFault) {
@@ -1428,20 +1629,40 @@ impl RuntimeDriver for SimulationDriver {
     }
 
     fn fs_read_text(&mut self, path: &HostPath) -> io::Result<String> {
+        let recorded = self.replay_read(path, |read| match read {
+            RecordedRead::Text { answer, .. } => Some(answer),
+            _ => None,
+        });
+        let shown = path.clone();
         let path = Self::normalized_path(path)?;
         let request = HostRequest::ReadText { path: path.clone() };
-        let operation = request.operation();
-        let result = self
-            .read_file(&operation, request, &Self::rooted(&path))
-            .and_then(|bytes| {
-                String::from_utf8(bytes).map_err(|_| {
-                    io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "stream did not contain valid UTF-8",
-                    )
-                })
-            });
-        self.finish_host(&operation, result)
+        let operation = if recorded.is_some() {
+            format!("fs.read:{shown:?}")
+        } else {
+            request.operation()
+        };
+        let result = match recorded {
+            Some(result) => result,
+            None => self
+                .read_file(&operation, request, &Self::rooted(&path))
+                .and_then(|bytes| {
+                    String::from_utf8(bytes).map_err(|_| {
+                        io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            "stream did not contain valid UTF-8",
+                        )
+                    })
+                }),
+        };
+        if self.expected_reads.is_none() {
+            self.finish_host(&operation, result)
+        } else {
+            self.event(format!(
+                "{operation}=>{}",
+                read_result(&result, String::len, "bytes")
+            ));
+            result
+        }
     }
 
     fn fs_write_text(&mut self, path: &HostPath, text: &str) -> io::Result<()> {
@@ -1456,12 +1677,33 @@ impl RuntimeDriver for SimulationDriver {
     }
 
     fn fs_read_bytes(&mut self, path: &HostPath) -> io::Result<Vec<u8>> {
+        let recorded = self.replay_read(path, |read| match read {
+            RecordedRead::Bytes { answer, .. } => Some(answer),
+            _ => None,
+        });
+        let shown = path.clone();
         let path = Self::normalized_path(path)?;
         let request = HostRequest::ReadBytes { path: path.clone() };
-        let operation = request.operation();
-        let result = self.read_file(&operation, request, &Self::rooted(&path));
-        self.host_result(&result);
-        self.event(format!("{operation}=>{}", bytes_result(&result)));
+        let operation = if recorded.is_some() {
+            format!("fs.read_bytes:{shown:?}")
+        } else {
+            request.operation()
+        };
+        let result = match recorded {
+            Some(result) => result,
+            None => self.read_file(&operation, request, &Self::rooted(&path)),
+        };
+        if self.expected_reads.is_none() {
+            self.host_result(&result);
+        }
+        self.event(format!(
+            "{operation}=>{}",
+            if self.expected_reads.is_none() {
+                bytes_result(&result)
+            } else {
+                read_result(&result, Vec::len, "bytes")
+            }
+        ));
         result
     }
 
@@ -1490,14 +1732,34 @@ impl RuntimeDriver for SimulationDriver {
     }
 
     fn fs_list_dir(&mut self, path: &HostPath) -> io::Result<Vec<String>> {
+        let recorded = self.replay_read(path, |read| match read {
+            RecordedRead::Directory { answer, .. } => Some(answer),
+            _ => None,
+        });
+        let shown = path.clone();
         let path = Self::normalized_path(path)?;
         let request = HostRequest::ListDirectory { path: path.clone() };
-        let operation = request.operation();
-        let result = match self.record_host_request(&operation, request) {
-            Some(error) => Err(error),
-            None => self.list_directory(&Self::rooted(&path)),
+        let operation = if recorded.is_some() {
+            format!("fs.list_dir:{shown:?}")
+        } else {
+            request.operation()
         };
-        self.finish_host(&operation, result)
+        let result = match recorded {
+            Some(result) => result,
+            None => match self.record_host_request(&operation, request) {
+                Some(error) => Err(error),
+                None => self.list_directory(&Self::rooted(&path)),
+            },
+        };
+        if self.expected_reads.is_none() {
+            self.finish_host(&operation, result)
+        } else {
+            self.event(format!(
+                "{operation}=>{}",
+                read_result(&result, Vec::len, "entries")
+            ));
+            result
+        }
     }
 
     fn now_ms(&mut self) -> i64 {
@@ -1680,6 +1942,14 @@ impl RuntimeDriver for SimulationDriver {
             ));
             return Ok(());
         }
+        if let Some(expected) = &self.expected_reads
+            && self.replay_read_at < expected.len()
+        {
+            self.divergence = Some(format!(
+                "host read replay ended with {} answer(s) remaining",
+                expected.len() - self.replay_read_at
+            ));
+        }
         if let ScheduleStrategy::Replay(expected) = &self.strategy
             && self.replay_at < expected.len()
         {
@@ -1727,10 +1997,60 @@ pub fn stdout_request(bytes: &[u8]) -> HostRequest {
     }
 }
 
+fn read_result<T>(result: &io::Result<T>, size: impl FnOnce(&T) -> usize, unit: &str) -> String {
+    match result {
+        Ok(value) => format!("Ok({} {unit})", size(value)),
+        Err(error) => format!("Err({:?})", error.kind()),
+    }
+}
+
 fn bytes_result(result: &io::Result<Vec<u8>>) -> String {
     match result {
         Ok(bytes) => format!("Ok({})", hex(bytes)),
         Err(error) => format!("Err({:?}, {:?})", error.kind(), error.to_string()),
+    }
+}
+
+fn redacted_option<T>(value: Option<&T>) -> &'static str {
+    if value.is_some() {
+        "Some(<redacted>)"
+    } else {
+        "None"
+    }
+}
+
+fn replayable_effect(operation: &str) -> bool {
+    operation == "schedule"
+        || (operation.starts_with("stdout:") && operation.ends_with("=>Ok(())"))
+        || operation == "stdout.flush=>Ok(())"
+        || (operation.starts_with("stderr:") && operation.ends_with("=>Ok(())"))
+        || operation.starts_with("proc.exit:")
+        || operation.starts_with("cap.revoke:")
+}
+
+impl RecordedRead {
+    fn index(&self) -> u64 {
+        match self {
+            Self::Text { index, .. }
+            | Self::Bytes { index, .. }
+            | Self::Directory { index, .. } => *index,
+        }
+    }
+
+    fn path(&self) -> &HostPath {
+        match self {
+            Self::Text { path, .. } | Self::Bytes { path, .. } | Self::Directory { path, .. } => {
+                path
+            }
+        }
+    }
+
+    fn operation(&self) -> String {
+        match self {
+            Self::Text { path, .. } => format!("fs.read:{path:?}=>"),
+            Self::Bytes { path, .. } => format!("fs.read_bytes:{path:?}=>"),
+            Self::Directory { path, .. } => format!("fs.list_dir:{path:?}=>"),
+        }
     }
 }
 
@@ -1777,4 +2097,56 @@ fn next_random(state: &mut u64) -> u64 {
     mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
     mixed ^ (mixed >> 31)
+}
+
+#[cfg(test)]
+mod recording_tests {
+    use super::{HostPath, ProductionDriver, RuntimeDriver, SimulationDriver};
+
+    #[test]
+    fn production_reads_replay_after_the_host_files_disappear() {
+        let root = std::env::temp_dir().join(format!(
+            "wizexec-read-replay-{}-{}",
+            std::process::id(),
+            super::fresh_seed()
+        ));
+        std::fs::create_dir(&root).unwrap();
+        let file = root.join("answer.txt");
+        let content = "private fixture answer";
+        std::fs::write(&file, content).unwrap();
+        let file_path = HostPath::from(file.to_str().unwrap());
+        let root_path = HostPath::from(root.to_str().unwrap());
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let mut production =
+            ProductionDriver::new(Vec::new(), 17, &mut stdout, &mut stderr).recording_reads();
+        let names = vec!["answer.txt".to_string()];
+        assert_eq!(production.fs_read_text(&file_path).unwrap(), content);
+        assert_eq!(
+            production.fs_read_bytes(&file_path).unwrap().as_slice(),
+            content.as_bytes()
+        );
+        assert_eq!(production.fs_list_dir(&root_path).unwrap(), names);
+        let recording = production.recording().unwrap();
+        assert!(!format!("{recording:?}").contains(content));
+        std::fs::remove_file(&file).unwrap();
+        std::fs::remove_dir(&root).unwrap();
+
+        let mut replay = SimulationDriver::replay(recording.clone());
+        assert_eq!(replay.fs_read_text(&file_path).unwrap(), content);
+        assert_eq!(
+            replay.fs_read_bytes(&file_path).unwrap().as_slice(),
+            content.as_bytes()
+        );
+        assert_eq!(replay.fs_list_dir(&root_path).unwrap(), names);
+        replay.finish().unwrap();
+        assert_eq!(replay.divergence(), None);
+
+        let mut wrong = SimulationDriver::replay(recording);
+        assert!(wrong.fs_read_text(&HostPath::from("other.txt")).is_err());
+        assert!(wrong.divergence().is_some());
+
+        production.now_ms();
+        assert!(production.recording().is_none());
+    }
 }
