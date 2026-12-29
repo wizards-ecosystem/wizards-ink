@@ -8,7 +8,7 @@ use wizir::ids::ModuleId;
 use wizir::run_world::Locations;
 use wizir::span::Span;
 
-use crate::execution::{FailureCause, GuestMemory, MemoryLimit, TaskKey};
+use crate::execution::{FailureCause, GuestMemory, MemoryCharge, MemoryLimit, TaskKey};
 use crate::interp::Panic;
 use crate::interp::report::{failure_location, render_with, suppressed_causes};
 use crate::interp::value::{Fault, Heap, TaskResult, Value};
@@ -252,6 +252,7 @@ impl TaskHandle {
 #[derive(Debug)]
 pub struct ScopeResult {
     pub handle: TaskHandle,
+    pub record: MemoryCharge,
     /// The result's type can hold a resource, so a delivered one waits for the scope to close it.
     pub holds_resource: bool,
 }

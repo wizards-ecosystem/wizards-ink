@@ -3,7 +3,7 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 
 use crate::coverage::{Outcome, Phase};
-use wizexec::execution::{CallDepth, CallOwnership};
+use wizexec::execution::{CallDepth, CallOwnership, MemoryCharge};
 use wizexec::interp::heap::{TaskActivation, TaskContext};
 use wizexec::interp::value::{
     Capture, ChanState, ClosureValue, Heap, TaskKey, TaskResult, Value, drain_deferred,
@@ -120,6 +120,7 @@ impl TaskResume {
 
 pub(super) struct Task {
     pub(super) key: TaskKey,
+    pub(super) _record: Option<MemoryCharge>,
     pub(super) depth: CallDepth,
     pub(super) entry: Option<CallOwnership>,
     pub(super) heap: TaskContext,
@@ -149,6 +150,8 @@ pub(super) struct Task {
 
 pub(super) struct PreparedTask {
     pub(super) key: TaskKey,
+    pub(super) record: MemoryCharge,
+    pub(super) scope_record: MemoryCharge,
     pub(super) depth: CallDepth,
     pub(super) ownership: CallOwnership,
 }
@@ -279,11 +282,33 @@ impl Vm<'_> {
             );
         }
         match admission {
-            Ok(permit) => Ok(PreparedTask {
-                key,
-                depth,
-                ownership: CallOwnership::Guest(permit),
-            }),
+            Ok(permit) => {
+                let ownership = CallOwnership::Guest(permit);
+                let trace_bytes = self.stack.len().saturating_mul(size_of::<StackEntry>());
+                let bytes = size_of::<Task>()
+                    .saturating_add(size_of::<PendingTask>())
+                    .saturating_add(trace_bytes)
+                    .saturating_add(2 * size_of::<Option<TaskKey>>());
+                let scope_bytes = 2 * size_of::<ScopeResult>();
+                match self.memory.reserve(key, bytes).and_then(|record| {
+                    self.memory
+                        .reserve(key, scope_bytes)
+                        .map(|scope_record| (record, scope_record))
+                }) {
+                    Ok((record, scope_record)) => Ok(PreparedTask {
+                        key,
+                        record,
+                        scope_record,
+                        depth,
+                        ownership,
+                    }),
+                    Err(refusal) => {
+                        ownership.retire(&mut depth);
+                        self.tasks.retire(key.slot as usize);
+                        Err(self.allocation_failure(refusal, site))
+                    }
+                }
+            }
             Err(refusal) => {
                 self.tasks.retire(key.slot as usize);
                 let mut failure = self.depth_failure(refusal, key, body, site.into());
@@ -307,6 +332,8 @@ impl Vm<'_> {
     ) {
         let PreparedTask {
             key,
+            record,
+            scope_record,
             depth,
             ownership,
         } = prepared;
@@ -321,6 +348,7 @@ impl Vm<'_> {
         handle.set_running(key);
         self.tasks[id] = Some(Task {
             key,
+            _record: Some(record),
             depth,
             entry: Some(ownership),
             heap: TaskContext::new(TaskActivation::Inactive),
@@ -341,6 +369,7 @@ impl Vm<'_> {
         let entry = self.scope_mut(scope);
         entry.results.keep_result(ScopeResult {
             handle,
+            record: scope_record,
             holds_resource,
         });
         entry.children.push(Some(key));

@@ -296,6 +296,7 @@ impl<'program> Vm<'program> {
             tasks: wizexec::scheduler::TaskSlots::new(Task {
                 depth: CallDepth::new(profile),
                 entry: None,
+                _record: None,
                 key: TaskKey {
                     slot: 0,
                     generation: 0,

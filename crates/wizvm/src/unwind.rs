@@ -434,6 +434,8 @@ impl Vm<'_> {
         }) else {
             return self.unwind_cursor(site);
         };
+        let arg = (self.regs.len() - base) as Reg;
+        self.regs.push(Slot::Uninit);
         let leaves = self.entry_capture_leaves();
         let anchor = self.frames.last().and_then(|frame| {
             frame.observed_call.or_else(|| {
@@ -461,7 +463,7 @@ impl Vm<'_> {
             next: 0,
             retiring: closing.then_some(0),
             leaves,
-            arg: 0,
+            arg,
         }
     }
 

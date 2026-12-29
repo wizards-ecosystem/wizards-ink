@@ -11,13 +11,14 @@ use std::ptr::{self, NonNull};
 
 use corosensei::{Coroutine, CoroutineResult, Yielder};
 
-use crate::execution::{ExecutionProfile, FUEL, TaskKey};
+use crate::execution::{ExecutionProfile, FUEL, MemoryCharge, TaskKey};
 use crate::runtime::RuntimeDriver;
 use crate::scheduler::{Ready, TaskSlots};
 
 use super::abi::{
     self, Closure, Context, LayoutId, ScopeAction, SiteId, SpawnEntry, Status, Task, TaskState,
 };
+use super::alloc::Refused;
 use super::failure::{Cause, CleanupDepth, Failure};
 use super::object::Objects;
 use super::{fiber, start};
@@ -161,7 +162,7 @@ enum Boundary {
 struct Scope {
     boundary: Boundary,
     children: BTreeMap<usize, TaskKey>,
-    handles: Vec<Handle>,
+    handles: Vec<ScopeEntry>,
     failure: Option<Failure>,
     /// Whether `failure` is a fault its `supervise` contains, which only the supervisor can be given.
     contained: bool,
@@ -169,6 +170,11 @@ struct Scope {
     opened: CleanupDepth,
     /// A failure of its owner is leaving it, so its children were cancelled.
     abandoned: bool,
+}
+
+struct ScopeEntry {
+    handle: Handle,
+    _record: MemoryCharge,
 }
 
 impl Scope {
@@ -204,6 +210,7 @@ struct Parent {
 
 struct Runnable {
     key: TaskKey,
+    _record: Option<MemoryCharge>,
     parent: Option<Parent>,
     stack: Stack,
     state: start::State,
@@ -229,9 +236,15 @@ enum Delivery {
 }
 
 impl Runnable {
-    fn new(key: TaskKey, parent: Option<Parent>, stack: Stack) -> Self {
+    fn new(
+        key: TaskKey,
+        parent: Option<Parent>,
+        stack: Stack,
+        record: Option<MemoryCharge>,
+    ) -> Self {
         Self {
             key,
+            _record: record,
             parent,
             stack,
             state: start::State::default(),
@@ -373,6 +386,7 @@ pub(super) unsafe fn run<'data>(
             memory.borrow().memory().clone(),
             Entry::Root(entry),
         )?,
+        None,
     );
     let outcome = Scheduler {
         tasks: TaskSlots::new(root),
@@ -478,10 +492,40 @@ impl Scheduler<'_, '_> {
             mut caller,
         }: Spawn,
     ) -> Result<Handle, Failure> {
-        let mut frames = vec![site];
+        let mut frame_count = 1usize;
+        let mut cursor = caller;
+        // SAFETY: The caller stays suspended until admission has copied its live call sites.
+        while let Some(frame) = unsafe { cursor.as_ref() } {
+            frame_count = frame_count.checked_add(1).ok_or_else(fiber::exhausted)?;
+            cursor = frame.previous;
+        }
+        let bytes = size_of::<Runnable>()
+            .checked_add(
+                frame_count
+                    .checked_mul(size_of::<SiteId>())
+                    .ok_or_else(fiber::exhausted)?,
+            )
+            .and_then(|bytes| bytes.checked_add(2 * size_of::<(usize, TaskKey)>()))
+            .ok_or_else(fiber::exhausted)?;
+        let record = self
+            .memory
+            .borrow()
+            .memory()
+            .reserve(task.key, bytes)
+            .map_err(|limit| Failure::new(Cause::Memory(Refused::Limit(Box::new(limit)))))?;
+        let scope_record = self
+            .memory
+            .borrow()
+            .memory()
+            .reserve(task.key, 2 * size_of::<ScopeEntry>())
+            .map_err(|limit| Failure::new(Cause::Memory(Refused::Limit(Box::new(limit)))))?;
+        let mut frames = Vec::new();
+        frames
+            .try_reserve_exact(frame_count)
+            .map_err(|_| fiber::exhausted())?;
+        frames.push(site);
         // SAFETY: The caller stays suspended until admission has copied its live call sites.
         while let Some(frame) = unsafe { caller.as_ref() } {
-            frames.try_reserve(1).map_err(|_| fiber::exhausted())?;
             frames.push(frame.site);
             caller = frame.previous;
         }
@@ -547,8 +591,11 @@ impl Scheduler<'_, '_> {
         };
         let cancelling = self.exit.is_some() || scope.failure.is_some();
         scope.children.insert(parent.child, key);
-        scope.handles.push(handle);
-        let mut child = Runnable::new(key, Some(parent), child);
+        scope.handles.push(ScopeEntry {
+            handle,
+            _record: scope_record,
+        });
+        let mut child = Runnable::new(key, Some(parent), child, Some(record));
         child.cancelling = cancelling;
         self.tasks[key.slot as usize] = Some(child);
         self.ready.enqueue(key.slot as usize);

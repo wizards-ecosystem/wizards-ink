@@ -15,21 +15,25 @@ impl Runnable {
 }
 
 impl Scope {
+    fn take_handles(&mut self) -> Vec<Handle> {
+        self.handles.drain(..).map(|entry| entry.handle).collect()
+    }
+
     /// The handles of the children that retired; those still live move to the front of the ledger.
     fn take_finished(&mut self) -> Vec<Handle> {
         let mut finished = Vec::new();
         let mut live = Vec::new();
-        for (index, handle) in self.handles.drain(..).enumerate() {
+        for (index, entry) in self.handles.drain(..).enumerate() {
             if let Some(&key) = self.children.get(&index) {
-                live.push((key, handle));
+                live.push((key, entry));
             } else {
-                finished.push(handle);
+                finished.push(entry.handle);
             }
         }
         self.children.clear();
-        for (index, (key, handle)) in live.into_iter().enumerate() {
+        for (index, (key, entry)) in live.into_iter().enumerate() {
             self.children.insert(index, key);
-            self.handles.push(handle);
+            self.handles.push(entry);
         }
         finished
     }
@@ -128,10 +132,11 @@ impl Scheduler<'_, '_> {
         let raised = task.raised.take();
         if scope.children.is_empty() {
             return Progress::Resume(if scope.boundary == Boundary::Domain && raised.is_none() {
-                Reply::Domain(scope.handles, scope.failure)
+                let failure = scope.failure.take();
+                Reply::Domain(scope.take_handles(), failure)
             } else {
                 let failure = scope.undelivered();
-                Reply::Retired(scope.handles, suppressing(raised, failure))
+                Reply::Retired(scope.take_handles(), suppressing(raised, failure))
             });
         }
         let mut deadlock = Failure::new(Cause::Deadlock);
@@ -165,7 +170,7 @@ impl Scheduler<'_, '_> {
             let mut scope = task.detached.remove(&at).expect("a detached scope");
             if !live {
                 let failure = scope.undelivered();
-                return Progress::Resume(Reply::Retired(scope.handles, failure));
+                return Progress::Resume(Reply::Retired(scope.take_handles(), failure));
             }
             let failure = scope.undelivered();
             let (owner, place) = match (next, &task.parent) {

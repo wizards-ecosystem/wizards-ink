@@ -262,6 +262,7 @@ decision instead.
 | [0249](0249-a-new-function-cannot-silently-retarget-a-call.md) | A new local function overlapping a home-module or prelude candidate makes unqualified direct and dot calls ambiguous; fallback still works when the local function cannot accept the call |
 | [0250](0250-effect-aware-install-locks-narrow-the-prior-art-claim.md) | Flix's effect-aware package manager is prior art for effect lock files at install; Wizzy's public-clause semantic-version check is a distinct publish-time rule |
 | [0251](0251-failure-reports-keep-secret-text-hidden-at-capacity.md) | Bounded text redaction covers entry errors and withholds long diagnostic strings after its capacity is reached |
+| [0252](0252-task-records-share-the-guest-memory-budget.md) | Child task records, inherited call traces and scope entries share the guest memory budget |
 | [0253](0253-macos-process-identities-use-their-start-time-and-boot.md) | macOS process identities use a start time and boot token so a runner can check and terminate its live child |
 
 ## Researched and not taken

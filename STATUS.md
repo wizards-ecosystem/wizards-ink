@@ -102,10 +102,11 @@ How to run Wizzy well, and what to know when a program does one of these things.
 - **What `supervise` contains.** Panics, resource limits (call depth, the guest memory budget and
   component fuel) and component traps. A `close` that blocks holds the parent open, and memory outside
   the guest budget, such as a native library's, belongs to the process.
-- **What the memory budget counts.** Guest values, handles, stacks and frames. The frames of implicit
-  closes, values with no fields, the runtime's own task and scope records, native libraries, components
-  and the compiler are outside it, and an executable from `wzi build` carries the default. A `close`
-  that keeps creating a resource in its own cleanup is stopped at a separate bound in each engine
+- **What the memory budget counts.** Guest values, handles, stacks, frames, task records, inherited
+  call traces and retained scope entries. The frames of implicit closes, values with no fields,
+  fixed scope headers, native libraries, components and the compiler are outside it. An executable
+  from `wzi build` carries the default. A `close` that keeps creating a resource in its own cleanup
+  is stopped at a separate bound in each engine
   (`tested`).
 - **At most 64 name lookups run at once in a process.** `net.connect` and `net.listen` resolve a host
   name on a thread of its own; a lookup past the limit fails at once with `net.Error`'s `Other`. A

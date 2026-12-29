@@ -305,6 +305,76 @@ fn main() {
 }
 
 #[test]
+fn a_task_chain_stops_at_the_memory_limit() {
+    let source = r#"resource Fuse {
+    left: Int
+}
+
+fn close(fuse: Fuse) {
+    match fuse {
+        Fuse(left: left) =>
+            if left > 0 {
+                scope {
+                    let next = Fuse(left: left - 1)
+                    let _ = spawn drop_it(next)
+                }
+            }
+    }
+}
+
+fn drop_it(fuse: Fuse) {}
+
+fn main() uses io {
+    let _first = Fuse(left: 5000)
+    print("start")
+}
+"#;
+    let modules = analyzed(source);
+    let checked = project::check_modules(&modules, 0).unwrap();
+    assert!(
+        !checked.has_errors(),
+        "{:?}",
+        checked.module_tables()[0].diagnostics
+    );
+    let units = units(&modules);
+    let profile = ExecutionOptions {
+        max_memory: 100_000,
+        ..ExecutionOptions::default()
+    }
+    .validate()
+    .unwrap();
+    let mut driver = SimulationDriver::with_profile(0, profile);
+    let stopped = wizc::vm::run_main_with_profile(
+        &checked,
+        &units,
+        &Launch::unflagged(&checked, &units).unwrap(),
+        &mut driver,
+        profile,
+    );
+    let FailureCause::ResourceLimit(limit) = stopped.failure_detail.unwrap().cause else {
+        panic!("the task chain stops at its memory limit");
+    };
+    assert_eq!((limit.budget, limit.limit), (Budget::Memory, 100_000));
+    assert_eq!(driver.stdout, b"start\n");
+
+    let mono = wizc::vm::compile_mono(&checked, &units).unwrap();
+    let record = wizexec::authority::record::LaunchRecord {
+        launch: Launch::unflagged_for(&mono),
+        profile,
+    };
+    let loaded = wizgen::load(&mono, &record).unwrap();
+    let stopped = loaded.run(&mut SimulationDriver::with_profile(0, profile));
+    assert!(
+        stopped
+            .failure
+            .as_deref()
+            .is_some_and(|failure| failure.contains("guest-memory")),
+        "{:?}",
+        stopped.failure
+    );
+}
+
+#[test]
 fn a_seed_is_the_whole_of_a_run() {
     // Scheduling is deterministic already, so randomness is the only other input ([ADR-0030]).
     let source =

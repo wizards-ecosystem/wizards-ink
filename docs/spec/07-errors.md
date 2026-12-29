@@ -215,8 +215,10 @@ The default is 2 GiB. The host rejects larger values before execution. Each
 selected test starts a new account. Saved REPL values keep their charges
 between entries.
 
-The engine charges guest objects at their layout size, buffers at capacity and
-task stacks and register frames while live. Shared storage costs its bytes once.
+The engine charges guest objects at their layout size, buffers at capacity,
+task stacks and register frames, and each task's scheduler record and inherited
+call trace while live. A scope's retained entry for each child is charged until
+it is removed or the scope ends. Shared storage costs its bytes once.
 Suspension retains the charges. Releasing storage returns its bytes to the same
 account. An implicit `close` can enter at the limit. Allocations in its body
 and calls to ordinary helpers still need room.
@@ -225,7 +227,7 @@ The limit leaves out:
 
 - the frames of implicit closes;
 - values with no fields;
-- the runtime's own records of tasks and scopes;
+- fixed scope headers;
 - native libraries, components and the compiler.
 
 Implicit closes can nest: a `close` that creates a resource and drops it runs that resource's
@@ -242,11 +244,11 @@ so its argument is cleaned field by field ([chapter 12](12-resources.md)). The r
 pipe, child process, listener or socket runs no Wizzy code and is never refused.
 
 A nest whose `close` spawns a task for the next one, like any program that spawns tasks without end, is
-charged for each task's handle, stack and register frames, and the engine refuses it at the limit with
-the `guest-memory` failure. The limit does not count the runtime's records of those tasks, so at a
-high limit the host's memory can run out before the limit is reached. On the VM that record
-includes a copy of every call line active at the `spawn`, so the uncounted memory grows with the
-square of the depth when tasks spawn tasks.
+charged for each task's handle, stack, register frames, scheduler record, inherited call trace and
+retained scope entry. The engine refuses a spawn that would pass the limit with `guest-memory`
+before publishing its child. The VM's reservation covers a possible private copy of the inherited
+trace; the native reservation covers the caller sites kept with the child. The engines charge their
+own layouts, so a limit can refuse the same program at different spawns.
 
 If a reservation would exceed the limit, the engine refuses it and leaves
 the live count unchanged. The `guest-memory` failure reports the attempted
