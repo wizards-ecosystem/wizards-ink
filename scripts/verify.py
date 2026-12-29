@@ -1248,6 +1248,8 @@ def fixed_point(args: argparse.Namespace) -> int:
             kept = path.parent / name
             if not kept.is_file() or bootstrap_artifacts.fingerprint(kept)["sha256"] != digest:
                 raise VerifyError(f"{kept} is not the file the run kept")
+        if any(job["status"] == "pass" and job["name"] != "sweeps" for job in ran) and not part["compilers"]:
+            raise VerifyError(f"{path} records no compiler B for its passing jobs")
         compilers.update(part["compilers"])
         replays += [path.parent / name for name in part["files"] if name == "seed/replay.json"]
         # A moved checkout or an interrupted run proves nothing its jobs passed.
@@ -1269,7 +1271,8 @@ def fixed_point(args: argparse.Namespace) -> int:
     last = checks[-1]
     if last["result"] == "pass":
         last["result"], last["why"] = (
-            clean_replay(receipt, replays) if receipt else ("not run", "needs --replay with the replay.json of a clean machine")
+            clean_replay(receipt, replays, revision, compilers)
+            if receipt else ("not run", "needs --replay with the replay.json of a clean machine")
         )
     if len(compilers) > 1:
         for check in checks:
@@ -1297,7 +1300,7 @@ def read_receipt(path: Path) -> dict:
     return receipt
 
 
-def clean_replay(there: dict, replays: list[Path]) -> tuple[str, str]:
+def clean_replay(there: dict, replays: list[Path], revision: str, compilers: set[str]) -> tuple[str, str]:
     """Whether the receipt names another workflow run, so a fresh machine, and the inputs and artifacts of the night's own replay.
 
     The host's musl compiler builds part of the component archive, which A, B and C do not link, so a
@@ -1314,16 +1317,23 @@ def clean_replay(there: dict, replays: list[Path]) -> tuple[str, str]:
             return "fail", "the receipt is from the night's own workflow run"
         differing = [name for name in ("kind", "source", "rust", "vendor_sha256", "hops") if there[name] != here[name]]
         built, own_built = there["artifacts"], here["artifacts"]
+        if here["source"]["revision"] != revision or here["source"]["dirty"] is not False:
+            return "fail", "the seed did not rebuild the clean revision under review"
+        bootstrap_artifacts.require_fixed_point(own_built)
+        if compilers != {own_built["B"]["sha256"]}:
+            return "fail", "the seed did not reproduce the compiler B the checks ran"
+        if not set(bootstrap_artifacts.RUNTIME_ARCHIVES.values()) <= own_built.keys():
+            return "fail", "missing runtime archive in the seed replay"
         differing += [name for name in sorted(built.keys() | own_built.keys()) if built.get(name) != own_built.get(name)]
-        compilers = f"musl compilers {json.dumps(there['musl'], sort_keys=True)} there, {json.dumps(here['musl'], sort_keys=True)} here"
+        musl = f"musl compilers {json.dumps(there['musl'], sort_keys=True)} there, {json.dumps(here['musl'], sort_keys=True)} here"
         origin = f"receipt from {there['run']}, not authenticated"
         system = there["system"]
         reported = component in differing and component in built and component in own_built
     except (KeyError, TypeError, AttributeError, ValueError) as error:
         return "fail", f"not a replay receipt: {error!r}"
     if differing and not (reported and differing == [component]):
-        return "fail", f"the replays differ in {', '.join(differing)}; {compilers}; {origin}"
-    note = f"; {component} differs, {compilers}" if reported else ""
+        return "fail", f"the replays differ in {', '.join(differing)}; {musl}; {origin}"
+    note = f"; {component} differs, {musl}" if reported else ""
     return "pass", f"another workflow run, on {system}, with the same inputs and artifacts{note}; {origin}"
 
 
