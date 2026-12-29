@@ -996,6 +996,7 @@ def run_command(argv: Command, log: Path, timeout: float) -> str | int:
             stderr=subprocess.STDOUT,
             start_new_session=True,
         )
+        previous = signal.signal(signal.SIGTERM, signal.default_int_handler)
         try:
             return child.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
@@ -1004,6 +1005,8 @@ def run_command(argv: Command, log: Path, timeout: float) -> str | int:
         except BaseException:
             kill(child)
             raise
+        finally:
+            signal.signal(signal.SIGTERM, previous)
 
 
 def kill(child: subprocess.Popen) -> None:
@@ -1219,6 +1222,8 @@ def night(args: argparse.Namespace) -> int:
                 status = "unstable"
         except KeyboardInterrupt:
             status = "interrupted"
+            if manifest["jobs"] and manifest["jobs"][-1]["status"] == "running":
+                manifest["jobs"][-1]["status"] = status
         # Before the cleanup: a runner kills the process seconds after it interrupts it.
         manifest["status"] = status
         manifest["finished"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
