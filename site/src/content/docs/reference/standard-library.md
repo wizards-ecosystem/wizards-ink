@@ -55,9 +55,10 @@ and compiled with the program that imports them.
   the seed's bytes, once read out of the `Secret` to sign, stay in memory without being zeroed, as
   does the key material derived from them: sign where other parties cannot time the call or read
   the process's memory.
-- **Network.** `net.host(caps, name)` names a host and never resolves it. A name never
-  reaches a loopback, private or link-local address; write the address as the host to
-  reach one. `net.read(&socket, max)` returns at most `max` bytes, and an empty read is the
+- **Network.** `net.host(caps, name)` names a host and never resolves it. By default, a name
+  cannot reach a loopback or private address. For a local service, grant its name and port
+  with `--allow net.connect:private@localhost:8080`. This grant still excludes link-local
+  addresses. A literal address reaches only itself. `net.read(&socket, max)` returns at most `max` bytes, and an empty read is the
   end of the stream; `net.write` returns the count the host took. Connections are plain TCP; put a TLS
   proxy in front where you need encryption.
 - **HTTP.** `http.serve` answers each connection on its own task, and a handler that panics

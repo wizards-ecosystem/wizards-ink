@@ -10,13 +10,13 @@ A service discovered as `localhost` or by a container DNS name can resolve only 
 
 ## Program
 
-An HTTP client calls `net.host(caps, "database")`, then `net.connect(host, 5432)`. A grant for `database` identifies the service name, while the resolver may answer a different private address on each call.
+A database client calls `net.host(caps, "database")`, then `net.connect(host, 5432)`. A grant for `database` identifies the service name, while the resolver may answer a different private address on each call.
 
 ## Decision
 
 `--allow net.connect:private@<host>[:<port>]` grants connections to a named host, including its loopback or private resolved addresses. `<host>` must be a name, not a literal address. The optional port bounds the connection as it does for ordinary scoped grants. `net.host` carries the private admission right only when that exact name matches the grant. Port narrowing preserves the right. The driver checks every resolved candidate before connecting and checks the connected peer again. It still refuses unspecified, link-local, shared carrier-grade, multicast, reserved and local-use NAT64 addresses. A private grant does not authorize listening.
 
-Ordinary name grants continue to admit public addresses only. Literal grants continue to admit only their literal address. An unscoped `net.connect` grant remains public only; combining it with a private name grant adds private admission for that name without narrowing its existing public destinations. Open launches have the same public-only default.
+Ordinary name grants continue to admit public addresses only. Literal grants continue to admit only their literal address. For names, an unscoped `net.connect` grant or an open launch admits public addresses only. Adding a private name grant extends admission for that name and its specified ports alone.
 
 ## Rejected
 
@@ -46,4 +46,4 @@ The grant identifies the name and the exceptional address class together. Keepin
 
 ## Revisit if
 
-A service needs a narrower set of private address ranges than this form allows; that would require an address range bound checked at the same resolved and connected endpoints.
+A service needs a narrower set of private address ranges than this form allows. That would require an address range bound checked at the same resolved and connected endpoints.

@@ -140,7 +140,10 @@ so naming one carries that function's evidence and ambient uses into the reader.
 (`--allow fs.read:./data`) bounds the narrowing the root allows; one for an effect that has
 no target form is **refused with a message** rather than silently widened. A `net` target
 is a host and an optional port (`--allow net.connect:api.example.com:443`), checked when
-`net.host` narrows the root and again at every resolved address.
+`net.host` narrows the root and again at every resolved address and the connected peer.
+For a name, only an explicit grant such as `--allow net.connect:private@database:5432`
+admits a private or loopback answer. That grant covers just the named service and port
+([ADR-0259](../decisions/0259-a-private-name-grant-admits-its-resolved-addresses.md)).
 
 The same flags gate `wzi test` and `wzi repl`. The host checks the combined
 requirements of the selected tests before running the first one. A REPL checks

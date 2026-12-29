@@ -872,7 +872,7 @@ process-liveness(id) | process-terminate(id)
 net-shutdown(socket) | net-close(handle)
 op ::= sleep(milliseconds) | stdin | stdin-read(count, until?)
      | pipe-read(pipe, max) | pipe-write(pipe, octets) | child-wait(child)
-     | net-connect(host, port) | net-listen(host, port) | net-accept(listener) | net-read(socket, max) | net-write(socket, octets)
+     | net-connect(host, port, private) | net-listen(host, port) | net-accept(listener) | net-read(socket, max) | net-write(socket, octets)
 choose(runnable-task-ids, event)
 ```
 
@@ -1086,20 +1086,25 @@ checkpoint, and `m` is not re-entered while it runs. A trap in the guest yields
 call yields `r` itself. `close(m)` drops the store, and closing a resource of `m` runs its
 destructor once.
 
-`[P-NET]` A `net.Host` is a sealed value `(name, rights, chain, ports)` and `net.host(caps, name)`
-builds it without a request: `rights` is the subset of `{connect, listen}` that the root holds
-and that every scoped grant of the right names this `name` for, and `ports` is the intersection of
-the ports those grants name, empty when no grant names one; a name no grant of a held right names
-answers `Err(Denied)`. `net.host(host, port)` keeps the rights and chain and sets `ports` to `{port}`
-when `ports` is empty or holds `port`, and answers `Err(Denied)` otherwise. `net.connect(host, port)`
+`[P-NET]` A `net.Host` is a sealed value `(name, rights, chain, ports, private)`.
+`net.host(caps, name)` builds it without a request. For each of `connect` and `listen`,
+`ports` holds the union of the ports granted for that name and right. An unscoped grant
+covers every name and port. A scoped grant without a port grants only connections.
+`rights` contains each right with at least one admitted port. For a name, `private` holds
+only the ports of matching `net.connect:private@name` grants, all ports when such a grant
+omits the port. No other grant adds to this set. `net.host(host, port)` keeps the chain,
+intersects each set with `{port}` and retains only the rights that still admit a port.
+Either form answers `Err(Denied)` when no right remains. `net.connect(host, port)`
 and `net.listen(host, port)` check, in the step that submits their request, that the
 right is held, that no revoker on the chain is closed and that `ports` admits `port`; a failure
 answers `Err(Denied)` and issues no request. A socket or listener keeps the chain of the host it
 came from, and `accept`, `read`, `write` and `shutdown_write` on it answer `Err(Denied)` once a
 revoker on that chain is closed. A host spelled as an address `a` (`net.host` of a
-name that parses as one) admits exactly `a`; a host spelled as a name admits no loopback,
-link-local, private, unspecified, shared carrier-grade, multicast or reserved address, and an
-IPv4-mapped IPv6 address is admitted as the IPv4 address it carries. `net-connect(host, port)`
+name that parses as one) admits exactly `a`. A name refuses link-local, unspecified, shared
+carrier-grade, multicast, reserved and local-use NAT64 addresses. It admits loopback and
+private addresses only for a connection whose port belongs to `private`. An embedded IPv4
+address is judged by the IPv4 address it carries under
+[the network rules](../spec/13-effects.md). `net-connect(host, port, port in private)`
 resolves the name to its candidate addresses (one, when `host` is an address), refuses with
 `Denied(address)` if the host admits none of them or any is refused, before any connection is
 attempted, connects to the candidates in order, and admits the peer address it reached, closing
