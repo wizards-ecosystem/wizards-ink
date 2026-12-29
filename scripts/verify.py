@@ -257,8 +257,22 @@ SUITES = ("runtime", "memory", "compiler")
 
 
 def tool_frontends(root: Path) -> str | None:
-    if run([PY, "compiler/test_tool_frontends.py", str(release_wzi())], root).returncode:
-        return "a tool frontend session differs"
+    if sys.platform != "linux":
+        if run([*RELEASE_WZI, "-p", "wizhost"], root).returncode:
+            return "failed to build the reference frontend"
+        if run([PY, "compiler/test_tool_frontends.py", str(release_wzi())], root).returncode:
+            return "a tool frontend session differs"
+        return None
+    with TemporaryDirectory(prefix="wizzy-frontends-") as directory:
+        staged = Path(directory) / "toolchain"
+        seed = staged / "bin" / f"wzi{EXE}"
+        first = Path(directory) / f"A{EXE}"
+        if run([PY, "scripts/toolchain.py", str(staged)], root).returncode:
+            return "failed to stage the reference toolchain"
+        if run([str(seed), "build", "--offline", "--output", str(first)], root / "compiler").returncode:
+            return "failed to build the Wizzy compiler"
+        if run([PY, "compiler/test_tool_frontends.py", str(seed), "--compiler", str(first)], root).returncode:
+            return "a tool frontend session differs"
     return None
 
 
@@ -326,10 +340,7 @@ DEEP: dict[str, tuple[Step, ...]] = {
     "declare-stage": (sweep("every_input_declares_alike"),),
     "bodies-stage": (sweep("every_input_types_its_bodies_alike"),),
     "rules": (sweep("every_rule_violation_is_refused_with_its_code"),),
-    "frontends": (
-        (*RELEASE_WZI, "-p", "wizhost"),
-        tool_frontends,
-    ),
+    "frontends": (tool_frontends,),
     "seam": ((PY, "scripts/os_handoff_gate.py"),),
     "packages": (
         (*TEST, "-p", "wizc", "--test", "packages", "--test", "package_interop"),
