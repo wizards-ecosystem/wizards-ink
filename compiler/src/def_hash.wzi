@@ -1,5 +1,6 @@
 import std.crypto
 import std.json
+import diagnostics
 import driver
 import format_check
 import outline.ItemKind
@@ -28,11 +29,10 @@ pub struct DefinitionHash {
 }
 
 pub fn collect(snapshot: Snapshot, side: String) -> Result<List<DefinitionHash>, String> {
-    let errors = snapshot
-        .analysis
-        .issues
-        .map(fn(module) { module.filter(fn(issue) { !issue.warning }).len() })
-        .sum()
+    let errors = diagnostics
+        .located(snapshot.units, snapshot.analysis.issues, snapshot.count)
+        .filter(fn(row) { !row.issue.warning })
+        .len()
     if errors > 0 {
         return Err(
             "the {side} has {errors} error diagnostics; an interface is read from a program that checks",
