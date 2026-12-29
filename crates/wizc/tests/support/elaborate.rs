@@ -169,6 +169,20 @@ impl Body<'_> {
         self.next_slot - 1
     }
 
+    fn assignment_pattern(&mut self, target: ExprId, leaves: &mut Vec<(ExprId, u32)>) -> Pat {
+        if let ExprKind::Tuple(items) = &self.ast.expr(target).kind {
+            return Pat::Tuple(
+                items
+                    .iter()
+                    .map(|item| self.assignment_pattern(*item, leaves))
+                    .collect(),
+            );
+        }
+        let slot = self.fresh();
+        leaves.push((target, slot));
+        Pat::temporary(slot)
+    }
+
     fn bounds(&self) -> &[TraitSet] {
         self.tables.bodies[&self.key].param_bounds.as_slice()
     }
@@ -2528,30 +2542,24 @@ impl<'checked> Elaborator<'checked> {
                 value,
             } if matches!(&body.ast.expr(*target).kind, ExprKind::Tuple(items) if !items.is_empty()) =>
             {
-                let ExprKind::Tuple(items) = &body.ast.expr(*target).kind else {
-                    return outside("a destructuring assignment to no tuple");
-                };
                 let value = self.operand(body, *value)?;
-                let slots: Vec<u32> = items.iter().map(|_| body.fresh()).collect();
-                let mut assigned = vec![Stmt::Bind(
-                    Pat::Tuple(slots.iter().map(|slot| Pat::temporary(*slot)).collect()),
-                    value,
-                    site,
-                )];
-                for (item, slot) in items.iter().zip(&slots) {
-                    let Some(place) = self.place(body, *item)? else {
+                let mut targets = Vec::new();
+                let pattern = body.assignment_pattern(*target, &mut targets);
+                let mut assigned = vec![Stmt::Bind(pattern, value, site)];
+                for (item, slot) in targets {
+                    let Some(place) = self.place(body, item)? else {
                         return outside("an assignment to something other than a place");
                     };
                     let local = Rc::new(Place {
-                        root: Root::Local(*slot),
+                        root: Root::Local(slot),
                         path: Vec::new(),
                     });
-                    let part = if self.copy(body, Self::written(body, *item)) {
+                    let part = if self.copy(body, Self::written(body, item)) {
                         term(Term::Read(local))
                     } else {
                         term(Term::Move(local))
                     };
-                    let at = self.site(body.module, body.ast.expr(*item).span);
+                    let at = self.site(body.module, body.ast.expr(item).span);
                     assigned.push(Stmt::Assign(Rc::new(place), None, part, at));
                 }
                 into.push(Stmt::Evaluate(
