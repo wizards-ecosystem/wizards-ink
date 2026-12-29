@@ -104,19 +104,17 @@ Rules:
   the prelude is every value's fallback because the prelude declares `List`, `Map`,
   `String` and the rest. A nominal `struct` or `enum` has one home module; a type
   parameter, a tuple and a function type have none, so they see this module and the
-  prelude only. This module shadows: a fitting local function is the call, which is what
-  keeps `area(b)` and `b.area()` answering the same. Because a type has one home module,
-  overlapping functions inside a module are refused where they are declared, and this
-  module shadows, **a receiver never ends with two fitting candidates at the same
-  distance**. The qualified spelling `geometry.area(x)` is how a reader names the module
-  they mean, not how they repair an ambiguity.
+  prelude only. A local function and a home-module or prelude function that both accept
+  the call make it `ambiguous-call`. Overlapping functions inside one module are refused
+  where they are declared. A qualified spelling such as `geometry.area(x)` names the
+  desired module when two functions compete.
 
-  Shadowing is decided per call, not per name
+  Fallback is decided per call, not per name
   ([ADR-0120](../decisions/0120-shadowing-yields-a-call-it-cannot-take.md)). The nearest
-  group holding a candidate that accepts the receiver wins the name; if none of its
-  candidates can accept the call, the groups it hid are tried, and a single viable
-  candidate among them is the call. So a wrapper may take its own name from the prelude
-  and still reach past itself:
+  group holding a candidate that accepts the receiver is tried first. If it cannot
+  accept the written arguments, a single viable candidate in a farther group is the
+  call. If both groups can accept them, the call is ambiguous. So a wrapper may take
+  its own name from the prelude and still reach past itself:
 
   ```wzi
   fn get(xs: List<Int>, i: Int, fallback: Int) -> Int {
@@ -130,6 +128,9 @@ Rules:
   A candidate rejected only for a missing bound still holds the name: it accepted the
   receiver, so the answer is `missing-bound` rather than a quiet call to something else
   that satisfies the bound.
+
+  Adding a matching function or callable field may turn a previously valid unqualified
+  call into `ambiguous-call`. It never silently changes the function that call selects.
 
   Candidacy follows the receiver's type, never the import list, so adding an import can
   never change what an existing dot-call means. The cost is that a helper in a third

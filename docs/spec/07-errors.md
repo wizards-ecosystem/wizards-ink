@@ -471,4 +471,4 @@ suppressed panic: close of bad fails
 - A blank line ends the report. A program that ends with `exit(n)` shows nothing unless a
   failure was suppressed on the exit, when each suppressed cause shows as above and a
   suppressed exit as `suppressed exit(n)` with its site. `main` returning `Err(e)` writes `e`
-  as `{e}` would show it, then a newline.
+  as `{e}` would show it with [secret text redacted](13-effects.md#secrets), then a newline.

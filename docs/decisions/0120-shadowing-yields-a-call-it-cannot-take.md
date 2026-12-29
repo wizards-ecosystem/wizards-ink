@@ -4,6 +4,7 @@
 - Date: 2026-09-03
 - Amends: [ADR-0092](0092-dot-calls-reach-the-type-s-home-module.md)
 - Extends: [ADR-0070](0070-dot-call-viability-is-input-local.md)
+- Amended by: [ADR-0249](0249-a-new-function-cannot-silently-retarget-a-call.md) (viable farther candidates refuse the short call)
 
 ## Problem
 
@@ -104,3 +105,8 @@ path.
 - Overload sets inside a single module stop being refused at their declarations. The
   "never two fitting candidates at the same distance" invariant depends on that, and
   without it the fall-through would need its own ambiguity rule rather than borrowing one.
+
+**Amended 2026-12-28 by [ADR-0249](0249-a-new-function-cannot-silently-retarget-a-call.md).**
+Per-call fallback still selects a farther candidate when the nearer candidate cannot
+accept the written inputs. When both accept them, the short call is ambiguous instead
+of selecting the nearer one.

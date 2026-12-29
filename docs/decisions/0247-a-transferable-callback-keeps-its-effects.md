@@ -19,8 +19,8 @@ Its handler serves a file and makes a loopback HTTP request. The boundary reads:
 
 ```wzi no-parse
 pub fn serve(
-    listener: net.Listener,
     root: Caps,
+    listener: net.Listener,
     handler: transfer fn(Request, Caps) -> Response,
 ) uses net.listen {
     // Each accepted connection moves its socket and receives delegate(root).
@@ -40,10 +40,11 @@ when each of its captures is `Transfer`, or is another callback already proved b
 this contract. A named function with no environment qualifies. An unknown function
 value does not qualify. The proof travels through a declared parameter to its
 body, where `spawn` may capture that parameter; it does not change the callback's
-effect row or grant authority. A declaration with such a parameter cannot be
+effect row or grant authority. A transferable callback has no default: each call
+supplies a value to prove. A declaration with such a parameter cannot be
 erased to an ordinary first-class function type, which has no place for the
 contract. The checker refuses that conversion rather than dropping the proof.
-`std.http.serve` delegates the explicit `Caps` argument once per accepted connection
+`std.http.serve` delegates the explicit first `Caps` argument once per accepted connection
 and invokes the callback in that connection's task. The existing two-argument
 authority-free `serve` remains available.
 
@@ -83,7 +84,9 @@ overload needs the compiler revision that understands `transfer fn`.
 The service example checks and runs under both engines with `fs.read` and
 `net.connect` in its caller row, including concurrent loopback requests. A
 closure that captures `Caps` or `Channel` is refused at the `transfer fn`
-argument, as is an unknown function value. Calling through a first-class value
+argument, as is an unknown function value, in
+[`a_transfer_callback_rejects_hidden_captures.wzi`](../../crates/wizc/tests/programs/capabilities/a_transfer_callback_rejects_hidden_captures.wzi).
+Calling through a first-class value
 cannot erase that refusal. The standard HTTP corpus still passes.
 
 ## Rationale

@@ -1182,11 +1182,12 @@ rule that renders a value. `==`, `!=` and the other comparisons on a type that h
 are rejected, and the diagnostic of `==` names `secrets.equal`. Where the last reference to
 a secret ends, its octets become zero. A panic message, and so every text derived from it,
 replaces each occurrence of a remembered secret text with `<redacted>`, the longest text
-first. The remembered texts are a sequence of at most 1,024 distinct texts of at least 12
-octets each, in the order `secrets.wrap` was given them or `secrets.expose` answered them; a
-text already in the sequence is not added again, and adding one to a full sequence first
-forgets the oldest. Octets given to `wrap_bytes` or taken by `expose_bytes` are not
-remembered.
+first. The run remembers a set of at most 1,024 distinct texts of at least 12
+octets each, at most 1,048,576 octets altogether. `secrets.wrap` adds its input and
+`secrets.expose` its successful output. An insertion that would exceed either bound
+replaces the set with a permanent state that replaces each whole diagnostic string
+of at least 12 octets with `<redacted>`. Octets given to `wrap_bytes` or taken by
+`expose_bytes` are not remembered.
 
 ---
 
@@ -1879,7 +1880,7 @@ retired, except a task `[R-SCOPE]` leaves blocked inside a shielded cleanup plan
 run, as it does after `[R-DEADLOCK]` in any run; that deadlock's panic is suppressed on `primary`.
 
 `[R-MAIN]` Root `()` or `Ok(())` finishes with code 0. Root `Err(e)` finishes with code 1
-and `entry-error = Show(e)` after ordinary root cleanup; it emits no driver stderr or exit
+and `entry-error = redact(Show(e))` by `[P-SECRET]` after root cleanup. It emits no driver stderr or exit
 request. A root panic or resource-limit with no termination finishes code 1 and renders
 the typed cause. For a termination primary, code is the requested code except that code
 0 becomes 1 when any non-cancellation cleanup failure is attached, including a suppressed

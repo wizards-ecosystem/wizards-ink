@@ -4,7 +4,8 @@
 - Date: 2026-08-29
 - Amends: [ADR-0020](0020-simplicity-triple.md), [ADR-0021](0021-calls-and-constants.md)
 - Amended by: [ADR-0120](0120-shadowing-yields-a-call-it-cannot-take.md) (shadowing is
-  decided per call, not per name)
+  decided per call, not per name),
+  [ADR-0249](0249-a-new-function-cannot-silently-retarget-a-call.md) (overlapping viable tiers are ambiguous)
 
 ## Problem
 
@@ -109,3 +110,9 @@ Real programs want to extend a foreign type often enough that `utils.twice(b)` i
 boilerplate. The answer is then a declared extension point with a name — the shape traits
 would take — never an unbounded widening of the candidate set, because the monotonicity
 above is the property being bought.
+
+**Amended 2026-12-28 by [ADR-0249](0249-a-new-function-cannot-silently-retarget-a-call.md).**
+The home module and prelude still bound candidacy, so imports cannot change a dot call.
+A local function and a farther candidate that both accept the call now produce
+`ambiguous-call`. The prior local-shadowing and no-ambiguity claims no longer apply to
+that overlap.

@@ -358,6 +358,9 @@ and Ed25519 signing and verification, whose published vectors are corpus program
 ([chapter 13](13-effects.md#network-access)); `std.http` is a standard module written in Wizzy the way
 `std.json` is, with no effect of its own: it carries the `net.connect` of `http.get` and `http.post_text` and
 the `net.listen` of `http.serve` that the `net` primitives it calls carry.
+The three-argument `http.serve(caps, listener, handler)` takes a `transfer fn(Request, Caps) -> Response`.
+It delegates `caps` to each connection task, and the handler's actual effects join its caller's row.
+The two-argument form accepts an authority-free handler.
 
 `std.date` is a standard module written in Wizzy with no effect: UTC civil dates, `from_unix` and
 `to_unix`, `weekday`, and RFC 3339 `format` and `parse` ([ADR-0201](../decisions/0201-std-date-is-civil-utc-arithmetic.md)).

@@ -362,7 +362,13 @@ each use of it is the argument of `delegate`. So is a function value that may ho
 task may capture a function value only when its type is written without `uses`, or when it is
 bound once with `let` to a closure literal that captures no capability and no such function value.
 A parameter, a `var`, a field, or a closure that captures one of those has unknown provenance and
-is refused. A value whose type is a type parameter may be a capability, so a spawned task captures
+is refused unless a function parameter carries a `transfer fn` proof. At each direct call, that
+parameter takes a closure whose captures are both `Copy` and `Transfer`, a named function with no
+environment, or another proved `transfer fn` parameter. An unknown function value is refused;
+its effect row is still forwarded. A declaration with such a parameter is called directly because
+an ordinary function value cannot hold the transfer contract
+([ADR-0247](../decisions/0247-a-transferable-callback-keeps-its-effects.md)). A value whose type
+is a type parameter may be a capability, so a spawned task captures
 one only when the parameter is bounded `Transfer`, which no capability satisfies; without the bound
 it is `missing-bound`. The rule judges what the task captures from outside: a closure the task
 writes may use the task's own locals, a capability it received included, and a closure that uses a

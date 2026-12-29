@@ -164,6 +164,11 @@ written:
 | An `inout` parameter, a struct field, an enum payload, a result, a type argument, a constant's annotation, anywhere nested | The empty row: authority-free |
 | An annotation inside a body | A row the compiler infers from the function values that reach it |
 
+A `transfer fn(A) -> B` parameter forwards the argument's row as a bare by-value `fn`
+parameter does. It also requires a call-site proof that the callback can cross into a task;
+the proof concerns captures, not the effects its call exercises
+([ADR-0247](../decisions/0247-a-transferable-callback-keeps-its-effects.md)).
+
 A function type with an empty row also holds no capability: a closure that captures one cannot
 take the type ([ADR-0211](../decisions/0211-a-function-type-with-no-uses-holds-no-capability.md)).
 
@@ -481,10 +486,13 @@ reads the host's secure source and never repeats. The effect trace names a draw 
 readable by their owner only: a mode `0600` file on Unix and a protected owner-only DACL on
 Windows, and on a host with neither the publication fails as `Unsupported`.
 
-A panic's report leaves out secret text. The runtime remembers the last 1,024 texts of at
-least 12 bytes that were wrapped into a `Secret` or exposed from one, and every panic
-message, `Fault.message()`, `summary()`, `report()` and `site()` shows `<redacted>` where
-one occurs. Text that never passed through `wrap` or `expose` is not known to be secret.
+The runtime remembers distinct texts of at least 12 UTF-8 bytes passed to `wrap` or
+returned by `expose`. A panic message, `Fault.message()`, `summary()`, `report()`, `site()`
+and the error returned from `main` show `<redacted>` where one occurs. All tasks in a
+run share a limit of 1,024 texts and 1 MiB of text. If adding a text would exceed
+either limit, the rest of the run shows `<redacted>` for each whole diagnostic string
+of at least 12 bytes ([ADR-0251](../decisions/0251-failure-reports-keep-secret-text-hidden-at-capacity.md)). This
+protection covers exact text. A program that prints a plain copy prints what it wrote.
 
 `std.crypto` is ordinary Wizzy on wrapping arithmetic: `sha256(data)`, `sha512(data)`,
 `hmac_sha256(key, data)`, an incremental `Sha256` from `sha256_start()` with

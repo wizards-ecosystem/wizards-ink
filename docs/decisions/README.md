@@ -259,7 +259,9 @@ decision instead.
 | [0246](0246-an-exported-conformance-is-an-authority-boundary.md) | A conformance implementation callable through a public type and interface is an exported authority boundary, appears in the package manifest and lock, and declares `ambient` or passes a capability when it reaches host authority |
 | [0247](0247-a-transferable-callback-keeps-its-effects.md) | A `transfer fn` callback parameter forwards its actual effects while admitting only a function value proved safe to copy into a task; an explicit `Caps` argument is delegated per HTTP connection |
 | [0248](0248-a-refused-call-keeps-its-arguments-in-the-callers-cleanup.md) | A caller includes cleanup of the arguments it owns when a function, requirement or function-value call is refused at entry |
+| [0249](0249-a-new-function-cannot-silently-retarget-a-call.md) | A new local function overlapping a home-module or prelude candidate makes unqualified direct and dot calls ambiguous; fallback still works when the local function cannot accept the call |
 | [0250](0250-effect-aware-install-locks-narrow-the-prior-art-claim.md) | Flix's effect-aware package manager is prior art for effect lock files at install; Wizzy's public-clause semantic-version check is a distinct publish-time rule |
+| [0251](0251-failure-reports-keep-secret-text-hidden-at-capacity.md) | Bounded text redaction covers entry errors and withholds long diagnostic strings after its capacity is reached |
 
 ## Researched and not taken
 
