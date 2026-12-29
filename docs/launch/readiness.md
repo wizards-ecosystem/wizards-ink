@@ -265,14 +265,21 @@ same GitHub Release assets.
 
 #### Making the repository public
 
-Visibility follows the checklist of [ADR-0235](../decisions/0235-the-repository-goes-public-when-a-checklist-holds-and-work-lands-on-main-continuously.md), held by the integrator at the commit that is published:
+Visibility follows the checklist of [ADR-0235](../decisions/0235-the-repository-goes-public-when-a-checklist-holds-and-work-lands-on-main-continuously.md), held by the integrator at the commit that is published.
+
+The repository opened on 2026-12-22 at [`c5849fc2c`](https://github.com/wizards-ecosystem/wizards-ink/tree/c5849fc2ca0137048afd0e473051203c7f1d4172).
+The [first public CI run](https://github.com/wizards-ecosystem/wizards-ink/actions/runs/51159896765)
+identifies that revision. No tag retains the checklist there. The two ticked items
+can be verified from the tree. The README's build advice failed on macOS. STATUS continued
+to warn about constants and nested failures after the fixes landed. Both warnings have
+since been removed.
 
 - [ ] No secret and no personal data are in the tree.
 - [ ] Licences and notices are complete.
-- [ ] README, CONTRIBUTING, SECURITY, SUPPORT, the code of conduct and the templates are present.
+- [x] README, CONTRIBUTING, SECURITY, SUPPORT, the code of conduct and the templates are present.
 - [ ] Every claim in `README.md`, `STATUS.md` and the site is true at that commit, and none says the
   repository is private or that publication waits on a gate.
-- [ ] A pull request runs only on GitHub's own runners, with a read-only token and no secret.
+- [x] A pull request runs only on GitHub's own runners, with a read-only token and no secret.
 - [ ] The owner has inspected the retained synthetic agent tasks and approved publication
   of their prompts, transcripts, project snapshots, and graders before they are pushed.
   Evidence branches share the repository's visibility.
