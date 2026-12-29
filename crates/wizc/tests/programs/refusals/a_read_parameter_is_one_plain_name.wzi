@@ -4,6 +4,8 @@ fn total((a, b): read (Int, Int)) -> Int {
     a + b
 }
 
+fn ignore(_: read Int, _: inout Int) {} //~ ERROR read-pattern ERROR inout-pattern
+
 fn main() uses io {
     print("{total((1, 2))}")
 }

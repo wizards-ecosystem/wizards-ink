@@ -2038,11 +2038,9 @@ fn definition(
         for at in 0..written.len() {
             if let Some((ty, passing)) = params.get(at) {
                 let sides = view.children(c.s, written[at])
-                if let Some(pattern) = sides.get(0) {
-                    let plain =
-                        view.kind(c.s, pattern) == PathPat
-                            && view.child(c.s, pattern, PatArgList).is_none()
-                            && view.words(c.s, pattern).len() == 1
+                if let Some(written_pattern) = sides.get(0) {
+                    let pattern = view.bare_pattern(c.s, written_pattern)
+                    let plain = view.pattern_label(c.s, pattern).is_some()
                     match passing {
                         Passing.Inout if !plain =>
                             error_at(
