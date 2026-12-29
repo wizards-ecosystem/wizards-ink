@@ -137,11 +137,20 @@ def variant(choices: dict, language: str):
     return choices[language] if language in choices else choices["else"]
 
 
-def load_tasks(directory: Path) -> list[dict]:
+def task_spec(name: str, fields: dict) -> dict:
     defaults = {"command": "run", "parts": {}, "files": {"else": {}}, "evidence": {"else": []}, "stdin": "", "exit": 0}
-    tasks = [defaults | json.loads(path.read_text(encoding="utf-8")) | {"id": path.stem}
+    return defaults | fields | {"id": name}
+
+
+def load_tasks(directory: Path) -> list[dict]:
+    tasks = [task_spec(path.stem, json.loads(path.read_text(encoding="utf-8")))
              for path in sorted(directory.glob("*.json"))]
     return [task for task in tasks if "waiting" not in task]
+
+
+def package_root(state: dict, manifest: str) -> str:
+    nested = [name for name in state if name.count("/") == 1 and name.endswith("/" + manifest)]
+    return nested[0].split("/")[0] if manifest not in state and len(nested) == 1 else "."
 
 
 def prompt(task: dict, language: str) -> str:

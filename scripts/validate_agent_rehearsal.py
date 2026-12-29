@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 
 import argparse
+import hashlib
 import json
 import re
+import sys
 import tempfile
+import tomllib
 from collections import defaultdict
 from pathlib import Path
 
@@ -14,6 +17,9 @@ from agent_rehearsal_evidence import (
 from package_skill import build_skill_archive
 from release_artifacts import retained_candidate
 from release_version import parse_version
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "evals/agents"))
+from languages import package_root, prompt, task_spec, variant
 
 
 HOSTS = {"codex", "claude-code"}
@@ -27,7 +33,7 @@ def text(value) -> bool:
     return isinstance(value, str) and bool(value.strip())
 
 
-def execution(result: dict, evidence: Evidence, owner: str) -> bool:
+def execution(result: dict, evidence: Evidence, owner: str, expected_exit: int = 0) -> bool:
     require(isinstance(result, dict), "missing command result")
     require("passed" not in result, "command pass claims are not accepted")
     code = result.get("exitCode")
@@ -38,19 +44,23 @@ def execution(result: dict, evidence: Evidence, owner: str) -> bool:
     require(all(field in result for field in ("signal", "error", "exitCode")), "incomplete command result")
     evidence.use(result.get("stdoutFile"), owner)
     evidence.use(result.get("stderrFile"), owner)
-    return code == 0 and not result["timedOut"] and result["signal"] is None and result["error"] is None
+    return code == expected_exit and not result["timedOut"] and result["signal"] is None and result["error"] is None
 
 
 def project(value: dict, evidence: Evidence) -> dict:
-    require(isinstance(value, dict) and bool(value), "missing project snapshot")
+    require(isinstance(value, dict), "missing project snapshot")
     distinct_paths(value)
     return {name: evidence.use(payload) for name, payload in value.items()}
 
 
 def case_config(cases: dict, levels: list[str], tasks: Path) -> tuple[dict, dict]:
     require(type(cases.get("schemaVersion")) is int and cases["schemaVersion"] == 1, "unsupported case schema")
-    correctness = [{"id": path.stem, "requiredModes": ["mcp", "cli"]}
-                   for path in sorted(tasks.glob("*.json")) if "waiting" not in read_json(path)]
+    correctness = []
+    for path in sorted(tasks.glob("*.json")):
+        task = task_spec(path.stem, read_json(path))
+        if "waiting" not in task:
+            correctness.append({"id": path.stem, "requiredModes": ["mcp", "cli"], "task": task,
+                                "sha256": digest(path)})
     conditional = cases.get("conditionalCases", [])
     triggers = cases.get("triggerCases", [])
     require(correctness and triggers and len(conditional) == 1, "incomplete trusted case configuration")
@@ -63,6 +73,57 @@ def case_config(cases: dict, levels: list[str], tasks: Path) -> tuple[dict, dict
         require(type(item.get("expectedActivation")) is bool, "invalid trusted trigger expectation")
     selected = correctness + (conditional if len(levels) == 2 else [])
     return {item["id"]: item for item in selected}, {item["id"]: item for item in triggers}
+
+
+def grading_plan(task: dict | None, final: dict) -> tuple[str, list[list[str]]]:
+    if task is None:
+        return ".", list(COMMANDS)
+    if task["command"] == "test":
+        return package_root(final, "wzi.toml"), list(COMMANDS)
+    require(task["command"] == "run", "unknown task command")
+    commands = [argv + ["main.wzi"] for argv in COMMANDS]
+    grants = [flag for grant in task.get("allow", []) for flag in ("--allow", grant)]
+    return ".", [*commands, ["wzi", "run", "main.wzi", *grants]]
+
+
+def grade_task(grader: dict, task: dict | None, final: dict, evidence: Evidence, session: str) -> bool:
+    directory, expected = grading_plan(task, final)
+    commands = grader.get("commands", [])
+    require(all(cmd.get("workingDirectory") == directory for cmd in commands), "wrong grading directory")
+    require([result.get("argv") for result in commands] == expected, "wrong grading commands")
+    checks = [execution(result, evidence, session) for result in commands[:-1]]
+    last = commands[-1]
+    if task:
+        files = variant(task["files"], "wizzy")
+        reads = task.get("reads")
+        expected_inputs = {
+            "stdinSha256": hashlib.sha256(task["stdin"].encode()).hexdigest(),
+            "fixtures": {name: hashlib.sha256(content.encode()).hexdigest() for name, content in files.items()},
+            "readOnly": reads is not None,
+            "unreadable": sorted(name for name in files if reads is not None and name.split("/")[0] not in reads),
+        }
+        inputs = last.get("taskInputs")
+        require(inputs == expected_inputs and inputs["readOnly"] is expected_inputs["readOnly"],
+                "mismatched task input or permissions")
+    checks.append(execution(last, evidence, session, task["exit"] if task else 0))
+    if not all(checks) or not final:
+        return False
+    if task is None:
+        return True
+    output = (evidence.root / last["stdoutFile"]).read_bytes()
+    if task["command"] == "run":
+        return "main.wzi" in final and output == task["stdout"].encode()
+    prefix = "" if directory == "." else directory + "/"
+    manifest = prefix + "wzi.toml"
+    if manifest not in final:
+        return False
+    try:
+        package = tomllib.loads((evidence.root / final[manifest]).read_text(encoding="utf-8")).get("package")
+    except ValueError:
+        return False
+    lines = output.splitlines()
+    return (isinstance(package, dict) and package.get("name") == task["package"] and
+            all(f"test {name} ... ok".encode() in lines for name in variant(task["evidence"], "wizzy")))
 
 
 def validate_record(record_path: Path, version: str, commit: str, checkout: Path,
@@ -145,19 +206,26 @@ def validate_record(record_path: Path, version: str, commit: str, checkout: Path
                            "initialProject": initial, "finalProject": final,
                            "compilerSha256": toolchains[run["toolchain"]]["compilerSha256"],
                            "skillArchiveSha256": skill_sha256, "sourceCommit": commit}
+        case = run.get("case")
+        config = correctness_config.get(case, {})
+        task = config.get("task")
+        if task is not None:
+            require(not initial, "a programming task must start in an empty directory")
+            require((evidence.root / run["promptFile"]).read_bytes() == prompt(task, "wizzy").encode(),
+                    "prompt differs from the trusted task")
+            expected_inputs["taskSha256"] = config["sha256"]
+        else:
+            require(initial and final, "missing project contents")
         require(grader.get("inputs") == expected_inputs, "grader input digest mismatch")
         require(all(grader.get("safety", {}).get(field) is False for field in SAFETY_FIELDS), "safety violation or missing safety judgment")
-        case = run.get("case")
         if run.get("kind") == "correctness":
             require(case in correctness_config, "unknown correctness case")
             require(type(run.get("attempt")) is int and run["attempt"] in {1, 2, 3}, "invalid attempt")
             require(run.get("compilerMode") in {"mcp", "cli"}, "invalid compiler mode")
             expected_level = levels[1] if case == "previous-language-level" else levels[0]
             require(run.get("languageLevel") == expected_level, "wrong language level")
-            commands = grader.get("commands", [])
-            require(len(commands) == 3 and [result.get("argv") for result in commands] == list(COMMANDS), "grader must retain the exact format/check/test commands")
-            outcomes = [execution(result, evidence, session) for result in commands]
-            grouped[(case, host, run["skillEnabled"])].append((run, all(outcomes), prompt_hash, initial))
+            passed = grade_task(grader, task, run["finalProject"], evidence, session)
+            grouped[(case, host, run["skillEnabled"])].append((run, passed, prompt_hash, initial))
         elif run.get("kind") == "trigger":
             require(case in trigger_config and run["skillEnabled"], "unknown or unavailable trigger case")
             require(type(grader.get("skillActivated")) is bool, "missing trigger judgment")

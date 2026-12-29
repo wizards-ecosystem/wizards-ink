@@ -17,6 +17,7 @@
     }
   },
   "command": "test",
+  "package": "stats",
   "files": {
     "wizzy": {
       "tests/grader_test.wzi": "import stats\n\ntest \"grader: mean and median of small samples\" {\n    assert stats.mean([4.0, 1.0, 3.0, 2.0]) == Ok(2.5)\n    assert stats.median([4.0, 1.0, 3.0, 2.0]) == Ok(2.5)\n    assert stats.median([5.0, 1.0, 3.0]) == Ok(3.0)\n}\n\ntest \"grader: an empty sample is an error\" {\n    assert stats.mean([]).is_err()\n    assert stats.median([]).is_err()\n}\n"

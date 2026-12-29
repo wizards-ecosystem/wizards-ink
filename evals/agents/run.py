@@ -8,7 +8,7 @@ import tarfile
 import tempfile
 from pathlib import Path, PurePosixPath
 
-from languages import LANGUAGES, installation, load_tasks, locate, named, variant, versions
+from languages import LANGUAGES, installation, load_tasks, locate, named, package_root, variant, versions
 from sandbox import ROOT, execute, reached
 
 
@@ -119,11 +119,6 @@ class Grader:
             if missing:
                 return result | {"detail": f"the grader's own tests did not run: no {missing[0]!r} in\n{output}"}
             return result | {"test": True}
-
-
-def package_root(state: dict[str, bytes], manifest: str) -> str:
-    nested = [name for name in state if name.count("/") == 1 and name.endswith("/" + manifest)]
-    return nested[0].split("/")[0] if manifest not in state and len(nested) == 1 else "."
 
 
 def source(name: str, language: dict) -> bool:

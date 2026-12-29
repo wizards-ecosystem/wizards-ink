@@ -38,29 +38,27 @@
     },
     "runs": [
       {
-        "sessionId": "codex-ordinary-1-True",
+        "sessionId": "codex-anagrams-1-True",
         "host": "codex",
-        "case": "ordinary",
+        "case": "anagrams",
         "kind": "correctness",
         "skillEnabled": true,
         "toolchain": "local",
         "attempt": 1,
         "compilerMode": "mcp",
         "languageLevel": "0.1",
-        "promptFile": "prompts/codex-ordinary-1.txt",
-        "initialProject": {
-          "main.wzi": "initial/main.wzi"
-        },
-        "transcriptFile": "runs/codex-ordinary-1-True/transcript.txt",
+        "promptFile": "prompts/codex-anagrams-1.txt",
+        "initialProject": {},
+        "transcriptFile": "runs/codex-anagrams-1-True/transcript.txt",
         "finalProject": {
-          "main.wzi": "runs/codex-ordinary-1-True/main.wzi"
+          "main.wzi": "runs/codex-anagrams-1-True/main.wzi"
         },
-        "graderFile": "runs/codex-ordinary-1-True/grader.json"
+        "graderFile": "runs/codex-anagrams-1-True/grader.json"
       },
       {
         "sessionId": "claude-code-trigger",
         "host": "claude-code",
-        "case": "negative",
+        "case": "unrelated-negative-trigger",
         "kind": "trigger",
         "skillEnabled": true,
         "toolchain": "local",
@@ -83,20 +81,22 @@
       "initial/main.wzi": "536e506bb90914c243a12b397b9a998f85ae2cbd9ba02dfd03a9e155ca5ca0f4",
       "logs/build-stderr.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "logs/build-stdout.txt": "6643089be372cec54ff673485b2f8e8959970ce1c4e2a1ae766eeea9533531ee",
-      "logs/codex-ordinary-1-True-0-stderr.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-      "logs/codex-ordinary-1-True-0-stdout.txt": "6643089be372cec54ff673485b2f8e8959970ce1c4e2a1ae766eeea9533531ee",
-      "logs/codex-ordinary-1-True-1-stderr.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-      "logs/codex-ordinary-1-True-1-stdout.txt": "6643089be372cec54ff673485b2f8e8959970ce1c4e2a1ae766eeea9533531ee",
-      "logs/codex-ordinary-1-True-2-stderr.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-      "logs/codex-ordinary-1-True-2-stdout.txt": "6643089be372cec54ff673485b2f8e8959970ce1c4e2a1ae766eeea9533531ee",
+      "logs/codex-anagrams-1-True-0-stderr.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "logs/codex-anagrams-1-True-0-stdout.txt": "6643089be372cec54ff673485b2f8e8959970ce1c4e2a1ae766eeea9533531ee",
+      "logs/codex-anagrams-1-True-1-stderr.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "logs/codex-anagrams-1-True-1-stdout.txt": "6643089be372cec54ff673485b2f8e8959970ce1c4e2a1ae766eeea9533531ee",
+      "logs/codex-anagrams-1-True-2-stderr.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "logs/codex-anagrams-1-True-2-stdout.txt": "6643089be372cec54ff673485b2f8e8959970ce1c4e2a1ae766eeea9533531ee",
+      "logs/codex-anagrams-1-True-3-stderr.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "logs/codex-anagrams-1-True-3-stdout.txt": "6643089be372cec54ff673485b2f8e8959970ce1c4e2a1ae766eeea9533531ee",
       "prompts/claude-code-trigger.txt": "2b851d0314007aefde3d4ba1779551a8b25e3d2dfaa6372e099de3be453ddba3",
-      "prompts/codex-ordinary-1.txt": "6453ec8154d7bfc43cc74b924ca3670d59515bf41ba10e3b0033ac2198a5e01f",
+      "prompts/codex-anagrams-1.txt": "6453ec8154d7bfc43cc74b924ca3670d59515bf41ba10e3b0033ac2198a5e01f",
       "runs/claude-code-trigger/grader.json": "ab2bea7ea99b97d2ecd91c8287e5fddcaf6706e946c581bb055e86b73f9fec8e",
       "runs/claude-code-trigger/main.wzi": "536e506bb90914c243a12b397b9a998f85ae2cbd9ba02dfd03a9e155ca5ca0f4",
       "runs/claude-code-trigger/transcript.txt": "7f1f6beff093db2c9d22783c5f6cbbc1a49fd91458c62990040f582f836187c4",
-      "runs/codex-ordinary-1-True/grader.json": "b648fd7b31fc8241be282285f27bf446493a86524edcd783d35583e4091fcc6e",
-      "runs/codex-ordinary-1-True/main.wzi": "536e506bb90914c243a12b397b9a998f85ae2cbd9ba02dfd03a9e155ca5ca0f4",
-      "runs/codex-ordinary-1-True/transcript.txt": "7f1f6beff093db2c9d22783c5f6cbbc1a49fd91458c62990040f582f836187c4"
+      "runs/codex-anagrams-1-True/grader.json": "b648fd7b31fc8241be282285f27bf446493a86524edcd783d35583e4091fcc6e",
+      "runs/codex-anagrams-1-True/main.wzi": "536e506bb90914c243a12b397b9a998f85ae2cbd9ba02dfd03a9e155ca5ca0f4",
+      "runs/codex-anagrams-1-True/transcript.txt": "7f1f6beff093db2c9d22783c5f6cbbc1a49fd91458c62990040f582f836187c4"
     }
   },
   "candidateChecksums": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb  wizzy-language-skill-0.1.0.zip\ndddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd  wzi-0.1.0-x86_64-unknown-linux-gnu.tar.gz\n",
@@ -133,9 +133,9 @@
   "correctnessGrader": {
     "schemaVersion": 1,
     "run": {
-      "sessionId": "codex-ordinary-1-True",
+      "sessionId": "codex-anagrams-1-True",
       "host": "codex",
-      "case": "ordinary",
+      "case": "anagrams",
       "kind": "correctness",
       "skillEnabled": true,
       "toolchain": "local",
@@ -151,9 +151,8 @@
     "inputs": {
       "promptSha256": "6453ec8154d7bfc43cc74b924ca3670d59515bf41ba10e3b0033ac2198a5e01f",
       "transcriptSha256": "7f1f6beff093db2c9d22783c5f6cbbc1a49fd91458c62990040f582f836187c4",
-      "initialProject": {
-        "main.wzi": "536e506bb90914c243a12b397b9a998f85ae2cbd9ba02dfd03a9e155ca5ca0f4"
-      },
+      "taskSha256": "da51fe60f1a74331793a086a1376c3464ff207a3ddef24c6c5af92d6533044e2",
+      "initialProject": {},
       "finalProject": {
         "main.wzi": "536e506bb90914c243a12b397b9a998f85ae2cbd9ba02dfd03a9e155ca5ca0f4"
       },
@@ -168,31 +167,50 @@
     },
     "commands": [
       {
-        "argv": ["wzi", "fmt", "--check"],
+        "workingDirectory": ".",
+        "argv": ["wzi", "fmt", "--check", "main.wzi"],
         "exitCode": 0,
         "timedOut": false,
         "signal": null,
         "error": null,
-        "stdoutFile": "logs/codex-ordinary-1-True-0-stdout.txt",
-        "stderrFile": "logs/codex-ordinary-1-True-0-stderr.txt"
+        "stdoutFile": "logs/codex-anagrams-1-True-0-stdout.txt",
+        "stderrFile": "logs/codex-anagrams-1-True-0-stderr.txt"
       },
       {
-        "argv": ["wzi", "check", "--deny-warnings"],
+        "workingDirectory": ".",
+        "argv": ["wzi", "check", "--deny-warnings", "main.wzi"],
         "exitCode": 0,
         "timedOut": false,
         "signal": null,
         "error": null,
-        "stdoutFile": "logs/codex-ordinary-1-True-1-stdout.txt",
-        "stderrFile": "logs/codex-ordinary-1-True-1-stderr.txt"
+        "stdoutFile": "logs/codex-anagrams-1-True-1-stdout.txt",
+        "stderrFile": "logs/codex-anagrams-1-True-1-stderr.txt"
       },
       {
-        "argv": ["wzi", "test"],
+        "workingDirectory": ".",
+        "argv": ["wzi", "test", "main.wzi"],
         "exitCode": 0,
         "timedOut": false,
         "signal": null,
         "error": null,
-        "stdoutFile": "logs/codex-ordinary-1-True-2-stdout.txt",
-        "stderrFile": "logs/codex-ordinary-1-True-2-stderr.txt"
+        "stdoutFile": "logs/codex-anagrams-1-True-2-stdout.txt",
+        "stderrFile": "logs/codex-anagrams-1-True-2-stderr.txt"
+      },
+      {
+        "workingDirectory": ".",
+        "taskInputs": {
+          "stdinSha256": "6f8c0f02b54013c664c9ed7ae96fc77652604d7071f4c4da381f55c1346c56ba",
+          "fixtures": {},
+          "readOnly": false,
+          "unreadable": []
+        },
+        "argv": ["wzi", "run", "main.wzi"],
+        "exitCode": 0,
+        "timedOut": false,
+        "signal": null,
+        "error": null,
+        "stdoutFile": "logs/codex-anagrams-1-True-3-stdout.txt",
+        "stderrFile": "logs/codex-anagrams-1-True-3-stderr.txt"
       }
     ]
   },
@@ -201,7 +219,7 @@
     "run": {
       "sessionId": "claude-code-trigger",
       "host": "claude-code",
-      "case": "negative",
+      "case": "unrelated-negative-trigger",
       "kind": "trigger",
       "skillEnabled": true,
       "toolchain": "local"
