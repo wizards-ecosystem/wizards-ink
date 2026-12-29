@@ -281,8 +281,8 @@ pub fn exported_function(found: World, index: Int) -> Bool {
     if conformance.derived {
         return false
     }
-    let interface = found.interfaces[conformance.conformed ?? return false]
-    if !interface.public {
+    let contract = found.interfaces[conformance.conformed ?? return false]
+    if !contract.public {
         return false
     }
     match found.types.kind(conformance.target ?? return false) {

@@ -100,7 +100,16 @@ fn twice<U>(v: U, g: fn(U) uses io) uses io {
     run(v, g)
 }
 
+fn size<U>(xs: List<U>) -> Int {
+    xs.len()
+}
+
+fn nested<U>(xs: List<U>, n: Int, next: fn(List<U>) -> Int = size) -> Int {
+    if n == 0 { 0 } else { next(xs) + nested([xs], n - 1) }
+}
+
 fn main() uses io {
+    assert nested([1], 2) == 2
     even("a", 3, fn(x) { print("got {x}") })
     odd(7, 2, fn(x) { print("got {x}") })
     both(3, 2, fn(x) { "<{x}>" }, fn(s) { print(s) })

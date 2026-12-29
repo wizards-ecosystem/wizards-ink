@@ -832,7 +832,7 @@ pub fn new(table: Instructions) -> Program {
         asking: None,
         callers: None,
         requested: Map<Request, BodyId>(),
-        layer: 0,
+        layer: -1,
         pending: [],
         later: [],
         deferred: [],
@@ -1001,7 +1001,7 @@ pub fn next(program: inout Program) -> BodyId? {
         if program.later.len() == 0 {
             let constants = program.deferred
             for id in constants {
-                program.layers[id.index] = program.layer - 1
+                program.layers[id.index] = program.layer
             }
             program.pending = constants
             program.deferred = []

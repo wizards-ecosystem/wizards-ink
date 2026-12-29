@@ -14,6 +14,7 @@ import view
 import types.Row
 import types.Type
 import types.TypeId
+import world
 import world.World
 
 /// A declaration and the checked callable facts shared by the authority surfaces.

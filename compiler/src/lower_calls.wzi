@@ -595,8 +595,8 @@ fn invoke(
 ) -> Result<(), String> {
     let lent = lend(&l, items, places, window, at)
     let writebacks = writebacks_of(&l, found, places)
-    let owners = fill_defaults(&l, found, window, at)
     let (target, count) = try callee_of(&l, found, value, window, at)
+    let owners = fill_defaults(&l, found, target, window, at)
     let pc = l.b.call(dst, target, window, count, writebacks, at)
     if l.observed && (lent || lent_receiver || owners.len() > 0) {
         l.lent_calls.add(pc)
@@ -747,29 +747,25 @@ fn pinned(l: inout Lowering, written: wirm.Place, node: NodeId, ty: TypeId) -> B
 fn fill_defaults(
     l: inout Lowering,
     found: typed.Call,
+    target: wirm.Callee,
     window: Register,
     at: wirm.Span,
 ) -> List<Int> {
-    let index = match found.callee {
-        CallsFunction(index) => index
+    let (index, body) = match (found.callee, target) {
+        (CallsFunction(index), wirm.Callee.ToFunction(id)) =>
+            (index, l.program.functions[id.index].body)
         _ => return []
     }
-    var args = List<TypeId>()
+    let instance = l.program.requests[body.index].types
     var owners = List<Int>()
     for param in 0..found.sources.len() {
         let (ty, read) = match found.sources[param] {
             Defaulted(ty, read) => (ty, read)
             _ => continue
         }
-        if args.len() == 0 {
-            for arg in found.type_args {
-                args.push(lower.closed(&l, arg))
-            }
-        }
-        let erased = args.len() > 0 && (l.erased || l.session_main.is_some())
         let wanted = wirm.Request(
             definition: Definition.DefaultDef(index, param),
-            types: if erased { None } else { Some(args) },
+            types: instance,
         )
         let body = wirm.request(&l.program, wanted)
         let slot = Register(index: window.index + param)
