@@ -356,11 +356,23 @@ and Ed25519 signing and verification, whose published vectors are corpus program
 
 `std.net` is built into the compiler and declares `net.connect` and `net.listen`
 ([chapter 13](13-effects.md#network-access)); `std.http` is a standard module written in Wizzy the way
-`std.json` is, with no effect of its own: it carries the `net.connect` of `http.get` and `http.post_text` and
+`std.json` is, with no effect of its own: it carries the `net.connect` of `http.send`, `http.get` and `http.post_text` and
 the `net.listen` of `http.serve` that the `net` primitives it calls carry.
 The three-argument `http.serve(caps, listener, handler)` takes a `transfer fn(Request, Caps) -> Response`.
 It delegates `caps` to each connection task, and the handler's actual effects join its caller's row.
 The two-argument form accepts an authority-free handler.
+
+`http.send(endpoint, request)` accepts a method, a path with optional query, headers and a byte
+body in an `http.Request`. It returns one `Result<http.Response, http.Error>`, including redirects
+as responses. The endpoint fixes the host, port and path prefix. The client sets the host and
+owns framing, connection management and protocol negotiation. It refuses caller headers named
+`Host`, `Connection`, `Content-Length`, `Transfer-Encoding`, `Trailer`, `Upgrade` or `Expect` and
+does not open tunnels. The text helpers follow up to five redirects within the endpoint.
+
+Each connection carries one exchange. A reader accepts a single chunked transfer coding and
+refuses a message that also declares a length. The body limit is 1 MiB after decoding. The head
+and the chunk metadata have separate 8 KiB limits. Extensions and trailers do not enter the
+body or the header list ([ADR-0262](../decisions/0262-http-exchanges-bound-framing-and-keep-request-headers-on-one-hop.md)).
 
 `std.date` is a standard module written in Wizzy with no effect: UTC civil dates, `from_unix` and
 `to_unix`, `weekday`, and RFC 3339 `format` and `parse` ([ADR-0201](../decisions/0201-std-date-is-civil-utc-arithmetic.md)).

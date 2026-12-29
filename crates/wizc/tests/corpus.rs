@@ -2146,7 +2146,7 @@ enum StandaloneWorld<'case> {
 
 enum NetworkAction<'case> {
     Reply(&'case [u8]),
-    Replies(Vec<&'case [u8]>),
+    Replies(Vec<&'case [String]>),
     AwaitEof,
 }
 
@@ -2251,28 +2251,29 @@ fn standalone_world<'case>(
         && world.network.names.is_empty()
         && world.network.clients.is_empty()
         && case.allow.is_empty()
-        && world.network.servers.len() == 6
-        && world
-            .network
-            .servers
-            .iter()
-            .enumerate()
-            .all(|(index, server)| {
-                server.address == "10.0.0.5"
-                    && server.port == 80 + index as u16
-                    && server.response.len() == 1
-                    && !server.refuse
-                    && server.delay_ms == 0
-            })
-        && case.stdin == b"10.0.0.5\n80\n81\n82\n83\n84\n85\n"
+        && let Some(first) = world.network.servers.first()
     {
+        let mut input = format!("{}\n", first.address);
+        let mut ports = std::collections::HashSet::new();
         let mut listeners = Vec::new();
         let mut responses = Vec::new();
         for server in &world.network.servers {
+            if server.address != first.address
+                || !ports.insert(server.port)
+                || server.refuse
+                || server.delay_ms != 0
+            {
+                return Err(unsupported());
+            }
+            input.push_str(&server.port.to_string());
+            input.push('\n');
             let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))?;
             listener.set_nonblocking(true)?;
             listeners.push(listener);
-            responses.push(server.response[0].as_bytes());
+            responses.push(server.response.as_slice());
+        }
+        if case.stdin != input.as_bytes() {
+            return Err(unsupported());
         }
         return Ok(StandaloneWorld::Network {
             listeners,
@@ -2425,7 +2426,7 @@ fn run_scripted(
                         stream.write_all(response)?;
                     }
                     NetworkAction::Replies(responses) => {
-                        for (listener, response) in listeners.iter().zip(responses) {
+                        for (listener, &response) in listeners.iter().zip(responses) {
                             let mut stream = accept_loopback(listener, deadline)?;
                             stream.set_read_timeout(Some(limit))?;
                             stream.set_write_timeout(Some(limit))?;
@@ -2440,7 +2441,9 @@ fn run_scripted(
                                 stream.read_exact(&mut byte)?;
                                 request.push(byte[0]);
                             }
-                            stream.write_all(response)?;
+                            for chunk in response {
+                                stream.write_all(chunk.as_bytes())?;
+                            }
                             stream.shutdown(std::net::Shutdown::Write)?;
                         }
                     }

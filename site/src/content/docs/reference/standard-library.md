@@ -26,7 +26,7 @@ tables.
 | `std.num`     | `wrapping_` and `saturating_` arithmetic, raw-float bits                                                                                                                                                 | none                                                   |
 | `std.bytes`   | Endian reads and writes on `Bytes`, such as `bytes.read_uint32_be(data, 0)`                                                                                                                              | none                                                   |
 | `std.json`    | `json.parse<T>`, `json.write<T>`, `json.message`, `json.Value`; encodings derived from declarations                                                                                                      | none                                                   |
-| `std.http`    | `http.serve(caps, listener, handler)` for effectful handlers, `http.serve(listener, handler)` for authority-free handlers, `http.get` and `http.post_text` through an `http.Endpoint`                    | `net.connect`, `net.listen`, and the handler's effects |
+| `std.http`    | `http.serve(caps, listener, handler)` for effectful handlers, `http.serve(listener, handler)` for authority-free handlers, `http.send`, `http.get` and `http.post_text` through an `http.Endpoint`       | `net.connect`, `net.listen`, and the handler's effects |
 | `std.crypto`  | `sha256`, `sha512`, `hmac_sha256`, `ed25519_sign`, `ed25519_verify`, `ed25519_public_key` and an incremental `Sha256`                                                                                    | none                                                   |
 | `std.date`    | Civil UTC dates: `from_unix`, `to_unix`, `format` and `parse` (RFC 3339), `weekday`, `is_leap`                                                                                                           | none                                                   |
 | `std.unicode` | `width(text)`, the display width                                                                                                                                                                         | none                                                   |
@@ -37,6 +37,10 @@ and compiled with the program that imports them.
 
 ## Behavior to know
 
+- **HTTP.** `http.send(endpoint, request)` sends custom headers and a byte body, and returns the
+  response even for a redirect or error status. The client sets the host and frames the message.
+  `http.get` and `http.post_text` follow redirects within the endpoint. Both client and server
+  read chunked bodies up to 1 MiB. [HTTP framing and limits](../spec/09-modules/).
 - **JSON.** Every struct and enum declared in a module that imports `std.json`, and whose
   parts have an encoding, gets one; `as "key"` on a field names its key. Integers keep
   their exact value, `Bytes` is an array of byte values, a field that is `None` is left out

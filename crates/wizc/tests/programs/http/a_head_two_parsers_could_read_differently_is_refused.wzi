@@ -1,6 +1,6 @@
 // run
-// world: {"network": {"servers": [{"address": "10.0.0.5", "port": 80, "response": ["HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nhi"]}, {"address": "10.0.0.5", "port": 81, "response": ["HTTP/1.1 200 OK\r\ncontent-length : 2\r\n\r\nhi"]}, {"address": "10.0.0.5", "port": 82, "response": ["HTTP/1.1 200 OK\r\nx: a\ncontent-length: 2\r\n\r\nhi"]}, {"address": "10.0.0.5", "port": 83, "response": ["HTTP/1.1 200 OK\r\nx: a\r\n content-length: 2\r\n\r\nhi"]}, {"address": "10.0.0.5", "port": 84, "response": ["HTTP/1.1 200 OK\r\ncontent-length: +2\r\n\r\nhi"]}, {"address": "10.0.0.5", "port": 85, "response": ["HTTP/1.1 429 Slow down\r\nretry-after: 99999999999999999\r\n\r\n"]}]}}
-// stdin: 10.0.0.5\n80\n81\n82\n83\n84\n85\n
+// world: {"network": {"servers": [{"address": "10.0.0.5", "port": 80, "response": ["HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nhi"]}, {"address": "10.0.0.5", "port": 81, "response": ["HTTP/1.1 200 OK\r\ncontent-length : 2\r\n\r\nhi"]}, {"address": "10.0.0.5", "port": 82, "response": ["HTTP/1.1 200 OK\r\nx: a\ncontent-length: 2\r\n\r\nhi"]}, {"address": "10.0.0.5", "port": 83, "response": ["HTTP/1.1 200 OK\r\nx: a\r\n content-length: 2\r\n\r\nhi"]}, {"address": "10.0.0.5", "port": 84, "response": ["HTTP/1.1 200 OK\r\ncontent-length: +2\r\n\r\nhi"]}, {"address": "10.0.0.5", "port": 85, "response": ["HTTP/1.1 429 Slow down\r\nretry-after: 99999999999999999\r\n\r\n"]}, {"address": "10.0.0.5", "port": 86, "response": ["HTTP/1.1 200 OK\r\ntransfer-encoding: Chunked\r\n\r\n2 ; flag; tag = \"v;1\"\r", "\nhi\r\n1\r\n!\r\n0\r\nx-test: discarded\r\n\r", "\n"]}, {"address": "10.0.0.5", "port": 87, "response": ["HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Length: 2\r\n\r\n0\r\n\r\n"]}, {"address": "10.0.0.5", "port": 88, "response": ["HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n2\r\nh"]}, {"address": "10.0.0.5", "port": 89, "response": ["HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\nFFFFFFFFFFFFFFFFFFFF\r\n"]}, {"address": "10.0.0.5", "port": 90, "response": ["HTTP/1.1 302 Found\r\nlocation: /elsewhere\r\ncontent-length: 0\r\n\r\n"]}]}}
+// stdin: 10.0.0.5\n80\n81\n82\n83\n84\n85\n86\n87\n88\n89\n90\n
 // A header that one parser reads and another skips is how requests are smuggled: whitespace
 // before the colon, a bare LF, a folded line and a signed length are refused, and an absurd
 // retry hint is no hint rather than an overflow.
@@ -11,9 +11,20 @@ import std.net
 fn main(caps: Caps) uses io, net.connect {
     let address = io.read_line().unwrap().unwrap()
     let host = net.host(caps, address).unwrap()
-    for recorded_port in 80..=85 {
+    for recorded_port in 80..=90 {
         let port = io.read_line().unwrap().unwrap().parse_int().unwrap()
         let answer = match http.endpoint("http", host, port, "") {
+            Ok(endpoint) if recorded_port == 90 => {
+                let proof = http.Header(name: "x-preview-token", value: "sample")
+                let request = http.Request(
+                    method: "GET",
+                    target: "/preview",
+                    headers: [proof],
+                    body: Bytes(),
+                )
+                let response = http.send(endpoint, request).unwrap()
+                "status {response.status}"
+            }
             Ok(endpoint) => match http.get(endpoint, "/") {
                 Ok(body) => "ok {body}"
                 Err(error) => error.message()

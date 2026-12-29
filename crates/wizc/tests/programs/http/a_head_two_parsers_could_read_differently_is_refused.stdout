@@ -4,3 +4,8 @@
 83: invalid: a header name that is not a token
 84: invalid: a content-length that is not a number
 85: rate limited, retry after 0 ms
+86: ok hi!
+87: invalid: both transfer-encoding and content-length
+88: undecodable: the stream ended inside the message
+89: invalid: the body is larger than 1048576 bytes
+90: status 302

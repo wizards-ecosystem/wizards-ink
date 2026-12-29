@@ -20,8 +20,8 @@ Sections, by the line of this file each starts on:
 - 1262: Tests
 - 1303: Modules and packages
 - 1364: The standard library
-- 1555: The command line
-- 1571: Habits from other languages
+- 1559: The command line
+- 1575: Habits from other languages
 
 # Writing Wizzy
 
@@ -1422,7 +1422,7 @@ sat 1
 | `std.net` | `host(caps, name)`, `connect`, `listen`, `accept`, `read`, `write` | `net.connect`, `net.listen` |
 | `std.process` | `runner(caps)`, `spawn`, `wait` and the `Child` and `Pipe` resources | `process` |
 | `std.json` | `json.parse(text)` as a `Result<T, json.Error>`, `json.write(value)`; a field's `as "key"` names its JSON key, and a field that is `None` is left out | none |
-| `std.http` | `serve`, `get`, `post_text`, `endpoint` over `std.net` | its `net` effects |
+| `std.http` | `serve`, `send`, `get`, `post_text`, `endpoint` over `std.net` | its `net` effects |
 | `std.math` | `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `exp`, `ln`, `log10`, `pow`, `floor`, `ceil`, `round` (a tie away from zero), `trunc`, `pi`, `e`, with `checked_` forms; `infinity`, `nan` and `is_nan`, `is_infinite`, `is_finite` for raw floats | none |
 | `std.crypto`, `std.date`, `std.num`, `std.bytes`, `std.unicode` | SHA-256, SHA-512, HMAC-SHA256 and Ed25519 signing and verification, UTC calendar arithmetic, wrapping and saturating arithmetic, endian reads and writes, display width | none |
 
@@ -1434,6 +1434,10 @@ the modules the compiler provides, with its effect. `std.crypto`, `std.date`, `s
 handler may read files or call another service, and its effects enter the caller's row.
 The two-argument form accepts an authority-free handler. Both forms run the handler under
 `supervise`, so a panic answers 500 on its own connection and the service keeps serving.
+To send a header such as the preview token below, put it in the `headers` list of an
+`http.Request`. Call `http.send(endpoint, request)` for the status, headers and body.
+A redirect comes back to you before another request can carry the token elsewhere.
+
 This service narrows its root into a listener and a secrets source:
 
 ```wzi title="examples/v0.3/http_service.wzi"
