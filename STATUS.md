@@ -128,8 +128,8 @@ How to run Wizzy well, and what to know when a program does one of these things.
 - **Simulation answers a native binding with its [Wizzy
   twin](docs/spec/15-foreign-boundaries.md#calling-a-binding).** A binding with no twin is an error.
   `wzi test --fault-matrix` runs the ordinary tests against the real library first, then simulates.
-- **`wzi reduce`** ends a test run that passes its timeout by killing the run's process group on Unix.
-  On Windows it kills the test's own process, so end any child the test started yourself.
+- **`wzi reduce`** targets the test's process group on Unix and its job object on Windows
+  when the test exceeds its timeout.
 
 ### Program shapes
 

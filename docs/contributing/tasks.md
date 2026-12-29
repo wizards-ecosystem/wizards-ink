@@ -99,9 +99,8 @@ reports nothing; each line where both fit carries `//~ ERROR ambiguous-call`.
 **Goal.** The runtime retires abandoned values on a deferred queue at most
 `DEFERRED_DROP_BUDGET` values a turn, teardown included
 ([ADR-0140](../decisions/0140-teardown-retires-through-bounded-synthetic-turns.md)), and it
-counts every drain, but no test reads those counters, so the bound is only `implemented`
-([STATUS.md](../../STATUS.md#implemented-and-tested), the Resources row). Make every VM run
-in the corpus assert it.
+counts every drain. The heap test checks a single reclamation path. Make every VM run in
+the corpus assert the bound, including turns that run after the program exits.
 
 **Read.** ADR-0140; `RuntimeCounters` and `record_deferred_drained` in
 `crates/wizexec/src/interp/heap.rs`; `drain_values` and `drain_deferred` in
@@ -203,11 +202,9 @@ another refusal comes first, change the project until this one is the one report
 
 ### drivers-1: Settle whether `wzi reduce` leaves a timed-out test's descendants running on Windows
 
-**Goal.** [STATUS.md](../../STATUS.md#native-libraries-and-simulation) says that on Windows
-`wzi reduce` kills only a timed-out test's own process, so a child the test started can
-outlive the run. The host driver now starts each child inside a Windows job object that
-`HostIo::finish` terminates whole, which suggests the limitation is stale. Find out on a real
-Windows host, and fix the driver if a descendant survives.
+**Goal.** The Windows driver puts a child in a job object. The process tests exercise panic
+and cancellation. Check the [reducer's timeout](../../STATUS.md#native-libraries-and-simulation)
+through the command line on Windows, and fix the driver if a descendant survives.
 
 **Read.** `Test::run` and `Test::execute` in `crates/wzi/src/reduce.rs`;
 `kill_on_close_job`, `finish` and `terminate_job` in
@@ -225,8 +222,9 @@ cargo test --locked -p wizc --test host_process
 ```
 
 Then run `wzi reduce` with `--timeout 1` on any program, with a test command that starts a
-grandchild that sleeps for a minute, prints the grandchild's process id and then sleeps
-itself. After `wzi reduce` returns, look the id up with `tasklist /FI "PID eq <id>"`.
+grandchild that sleeps for a minute, writes the grandchild's process id to an absolute path
+outside the reducer's scratch directory and then sleeps itself. After `wzi reduce` returns,
+confirm it reported a timeout and look up the recorded id with `tasklist /FI "PID eq <id>"`.
 
 **Done when.** The claim issue or pull request records the commands and their output on a
 named Windows version; if a descendant survived, the fix is in, `host_process` passes on
