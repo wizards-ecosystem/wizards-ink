@@ -38,15 +38,45 @@ jobs:
         run: python scripts/seed_inputs.py --out "$RUNNER_TEMP/inputs"
       - name: Rebuild as the runner in a disconnected network namespace
         run: |
+          set -o pipefail
           manifest="$RUNNER_TEMP/inputs/seed.json"
           pin=$(sha256sum "$manifest" | cut -d' ' -f1)
-          sudo systemd-run --scope -p MemoryHigh=70% -p MemoryMax=80% -p MemorySwapMax=0 \
+          log="$RUNNER_TEMP/replay-progress.log"
+          touch "$log"
+          (
+            previous=$(stat -c %Y "$log")
+            quiet=0
+            while sleep 60 >/dev/null 2>&1; do
+              current=$(stat -c %Y "$log")
+              if [ "$current" = "$previous" ]; then
+                quiet=$((quiet + 1))
+              else
+                quiet=0
+                previous=$current
+              fi
+              if [ "$quiet" -eq 5 ] || [ "$quiet" -eq 6 ]; then
+                date -u
+                group=$(systemctl show --property=ControlGroup --value ink-seed-replay.scope)
+                if [ -n "$group" ] && [ -f "/sys/fs/cgroup$group/cgroup.procs" ]; then
+                  pids=$(paste -sd, "/sys/fs/cgroup$group/cgroup.procs")
+                  if [ -n "$pids" ]; then
+                    ps -L -p "$pids" -o pid,ppid,lwp,state,etime,time,pcpu,rss,wchan:32 || true
+                  fi
+                  cat "/sys/fs/cgroup$group/memory.events" || true
+                  cat "/sys/fs/cgroup$group/memory.current" || true
+                fi
+              fi
+            done
+          ) &
+          monitor=$!
+          trap 'kill "$monitor" 2>/dev/null || true' EXIT
+          sudo systemd-run --scope --unit=ink-seed-replay -p MemoryHigh=70% -p MemoryMax=80% -p MemorySwapMax=0 \
             unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --clear-groups \
             env -i HOME="$HOME" PATH=/usr/bin:/bin LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}" \
             GITHUB_SERVER_URL="$GITHUB_SERVER_URL" GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_RUN_ID="$GITHUB_RUN_ID" \
             /usr/bin/time -f 'offline rebuild: %e seconds, max RSS %M KiB, exit %x' \
             nice -n 10 "$(command -v python)" scripts/seed.py --manifest "$manifest" --manifest-sha256 "$pin" \
-            --record-only --out "$RUNNER_TEMP/rebuilt"
+            --record-only --out "$RUNNER_TEMP/rebuilt" 2>&1 | tee "$log"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: seed-replay
