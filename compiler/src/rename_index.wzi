@@ -600,8 +600,8 @@ fn type_path(unit: Unit, node: NodeId, found: inout List<Occurrence>) {
                 return
             }
         }
-        if let Some((id, class)) = alias_of(unit, first) {
-            plain(unit, &found, id, first, class)
+        if let Some((id, NameClass.UpperCamel)) = alias_of(unit, first) {
+            plain(unit, &found, id, first, UpperCamel)
         } else if let Some(id) = named_type(unit.world, owner(unit), first.text) {
             plain(unit, &found, id, first, UpperCamel)
         }
