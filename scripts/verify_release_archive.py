@@ -63,14 +63,24 @@ def verify(archive_path: Path, stem: str, source: Path) -> int:
         raise VerificationError(f"{archive_path.name} does not match archive stem {stem}")
     with tarfile.open(archive_path, "r:gz") as archive:
         members = {}
+        seen = set()
         for member in archive.getmembers():
             if not member.isdir() and not member.isfile():
                 raise VerificationError(f"{archive_path.name} contains a non-regular member: {member.name}")
-            if member.name != stem and not member.name.startswith(f"{stem}/"):
-                raise VerificationError(f"{archive_path.name} has a member outside {stem}/: {member.name}")
+            root, _, relative = member.name.partition("/")
+            if root != stem or (not relative and not member.isdir()) or (
+                relative and any(part in {"", ".", ".."} for part in relative.split("/"))
+            ):
+                raise VerificationError(f"{archive_path.name} has an invalid member path: {member.name}")
+            if member.name in seen:
+                raise VerificationError(f"{archive_path.name} repeats {member.name}")
+            seen.add(member.name)
             if member.isfile():
-                members[member.name.removeprefix(f"{stem}/")] = member
+                members[relative] = member
         copies = canonical(source)
+        for name in members.keys() - copies.keys():
+            if name.startswith(("lib/wizzy/std/", "lib/wizzy/skill/")):
+                raise VerificationError(f"{archive_path.name}: {name} is absent from the repository copy")
         for name in (*copies, *EXECUTABLES, *TOOLCHAIN):
             if name not in members:
                 raise VerificationError(f"{archive_path.name} lacks {name}")
