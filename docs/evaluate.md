@@ -112,8 +112,10 @@ public function reserves `env` without using it, an app that refuses new inferre
 version of the package that reads the program's arguments:
 
 ```sh
-mkdir -p /tmp/wizzy-demo/kit/src
-cd /tmp/wizzy-demo
+checkout=$PWD
+demo=$(mktemp -d)
+cd "$demo"
+mkdir -p kit/src
 cat > kit/wzi.toml <<'END'
 [package]
 name = "kit"
@@ -158,8 +160,13 @@ error: policy-denied: a `deny` policy refuses these changes until each is acknow
   wzi audit --acknowledge kit@1.1.0 inferred ef102849d5b497830d24ae027ff3199b4fa3a0d27e7f529a48c4946dbb82b126
 ```
 
-The lock still names 1.0.0. The registry is a directory, so every step runs offline.
-Delete `/tmp/wizzy-demo` and return to the root of the checkout.
+The lock still names 1.0.0. To accept this change, run the `wzi audit --acknowledge` command
+from your diagnostic inside `app`, then run `wzi update kit` there again. The update prints
+`DENY (acknowledged)` and locks 1.1.0. Open `wzi.lock` to see the approval alongside the new
+package version and tree hash.
+
+The registry is a directory, so every step runs offline. Return to the checkout with
+`cd "$checkout"`. You can now remove the temporary directory named by `$demo`.
 
 A version that widened the public `uses` clause itself would need a new major version: `wzi publish`
 refuses a smaller one with `mislabelled-version`.
@@ -209,8 +216,7 @@ executes on the VM. Add `wzi-native` to `--languages` to build and time standalo
 
 ## 4. The compiler, written in Wizzy
 
-There are two Wizzy compilers. Stage 0 is written in Rust, and `cargo install` gives you that one.
-[`compiler/`](../compiler/) is written in Wizzy. The first checks the source of the second:
+Check the source of the [Wizzy compiler](../compiler/) with your installed compiler.
 
 ```sh
 wzi check compiler
@@ -220,23 +226,12 @@ wzi check compiler
 compiler: ok
 ```
 
-Now run `compiler/` as an ordinary program. It takes the directory that holds the standard library, so
-stage one:
+Now ask both your installed compiler and the compiler running from source to diagnose a
+typed hole. Give the second command the installation directory so it can read the same
+standard library.
 
 ```sh
-toolchain=/tmp/wizzy-toolchain
-python3 - "$(command -v wzi)" <<'END'
-import sys
-from pathlib import Path
-sys.path.insert(0, "scripts")
-from toolchain import stage_library
-stage_library(Path("/tmp/wizzy-toolchain/lib/wizzy"), Path(sys.argv[1]))
-END
-```
-
-Then check a program with a hole in it twice, with your `wzi` and with `compiler/`:
-
-```sh
+toolchain=$(dirname "$(dirname "$(readlink -f "$(command -v wzi)")")")
 wzi check examples/site/diagnostics/typed_hole.wzi
 wzi run compiler -- --toolchain "$toolchain" check examples/site/diagnostics/typed_hole.wzi
 ```
@@ -253,12 +248,12 @@ warning[hole]: `???` here is Int
 examples/site/diagnostics/typed_hole.wzi: ok
 ```
 
-The second takes ten to twenty seconds, because it compiles a whole compiler and runs it on the VM.
-The two answers come from two compilers, one in Rust and one in Wizzy.
-
-The compiler in `compiler/` handles a subset of programs that includes its own source, and shares the
-Rust code that verifies images, generates native code and links. [Reproducing the compiler](design/compiler-architecture.md#reproducing-the-compiler)
-has the longer check, in which the compiler builds itself.
+The second command compiles the compiler and runs it on the VM. With the default source
+installation, you just compared the Rust compiler (stage 0) with the Wizzy compiler. With an
+archive, you compared the installed native Wizzy compiler with its source running on the VM.
+Both use Rust for image verification, native code generation and linking.
+[Reproducing the compiler](design/compiler-architecture.md#reproducing-the-compiler)
+shows how to build successive generations and compare them byte for byte.
 
 ## Ask the compiler
 
