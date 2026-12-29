@@ -147,7 +147,7 @@ enum Identity {
     Requirement(InterfaceId, u32),
 }
 
-#[derive(PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+#[derive(PartialEq, Eq, Debug)]
 enum Role {
     Token,
     ShorthandExplicit {
@@ -156,14 +156,9 @@ enum Role {
     ShorthandField {
         explicit: String,
     },
-    /// The binding of an import with no `as`: its path's last segment.
-    ImplicitImport {
-        segment: String,
-    },
-    /// A written `as` binding, with the last path segment it would repeat and its span.
-    Alias {
-        segment: String,
-        path: (u32, u32),
+    Import {
+        target: Option<Identity>,
+        implicit: bool,
     },
 }
 
@@ -261,7 +256,8 @@ impl Session {
             let Some(identity) = target_at(meter, &occurrences.values, index, offset)? else {
                 return Ok(Vec::new());
             };
-            let imports = self.imported_reference_identities(meter, identity)?;
+            let imports =
+                Self::imported_reference_identities(meter, &occurrences.values, identity)?;
             let sites = selected_reference_sites(
                 meter,
                 &occurrences.values,
@@ -281,8 +277,8 @@ impl Session {
     }
 
     fn imported_reference_identities(
-        &self,
         meter: &dyn Budget,
+        occurrences: &[Occurrence],
         identity: Identity,
     ) -> Result<Vec<Identity>, CompilerError> {
         let mut imports = Vec::new();
@@ -291,31 +287,15 @@ impl Session {
             if matches!(identity, Identity::ImportBinding(..)) {
                 return Ok(());
             }
-            for (module_index, data) in self.modules.iter().enumerate() {
+            for occurrence in occurrences {
                 meter.work(1)?;
-                if data.is_standard() {
-                    continue;
-                }
-                for (item_index, item) in data.lowered.module.written_items().iter().enumerate() {
-                    meter.work(1)?;
-                    let crate::ast::Item::Import(import) = item else {
-                        continue;
-                    };
-                    let Some(binding) = import.bound_name() else {
-                        continue;
-                    };
-                    if self.imported_item_identity(meter, module_index, import, &binding.text)?
-                        == Some(identity)
-                    {
-                        let item_index =
-                            u32::try_from(item_index).map_err(|_| meter.overflow_error())?;
-                        push_slot(
-                            meter,
-                            &mut imports,
-                            &mut capacity,
-                            Identity::ImportBinding(module_index, item_index),
-                        )?;
-                    }
+                if let Role::Import {
+                    target: Some(target),
+                    ..
+                } = occurrence.role
+                    && target == identity
+                {
+                    push_slot(meter, &mut imports, &mut capacity, occurrence.identity)?;
                 }
             }
             if imports.len() > 1 {
@@ -771,7 +751,7 @@ impl Session {
         let edits_prepared = prepare_edits(
             meter,
             &mut selected,
-            occurrences,
+            self,
             changes,
             &mut by_module,
             &mut by_module_capacity,
@@ -1254,7 +1234,7 @@ fn select_occurrences<'values>(
 fn prepare_edits(
     budget: &dyn Budget,
     selected: &mut SelectedBuckets<'_>,
-    all: &[Occurrence],
+    session: &Session,
     changes: &HashMap<Identity, String>,
     by_module: &mut HashMap<usize, Bucket<TextEdit>>,
     by_module_capacity: &mut u64,
@@ -1263,7 +1243,7 @@ fn prepare_edits(
         budget.work(1)?;
         let prepared = (|| -> Result<(), RenameError> {
             let token = Span::new(start, end);
-            let edit = match import_replacement(budget, &bucket.values, all, changes, token)? {
+            let edit = match import_replacement(budget, &bucket.values, session, changes, token)? {
                 Some((span, replacement)) => TextEdit { span, replacement },
                 None => TextEdit {
                     span: token,
@@ -1334,9 +1314,7 @@ fn token_replacement(
             .get(&occurrence.identity)
             .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
         let replacement = match &occurrence.role {
-            Role::Token | Role::Alias { .. } | Role::ImplicitImport { .. } => {
-                copy_prepaid_text(budget, new_name)?
-            }
+            Role::Token | Role::Import { .. } => copy_prepaid_text(budget, new_name)?,
             Role::ShorthandExplicit { field } => {
                 format_prepaid_text(budget, format_args!("{field}: {new_name}"))?
             }

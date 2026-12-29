@@ -47,22 +47,47 @@ pub(super) fn apply_edits(
 pub(super) fn import_replacement(
     budget: &dyn Budget,
     bucket: &[&Occurrence],
-    all: &[Occurrence],
+    session: &crate::api::Session,
     changes: &HashMap<Identity, String>,
     span: Span,
 ) -> Result<Option<(Span, String)>, CompilerError> {
     for occurrence in bucket {
         budget.work(1)?;
-        match &occurrence.role {
-            Role::ImplicitImport { segment } => {
-                return implicit_import_replacement(
-                    budget, bucket, occurrence, segment, changes, span,
-                );
-            }
-            Role::Alias { segment, path } => {
-                return alias_removal(budget, all, occurrence, segment, *path, changes, span);
-            }
-            _ => {}
+        let Role::Import { target, implicit } = occurrence.role else {
+            continue;
+        };
+        let Identity::ImportBinding(module, item) = occurrence.identity else {
+            return Err(budget.stop_error(CompilerError::Invalidated));
+        };
+        let Some(crate::ast::Item::Import(import)) = session.written_item(module, item) else {
+            return Err(budget.stop_error(CompilerError::Invalidated));
+        };
+        let last = import
+            .path
+            .last()
+            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+        budget.lookup(IDENTITY_KEY_BYTES)?;
+        let bound = changes
+            .get(&occurrence.identity)
+            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+        let renamed = if let Some(target) = target {
+            budget.lookup(IDENTITY_KEY_BYTES)?;
+            changes.get(&target)
+        } else {
+            None
+        };
+        if implicit {
+            let path = renamed.unwrap_or(&last.text);
+            let replacement = if text_eq(budget, path, bound)? {
+                copy_prepaid_text(budget, path)?
+            } else {
+                format_prepaid_text(budget, format_args!("{path} as {bound}"))?
+            };
+            return Ok(Some((span, replacement)));
+        }
+        if renamed.is_none() && text_eq(budget, bound, &last.text)? {
+            let removed = copy_prepaid_text(budget, "")?;
+            return Ok(Some((Span::new(last.span.end, span.end), removed)));
         }
     }
     budget.poll()?;
@@ -169,66 +194,4 @@ pub(super) fn take_replacement(
         .into_iter()
         .next()
         .ok_or_else(|| budget.stop_error(CompilerError::Invalidated).into())
-}
-
-fn implicit_import_replacement(
-    budget: &dyn Budget,
-    bucket: &[&Occurrence],
-    occurrence: &Occurrence,
-    segment: &str,
-    changes: &HashMap<Identity, String>,
-    span: Span,
-) -> Result<Option<(Span, String)>, CompilerError> {
-    let mut path = segment;
-    for other in bucket {
-        budget.work(1)?;
-        if other.role == Role::Token {
-            budget.lookup(IDENTITY_KEY_BYTES)?;
-            if let Some(name) = changes.get(&other.identity) {
-                path = name;
-            }
-        }
-    }
-    budget.lookup(IDENTITY_KEY_BYTES)?;
-    let bound = changes
-        .get(&occurrence.identity)
-        .map_or(segment, String::as_str);
-    let replacement = if text_eq(budget, path, bound)? {
-        copy_prepaid_text(budget, path)?
-    } else {
-        format_prepaid_text(budget, format_args!("{path} as {bound}"))?
-    };
-    Ok(Some((span, replacement)))
-}
-
-fn alias_removal(
-    budget: &dyn Budget,
-    all: &[Occurrence],
-    occurrence: &Occurrence,
-    segment: &str,
-    path: (u32, u32),
-    changes: &HashMap<Identity, String>,
-    span: Span,
-) -> Result<Option<(Span, String)>, CompilerError> {
-    budget.lookup(IDENTITY_KEY_BYTES)?;
-    let Some(bound) = changes.get(&occurrence.identity) else {
-        return Ok(None);
-    };
-    if !text_eq(budget, bound, segment)? {
-        return Ok(None);
-    }
-    for other in all {
-        budget.work(1)?;
-        if other.module == occurrence.module
-            && other.span == Span::new(path.0, path.1)
-            && other.role == Role::Token
-        {
-            budget.lookup(IDENTITY_KEY_BYTES)?;
-            if changes.contains_key(&other.identity) {
-                return Ok(None);
-            }
-        }
-    }
-    let removed = copy_prepaid_text(budget, "")?;
-    Ok(Some((Span::new(path.1, span.end), removed)))
 }

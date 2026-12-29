@@ -1,5 +1,3 @@
-use std::cmp::Ordering;
-
 use crate::api::Session;
 use crate::api::retirement::charge_collection_retirement_walk;
 use crate::ast::{self, TypeId};
@@ -9,22 +7,18 @@ use crate::check::{ArgSource, CallRes, CallTarget, NameRes, PatRes};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
-    COLLECTION_ELEMENT_RETIREMENT_WORK, append_prepaid_text, copy_prepaid_text, finish_owned,
-    retire_text, u64_len,
+    append_prepaid_text, copy_prepaid_text, finish_owned, retire_text, u64_len,
 };
 use wizir::ids::{EnumId, ModuleId, StructId};
 use wizir::ids::{ExprId, PatId};
 use wizir::span::Span;
 
 use super::identities::{
-    dotted_path, effect_lookup, identity_key, imported_effect, map_get, origin_member, plain_name,
+    dotted_path, effect_lookup, imported_effect, map_get, origin_member, plain_name,
     resolve_effect, type_identity,
 };
-use super::retirement::{push_owned_node, push_slot, retire_role};
-use super::{
-    Bucket, IDENTITY_KEY_BYTES, Identity, MODULE_KEY_BYTES, Occurrence, Occurrences, Role,
-    SPAN_KEY_BYTES, module_index,
-};
+use super::retirement::{push_owned_node, push_slot};
+use super::{Bucket, Identity, Occurrence, Occurrences, Role, module_index};
 
 impl Session {
     pub(super) fn semantic_occurrences(
@@ -40,31 +34,6 @@ impl Session {
             }
             self.collect_module_occurrences(budget, index, &mut occurrences)?;
         }
-        let mut key_bytes = 0u64;
-        for occurrence in &occurrences.values {
-            budget.work(1)?;
-            key_bytes = key_bytes
-                .checked_add(occurrence_key_bytes(budget, occurrence)?)
-                .ok_or_else(|| budget.overflow_error())?;
-        }
-        budget.sort(u64_len(budget, occurrences.values.len())?, key_bytes)?;
-        occurrences.values.sort_by(occurrence_cmp);
-        budget.work(u64_len(budget, occurrences.values.len())?)?;
-        let mut duplicates = 0usize;
-        for pair in occurrences.values.windows(2) {
-            if pair[0] == pair[1] {
-                duplicates = duplicates
-                    .checked_add(1)
-                    .ok_or_else(|| budget.overflow_error())?;
-                retire_role(budget, &pair[1].role)?;
-            }
-        }
-        budget.work(
-            u64_len(budget, duplicates)?
-                .checked_mul(COLLECTION_ELEMENT_RETIREMENT_WORK)
-                .ok_or_else(|| budget.overflow_error())?,
-        )?;
-        occurrences.values.dedup();
         budget.poll()?;
         Ok(occurrences)
     }
@@ -334,14 +303,10 @@ impl Session {
         };
         let item = u32::try_from(item).map_err(|_| budget.overflow_error())?;
         let identity = Identity::ImportBinding(index, item);
-        let segment = copy_prepaid_text(budget, &last.text)?;
-        let role = if import.binding.is_some() {
-            Role::Alias {
-                segment,
-                path: (last.span.start, last.span.end),
-            }
-        } else {
-            Role::ImplicitImport { segment }
+        let target = self.imported_item_identity(budget, index, import, &binding.text)?;
+        let role = Role::Import {
+            target,
+            implicit: import.binding.is_none(),
         };
         push(
             budget,
@@ -363,7 +328,7 @@ impl Session {
                 module.span,
             )?;
         }
-        if let Some(identity) = self.imported_item_identity(budget, index, import, &binding.text)? {
+        if let Some(identity) = target {
             push_reference(budget, occurrences, identity, index, last.span)?;
         }
         Ok(())
@@ -943,8 +908,7 @@ impl Session {
         occurrences: &mut Occurrences,
     ) -> Result<(), CompilerError> {
         let module = &self.modules[index].lowered.module;
-        let Some(mut identity) = self.name_identity(budget, index, resolution, expr.span.start)?
-        else {
+        let Some(mut identity) = self.name_identity(budget, index, resolution, expr)? else {
             return Ok(());
         };
         let span = terminal_name_span(expr).unwrap_or(expr.span);
@@ -1231,22 +1195,23 @@ impl Session {
     ) -> Result<(), CompilerError> {
         if let Some(label) = &argument.label {
             push_reference(budget, occurrences, field_identity, index, label.span)?;
-        } else if let ast::ExprKind::Name(explicit) =
-            &self.modules[index].lowered.module.expr(argument.value).kind
-        {
-            let span = self.modules[index].lowered.module.expr(argument.value).span;
+        } else {
+            let expr = self.modules[index].lowered.module.expr(argument.value);
+            let ast::ExprKind::Name(explicit) = &expr.kind else {
+                return Ok(());
+            };
             budget.lookup(4)?;
             if let Some(resolution) = self.checked.module_tables[index]
                 .name_resolutions
                 .get(&argument.value)
                 .copied()
-                && let Some(identity) = self.name_identity(budget, index, resolution, span.start)?
+                && let Some(identity) = self.name_identity(budget, index, resolution, expr)?
             {
                 collect_shorthand(
                     budget,
                     occurrences,
                     index,
-                    span,
+                    expr.span,
                     (identity, explicit, false),
                     (field_identity, field_name),
                 )?;
@@ -1289,43 +1254,6 @@ pub(super) fn checked_module_id(
     Ok(ModuleId(
         u32::try_from(index).map_err(|_| budget.overflow_error())?,
     ))
-}
-
-fn occurrence_key_bytes(
-    budget: &dyn Budget,
-    occurrence: &Occurrence,
-) -> Result<u64, CompilerError> {
-    let role = match &occurrence.role {
-        Role::Token => 1,
-        Role::ShorthandExplicit { field } => u64_len(budget, field.len())?
-            .checked_add(1)
-            .ok_or_else(|| budget.overflow_error())?,
-        Role::ShorthandField { explicit } => u64_len(budget, explicit.len())?
-            .checked_add(1)
-            .ok_or_else(|| budget.overflow_error())?,
-        Role::ImplicitImport { segment } => u64_len(budget, segment.len())?
-            .checked_add(1)
-            .ok_or_else(|| budget.overflow_error())?,
-        Role::Alias { segment, .. } => u64_len(budget, segment.len())?
-            .checked_add(9)
-            .ok_or_else(|| budget.overflow_error())?,
-    };
-    IDENTITY_KEY_BYTES
-        .checked_add(MODULE_KEY_BYTES)
-        .and_then(|value| value.checked_add(SPAN_KEY_BYTES))
-        .and_then(|value| value.checked_add(role))
-        .and_then(|value| value.checked_add(1))
-        .ok_or_else(|| budget.overflow_error())
-}
-
-fn occurrence_cmp(left: &Occurrence, right: &Occurrence) -> Ordering {
-    identity_key(left.identity)
-        .cmp(&identity_key(right.identity))
-        .then_with(|| left.module.cmp(&right.module))
-        .then_with(|| left.span.start.cmp(&right.span.start))
-        .then_with(|| left.span.end.cmp(&right.span.end))
-        .then_with(|| left.role.cmp(&right.role))
-        .then_with(|| left.declaration.cmp(&right.declaration))
 }
 
 fn push_declaration(

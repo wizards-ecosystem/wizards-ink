@@ -59,14 +59,11 @@ pub(super) fn retire_occurrences(
     )
 }
 
-pub(super) fn retire_role(budget: &dyn Budget, role: &Role) -> Result<(), CompilerError> {
+fn retire_role(budget: &dyn Budget, role: &Role) -> Result<(), CompilerError> {
     match role {
-        Role::Token => Ok(()),
+        Role::Token | Role::Import { .. } => Ok(()),
         Role::ShorthandExplicit { field } => retire_text(budget, field),
         Role::ShorthandField { explicit } => retire_text(budget, explicit),
-        Role::ImplicitImport { segment } | Role::Alias { segment, .. } => {
-            retire_text(budget, segment)
-        }
     }
 }
 

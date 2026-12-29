@@ -102,19 +102,15 @@ impl Session {
         budget: &dyn Budget,
         index: usize,
         resolution: NameRes,
-        offset: u32,
+        expr: &ast::Expr,
     ) -> Result<Option<Identity>, CompilerError> {
         budget.work(1)?;
         let identity = match resolution {
             NameRes::Local(_) | NameRes::Capture(_) => {
-                let Some(expr) = self.rename_expr_at(budget, index, offset)? else {
+                let ast::ExprKind::Name(name) = &expr.kind else {
                     return Ok(None);
                 };
-                let ast::ExprKind::Name(name) = &self.modules[index].lowered.module.expr(expr).kind
-                else {
-                    return Ok(None);
-                };
-                self.binding_identity(budget, index, name, offset)?
+                self.binding_identity(budget, index, name, expr.span.start)?
             }
             NameRes::Const(id) => Some(Identity::Constant(id)),
             NameRes::Fn(id) => Some(self.function_identity(budget, id)?),
@@ -680,42 +676,13 @@ impl Session {
         Ok(result)
     }
 
-    fn written_item(&self, index: usize, item: u32) -> Option<&ast::Item> {
+    pub(super) fn written_item(&self, index: usize, item: u32) -> Option<&ast::Item> {
         self.modules
             .get(index)?
             .lowered
             .module
             .written_items()
             .get(item as usize)
-    }
-
-    fn rename_expr_at(
-        &self,
-        budget: &dyn Budget,
-        index: usize,
-        offset: u32,
-    ) -> Result<Option<ExprId>, CompilerError> {
-        let mut best = None;
-        for (item, expr) in self.modules[index]
-            .lowered
-            .module
-            .written_exprs()
-            .iter()
-            .enumerate()
-        {
-            budget.work(1)?;
-            let span = expr.span;
-            if span.start > offset || span.end < offset || span.end == span.start {
-                continue;
-            }
-            let width = span.end - span.start;
-            if best.is_none_or(|(_, best_width)| width <= best_width) {
-                let item = u32::try_from(item).map_err(|_| budget.overflow_error())?;
-                best = Some((ExprId(item), width));
-            }
-        }
-        budget.poll()?;
-        Ok(best.map(|(id, _)| id))
     }
 
     /// The import of module `index` that binds `name`, with its item.
@@ -816,9 +783,14 @@ pub(super) fn target_at(
         }
         let implicit = matches!(
             occurrence.role,
-            Role::ShorthandField { .. } | Role::ImplicitImport { .. }
+            Role::ShorthandField { .. } | Role::Import { implicit: true, .. }
         );
-        let key = (occurrence.span.len(), implicit, !occurrence.declaration);
+        let key = (
+            occurrence.span.len(),
+            implicit,
+            !occurrence.declaration,
+            identity_key(occurrence.identity),
+        );
         if best.is_none_or(|(_, best_key)| key < best_key) {
             best = Some((occurrence.identity, key));
         }
@@ -932,27 +904,17 @@ pub(super) fn follow_implicit_imports(
 ) -> Result<(), CompilerError> {
     for binding in occurrences {
         budget.work(1)?;
-        if !matches!(binding.role, Role::ImplicitImport { .. }) {
+        let Role::Import {
+            target: Some(target),
+            implicit: true,
+        } = binding.role
+        else {
             continue;
-        }
+        };
         budget.lookup(IDENTITY_KEY_BYTES)?;
-        if changes.contains_key(&binding.identity) {
-            continue;
-        }
-        for path in occurrences {
-            budget.work(1)?;
-            if path.role != Role::Token
-                || path.module != binding.module
-                || path.span != binding.span
-            {
-                continue;
-            }
-            budget.lookup(IDENTITY_KEY_BYTES)?;
-            if let Some(name) = changes.get(&path.identity) {
-                let name = copy_prepaid_text(budget, name)?;
-                insert_change(budget, changes, capacity, binding.identity, name)?;
-                break;
-            }
+        if let Some(name) = changes.get(&target) {
+            let name = copy_prepaid_text(budget, name)?;
+            insert_change(budget, changes, capacity, binding.identity, name)?;
         }
     }
     budget.poll()
