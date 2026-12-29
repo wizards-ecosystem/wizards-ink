@@ -6476,18 +6476,20 @@ fn fits(
                 if !agrees {
                     continue
                 }
+                if is_failed(&c, arg_types[at]) {
+                    agrees = false
+                    continue
+                }
                 if calls_nothing(c, args[at].value) && !args[at].by_ref {
                     let _ = infer_expr(&c, args[at].value, Some(slots[found].ty))
                     agrees = settled_since(c, before)
                 } else {
-                    agrees =
-                        !is_failed(&c, arg_types[at])
-                            && infer.unify(
-                                &c.infer,
-                                &c.world.types,
-                                arg_types[at],
-                                slots[found].ty,
-                            )
+                    agrees = infer.unify(
+                        &c.infer,
+                        &c.world.types,
+                        arg_types[at],
+                        slots[found].ty,
+                    )
                 }
             }
             _ => {
@@ -8333,7 +8335,7 @@ fn mark_names(c: inout Checker, node: NodeId, repeated: Bool = false) {
                 }
             }
             OrPat => {
-                for inner in view.children(c.s, part) {
+                for inner in view.children(c.s, part).reversed() {
                     pending.push((inner, true))
                 }
             }
