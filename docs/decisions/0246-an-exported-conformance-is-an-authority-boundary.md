@@ -18,7 +18,7 @@ an ambient operation, so the dependency's lock did not record that authority.
 
 ## Program
 
-The package check in `crates/wizc/tests/packages.rs` calls an exported conformance through a
+The package check in [packages.rs](../../crates/wizc/tests/packages.rs) calls an exported conformance through a
 bound. The dependency implementation uses `fs.exists`. One version declares `ambient` and
 installs with that effect in its lock. The same implementation without the declaration is
 refused at the package boundary.
@@ -34,6 +34,32 @@ whose type or interface is private stays private. Compiler-derived implementatio
 The requirement's ceiling still bounds every implementation. Declaring `ambient` on an
 implementation therefore also requires the requirement to admit it. This uses the existing
 effect and conformance checks, with no second authority rule for interface dispatch.
+
+## Rejected
+
+- Looking only for `pub fn` loses authority whenever dispatch goes through a requirement.
+- Exporting every implementation would impose a public contract on private helpers.
+
+## Interactions
+
+Effects, authority and tooling use the same visibility rule in stage 0 and the self-hosted
+compiler. The lock records ambient actions available through dispatch. Memory, concurrency,
+native code and component boundaries are unchanged.
+
+## Migration status
+
+Before the Foundation Baseline, a dependency whose exported implementation uses ambient
+authority must name it or accept a capability. Its consumer then reviews the lock change.
+
+## Acceptance
+
+[`an_exported_conformance_declares_ambient_authority_in_the_lock`](../../crates/wizc/tests/packages.rs)
+checks the refusal and the declared dependency's lock.
+
+## Rationale
+
+A requirement call can exercise the implementation's authority without spelling its name.
+Callers need that information when they decide whether to install the dependency.
 
 ## Revisit if
 
