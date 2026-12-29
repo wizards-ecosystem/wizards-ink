@@ -132,7 +132,7 @@ pub fn capabilities(snapshot: Snapshot) -> Manifest {
             continue
         }
         let def = found.fns[index]
-        if def.name == "main" && def.module == entry && def.conformance.is_none() {
+        if def.name == "main" && def.module == entry {
             main.push(function(snapshot, index))
         }
         if world.exported_function(found, index) {

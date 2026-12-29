@@ -854,6 +854,9 @@ fn visit(r: Reading, w: inout Walk, node: NodeId) {
         called(r, &w, node, frame, call)
     } else if body.broken[row] || matches_unknown(view.kind(s, node)) {
         absorb(&w, frame, incomplete())
+        if view.kind(s, node) == CallExpr && receiver_of(s, node).is_none() {
+            call_value(r, &w, node, frame, None)
+        }
     }
     let found = if body.closures[row].is_some() {
         let inner = w.frames[row] ?? nothing()
@@ -971,6 +974,7 @@ fn value_of(r: Reading, w: inout Walk, node: NodeId, frame: Int) -> Summary? {
     let parts = view.children(s, node)
     match view.kind(s, node) {
         ParenExpr | ExprStmt | MatchArm | ScopeExpr => valued(r, w, parts.last())
+        TupleExpr if parts.len() == 1 => valued(r, w, parts.last())
         Block => match parts.last() {
             Some(last) if view.kind(s, last) == ExprStmt => valued(r, w, Some(last))
             _ => None
@@ -1327,6 +1331,39 @@ fn receiver_of(s: Syntax, node: NodeId) -> NodeId? {
     view.children(s, callee).get(0)
 }
 
+fn call_value(r: Reading, w: inout Walk, node: NodeId, frame: Int, ty: TypeId?) {
+    let s = r.site.s
+    absorb(&w, frame, allocation())
+    let callee = view.callee(s, node) ?? return
+    let value = valued(r, w, Some(callee))
+    let row = structural(r.p.found, ty, w.rows) ?? nothing()
+    absorb(&w, frame, value ?? row)
+    if value.is_none() {
+        for from in row_leads(r, ty) {
+            lead(&w, InFrame(frame), from)
+        }
+    } else {
+        lead(&w, InFrame(frame), InValue(callee.index - r.site.body.first))
+    }
+    let branches = value_branches(s, callee)
+    w.joined += branches.len()
+    for branch in branches {
+        let held = if value.is_none() {
+            row
+        } else {
+            valued(r, w, Some(branch)) ?? nothing()
+        }
+        let name = written_name(s, &w, branch)
+        note(
+            &w,
+            frame,
+            entered(held, held.unplaced),
+            ("call", name, "", ""),
+            view.start(s, branch),
+        )
+    }
+}
+
 fn called(r: Reading, w: inout Walk, node: NodeId, frame: Int, call: typed.Call) {
     let s = r.site.s
     let args = arguments(s, node)
@@ -1423,37 +1460,7 @@ fn called(r: Reading, w: inout Walk, node: NodeId, frame: Int, call: typed.Call)
                 )
             }
         }
-        CallsValue(ty) => {
-            absorb(&w, frame, allocation())
-            let callee = view.callee(s, node) ?? return
-            let value = valued(r, w, Some(callee))
-            let row = structural(r.p.found, Some(ty), w.rows) ?? nothing()
-            absorb(&w, frame, value ?? row)
-            if value.is_none() {
-                for from in row_leads(r, Some(ty)) {
-                    lead(&w, InFrame(frame), from)
-                }
-            } else {
-                lead(&w, InFrame(frame), InValue(callee.index - r.site.body.first))
-            }
-            let branches = value_branches(s, callee)
-            w.joined += branches.len()
-            for branch in branches {
-                let held = if value.is_none() {
-                    row
-                } else {
-                    valued(r, w, Some(branch)) ?? nothing()
-                }
-                let name = written_name(s, &w, branch)
-                note(
-                    &w,
-                    frame,
-                    entered(held, held.unplaced),
-                    ("call", name, "", ""),
-                    view.start(s, branch),
-                )
-            }
-        }
+        CallsValue(ty) => call_value(r, &w, node, frame, Some(ty))
         Constructs(_) | Updates(_) | CallsVariant(_, _) => {}
     }
 }
@@ -2559,6 +2566,7 @@ fn value_parts(s: Syntax, node: NodeId) -> List<NodeId>? {
     match view.kind(s, node) {
         Block | ExprStmt | MatchArm | ParenExpr | ScopeExpr =>
             Some(parts.last().map(fn(last) { [last] }) ?? [])
+        TupleExpr if parts.len() == 1 => Some(parts)
         IfExpr => Some(if parts.len() > 1 { parts[1..parts.len()] } else { [] })
         MatchExpr => Some(parts.filter(fn(part) { view.kind(s, part) == MatchArm }))
         _ => None
