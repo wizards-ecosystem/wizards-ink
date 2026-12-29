@@ -446,6 +446,7 @@ fn codec_signature(
                 pattern: param.pat,
                 inout: wanted.inout,
                 read: wanted.read,
+                transfer: wanted.transfer,
                 ty: owned,
                 default: None,
                 span: conformance.span,

@@ -879,6 +879,7 @@ pub struct ParamSig {
     pub pattern: wizir::ids::PatId,
     pub inout: bool,
     pub read: bool,
+    pub transfer: bool,
     pub ty: Ty,
     pub default: Option<wizir::ids::ExprId>,
     pub span: Span,
@@ -889,7 +890,11 @@ pub struct ParamSig {
 impl ParamSig {
     /// How a signature spells this parameter's mode before its type.
     pub fn mode_prefix(&self) -> &'static str {
-        mode_prefix(self.inout, self.read)
+        if self.transfer {
+            "transfer "
+        } else {
+            mode_prefix(self.inout, self.read)
+        }
     }
 
     fn prepare_drop<M: Materializer>(&self, meter: &M) -> Result<(), M::Error> {

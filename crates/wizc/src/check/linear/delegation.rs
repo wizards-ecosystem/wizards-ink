@@ -2,13 +2,14 @@
 
 use crate::ast::{self, ExprKind, StmtKind};
 use crate::check::traits::TraitSet;
+use crate::check::traits::{self, Trait};
 use crate::check::transaction::retire;
 use crate::check::types::{Row, Ty};
 use crate::check::world::{Reach, World};
 use crate::check::{CallTarget, CaptureSource, ModuleTables, NameRes, PatRes};
 use crate::compiler_control::budget::Budget;
 use wizir::builtin::{Builtin, CapOp};
-use wizir::ids::ExprId;
+use wizir::ids::{ExprId, FnId, ModuleId};
 
 use super::storage::Result;
 use super::{Walk, owned_vec, pop_scalar, push_scalar};
@@ -37,6 +38,8 @@ pub(in crate::check) struct Crossing<'budget> {
     pub(in crate::check) tables: &'budget ModuleTables,
     /// The walked function's own type parameter bounds.
     pub(in crate::check) bounds: &'budget [TraitSet],
+    pub(in crate::check) module: ModuleId,
+    pub(in crate::check) function: Option<FnId>,
 }
 
 impl Walk<'_> {
@@ -219,6 +222,9 @@ impl Crossing<'_> {
                 Refusal::Capability
             }));
         }
+        if self.proven_parameter(name)? {
+            return Ok(None);
+        }
         // A supervised body runs inside its owner's extent, so a function value it holds never leaves it.
         if supervised
             || !self.reaches(ty, Reach::Function)?
@@ -227,6 +233,147 @@ impl Crossing<'_> {
             return Ok(None);
         }
         Ok(Some(Refusal::Function))
+    }
+
+    fn proven_parameter(&self, name: ExprId) -> Result<bool> {
+        self.budget.lookup(4)?;
+        let (Some(function), Some(root)) = (self.function, self.tables.storage_roots.get(&name))
+        else {
+            return Ok(false);
+        };
+        let info = self.world.fn_info(function);
+        Ok(root.body == info.body
+            && info
+                .params
+                .get(root.slot as usize)
+                .is_some_and(|param| param.transfer))
+    }
+
+    pub(super) fn transferable(&self, value: ExprId) -> Result<Option<ExprId>> {
+        let mut pending = owned_vec(self.budget)?;
+        let mut pending_capacity = 0;
+        let mut seen = owned_vec(self.budget)?;
+        let mut seen_capacity = 0;
+        push_scalar(self.budget, &mut pending, &mut pending_capacity, || value)?;
+        let result = (|| {
+            while let Some(value) = pop_scalar(self.budget, &mut pending)? {
+                self.budget.work(1)?;
+                if seen.contains(&value) {
+                    continue;
+                }
+                push_scalar(self.budget, &mut seen, &mut seen_capacity, || value)?;
+                self.budget.lookup(4)?;
+                match &self.ast.expr(value).kind {
+                    ExprKind::Closure { body, .. } => {
+                        if let Some(unsafe_value) =
+                            self.unsafe_capture(value, *body, &mut pending, &mut pending_capacity)?
+                        {
+                            return Ok(Some(unsafe_value));
+                        }
+                    }
+                    ExprKind::Name(_) | ExprKind::Field { .. } => {
+                        if matches!(
+                            self.tables.name_resolutions.get(&value),
+                            Some(NameRes::Fn(_) | NameRes::Builtin(_))
+                        ) || self.proven_parameter(value)?
+                        {
+                            continue;
+                        }
+                        let Some(binding) = self.tables.storage_roots.get(&value) else {
+                            return Ok(Some(value));
+                        };
+                        let Some(initializer) =
+                            self.immutable_binding(binding.body, binding.slot)?
+                        else {
+                            return Ok(Some(value));
+                        };
+                        push_scalar(self.budget, &mut pending, &mut pending_capacity, || {
+                            initializer
+                        })?;
+                    }
+                    _ => return Ok(Some(value)),
+                }
+            }
+            Ok(None)
+        })();
+        let result = retire::finish(self.budget, pending, result);
+        retire::finish(self.budget, seen, result)
+    }
+
+    fn unsafe_capture(
+        &self,
+        closure: ExprId,
+        body: ExprId,
+        values: &mut Vec<ExprId>,
+        values_capacity: &mut u64,
+    ) -> Result<Option<ExprId>> {
+        self.budget.lookup(4)?;
+        let Some(info) = self.tables.closures.get(&closure) else {
+            return Ok(Some(closure));
+        };
+        let mut pending = owned_vec(self.budget)?;
+        let mut capacity = 0;
+        let mut parents = owned_vec(self.budget)?;
+        let mut parent_capacity = 0;
+        push_scalar(self.budget, &mut pending, &mut capacity, || (body, closure))?;
+        let result = (|| {
+            while let Some((expr, within)) = pop_scalar(self.budget, &mut pending)? {
+                self.budget.work(1)?;
+                let mut inner = within;
+                match &self.ast.expr(expr).kind {
+                    ExprKind::Closure { .. } => {
+                        push_scalar(self.budget, &mut parents, &mut parent_capacity, || {
+                            (expr, within)
+                        })?;
+                        inner = expr;
+                    }
+                    ExprKind::Name(_)
+                        if let Some(index) =
+                            self.own_capture(expr, within, closure, &parents)? =>
+                    {
+                        if info.capture_cells.contains(&index) {
+                            return Ok(Some(expr));
+                        }
+                        if self.proven_parameter(expr)? {
+                            continue;
+                        }
+                        let Some(ty) = self.tables.expr_tys.get(&expr) else {
+                            return Ok(Some(expr));
+                        };
+                        if matches!(ty, Ty::Fn(..)) {
+                            push_scalar(self.budget, values, values_capacity, || expr)?;
+                            continue;
+                        }
+                        let copy = traits::holds_from_in(
+                            self.budget,
+                            self.world,
+                            self.module,
+                            ty,
+                            Trait::Copy,
+                            self.bounds,
+                        )?;
+                        let transfer = traits::holds_from_in(
+                            self.budget,
+                            self.world,
+                            self.module,
+                            ty,
+                            Trait::Transfer,
+                            self.bounds,
+                        )?;
+                        if !copy || !transfer {
+                            return Ok(Some(expr));
+                        }
+                    }
+                    _ => {}
+                }
+                for child in self.ast.expression_children_in(self.budget, expr)? {
+                    push_scalar(self.budget, &mut pending, &mut capacity, || (child, inner))?;
+                }
+            }
+            Ok(None)
+        })();
+        let result = retire::finish(self.budget, pending, result);
+        retire::finish(self.budget, parents, result)
     }
 
     /// Whether capture `index` of `root` is a local of its enclosing body bound once to a closure that captures nothing a clause names.

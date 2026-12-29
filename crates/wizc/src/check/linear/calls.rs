@@ -1,6 +1,6 @@
 use crate::ast::ExprKind;
 use crate::check::transaction::retire;
-use crate::check::{CallRes, CallTarget, InoutMode, InoutSource};
+use crate::check::{ArgSource, CallRes, CallTarget, InoutMode, InoutSource};
 use crate::compiler_control::CompilerError;
 use wizir::ids::ExprId;
 
@@ -14,6 +14,62 @@ pub(super) enum ReceiverPassing {
 }
 
 impl Walk<'_> {
+    pub(super) fn check_transfer_args(&mut self, call: ExprId) -> Result<()> {
+        self.budget.lookup(4)?;
+        let Some(resolution) = self.tables.call_resolutions.get(&call) else {
+            return Ok(());
+        };
+        let params = match resolution.target {
+            CallTarget::Fn(id) => &self.world.fn_info(id).params,
+            CallTarget::Requirement {
+                interface,
+                requirement,
+                ..
+            } => &self.world.interface_info(interface).requirements[requirement as usize].params,
+            _ => return Ok(()),
+        };
+        for (index, param) in params.iter().enumerate() {
+            self.budget.work(1)?;
+            if !param.transfer {
+                continue;
+            }
+            let Some(source) = resolution.args.get(index) else {
+                continue;
+            };
+            let value = match (self.expr_kind(call)?, source) {
+                (
+                    ExprKind::Call { args, .. } | ExprKind::MethodCall { args, .. },
+                    ArgSource::Given(at),
+                ) => args.get(*at as usize).map(|arg| arg.value),
+                (ExprKind::MethodCall { base, .. }, ArgSource::Receiver) => Some(*base),
+                _ => None,
+            };
+            let Some(value) = value else {
+                continue;
+            };
+            let Some(unsafe_value) = self.crossing().transferable(value)? else {
+                continue;
+            };
+            let span = self.expr_span(unsafe_value)?;
+            if unsafe_value == value {
+                self.report_fixit(
+                    "transfer-capture",
+                    span,
+                    "this callback has no proof that it can cross into a task",
+                    "pass a closure that captures only transferable data, or forward a `transfer fn` parameter",
+                )?;
+            } else {
+                self.report_fixit(
+                    "transfer-capture",
+                    span,
+                    "this callback captures a value that cannot cross into a task",
+                    "pass the capability through `delegate(...)` as a separate argument to the task",
+                )?;
+            }
+        }
+        Ok(())
+    }
+
     /// Exclusive access begins after every argument, so a place an argument moved is gone.
     pub(super) fn check_access(&mut self, call: ExprId) -> Result<()> {
         self.budget.lookup(4)?;

@@ -440,6 +440,13 @@ type (`List<fn() -> Int>`) is a data position, not a parameter. The polymorphism
 rank-1: only a declared function's own parameters forward, and a function type's
 parameters never do.
 
+A parameter written `handler: transfer fn(Request) -> Response` forwards the callback's
+effects while requiring each direct caller to prove the callback can cross a task boundary.
+The callback captures only transferable, copyable values or another `transfer fn` parameter;
+the callee may then pass it into `spawn`. A declaration with such a parameter is called
+directly because a function value has no slot for that transfer contract
+([ADR-0247](../decisions/0247-a-transferable-callback-keeps-its-effects.md)).
+
 A function whose result is a function type writes that type's row first and its own
 clause after it: `fn logger() -> fn(String) uses io uses fs.read` returns a callable
 that may print, and reading files is `logger`'s own authority.

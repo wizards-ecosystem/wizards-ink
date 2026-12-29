@@ -86,6 +86,7 @@ pub enum Passing {
 pub struct Param {
     label: String?
     passing: Passing
+    transfer: Bool
     ty: TypeId
     default: Bool
     start: Int

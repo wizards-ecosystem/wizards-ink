@@ -459,9 +459,8 @@ pub fn parameters(p: inout Parser) {
     p.end_delimited(start, saved, Rparen, ParamList)
 }
 
-/// `inout` or `read` before a parameter's type, when written.
 pub fn passing(p: inout Parser) {
-    if !p.eat(Inout) && at_read_mode(p) {
+    if !p.eat(Inout) && (at_read_mode(p) || at_transfer_mode(p)) {
         p.advance()
     }
 }
@@ -472,6 +471,10 @@ fn at_read_mode(p: Parser) -> Bool {
             Ident | Fn | Lparen => true
             _ => false
         }
+}
+
+fn at_transfer_mode(p: Parser) -> Bool {
+    p.current == Ident && p.spelled(0, "transfer")
 }
 
 fn optional_generic_params(p: inout Parser) {

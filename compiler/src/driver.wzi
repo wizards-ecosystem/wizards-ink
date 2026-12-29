@@ -370,6 +370,7 @@ pub fn analyze(
             crossing.tasks(
                 program.world,
                 shapes,
+                solved,
                 syntax,
                 module.bodies,
                 &program.world.types.meter,

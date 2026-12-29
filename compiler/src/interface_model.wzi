@@ -169,7 +169,13 @@ pub fn function(found: World, signature: world.Signature) -> Form {
                     Inout => "inout "
                     Read => "read "
                 }
-                form("parameter", "{label}{passing}{ty.text}", [label, passing, ty.key])
+                let transfer = if param.transfer { "transfer " } else { "" }
+                let key = if param.transfer {
+                    [label, passing, "transfer", ty.key]
+                } else {
+                    [label, passing, ty.key]
+                }
+                form("parameter", "{label}{passing}{transfer}{ty.text}", key)
             },
         )
     let returned = type_form(found, signature.result, [])

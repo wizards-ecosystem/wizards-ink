@@ -731,6 +731,7 @@ fn same_params(
     same_slice(budget, before, after, |budget, before, after| {
         Ok(same_scalar(budget, before.inout, after.inout)?
             && same_scalar(budget, before.read, after.read)?
+            && same_scalar(budget, before.transfer, after.transfer)?
             && same_ty(budget, &before.ty, &after.ty)?
             && same_scalar(budget, before.default, after.default)?
             && same_scalar(budget, before.nonescaping, after.nonescaping)?)

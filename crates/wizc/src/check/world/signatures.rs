@@ -748,6 +748,26 @@ impl World {
             meter.work(1)?;
             let ty = self.lower_parameter_type(meter, scope, param.ty, param.inout, output)?;
             let pattern = scope.module.pat(param.pat);
+            if param.transfer && !matches!(ty, Ty::Fn(..)) {
+                report_error(
+                    meter,
+                    output.diagnostics,
+                    "transfer-needs-fn",
+                    pattern.span,
+                    format_args!("`transfer` is a contract for a function parameter"),
+                )?;
+            }
+            if param.transfer && param.default.is_some() {
+                report_error(
+                    meter,
+                    output.diagnostics,
+                    "transfer-default",
+                    pattern.span,
+                    format_args!(
+                        "a `transfer fn` parameter needs an explicit argument to prove its captures"
+                    ),
+                )?;
+            }
             let label = param_label(meter, pattern)?;
             let value = materialize::record(meter, || {
                 Ok(ParamSig {
@@ -755,6 +775,7 @@ impl World {
                     pattern: param.pat,
                     inout: param.inout,
                     read: param.read,
+                    transfer: param.transfer,
                     ty,
                     default: param.default,
                     span: pattern.span,

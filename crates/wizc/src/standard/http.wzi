@@ -492,7 +492,7 @@ fn render(response: Response) -> Bytes {
     head.encode_utf8().concat(response.body)
 }
 
-fn exchange(connection: net.Socket, handler: fn(Request) -> Response uses ()) {
+fn exchange(connection: net.Socket, handler: fn(Request) -> Response) {
     var socket = connection
     let response = match read_message(&socket, false) {
         Ok((start, headers, body)) => match parse_request(start, headers, body) {
@@ -524,6 +524,15 @@ fn exchange(connection: net.Socket, handler: fn(Request) -> Response uses ()) {
     close(socket)
 }
 
+fn exchange_with_root(
+    connection: net.Socket,
+    handed: Delegated<Caps>,
+    handler: transfer fn(Request, Caps) -> Response,
+) {
+    let root = receive(handed)
+    exchange(connection, fn(request) { handler(request, root) })
+}
+
 /// Serves `listener` until accepting fails, which ends the program with the reason: one task
 /// per connection, each answering one request. A handler that panics answers 500 for its
 /// connection and nothing else.
@@ -536,6 +545,27 @@ pub fn serve(listener: net.Listener, handler: fn(Request) -> Response uses ())
             match net.accept(&bound) {
                 Ok(socket) => {
                     let _ = spawn exchange(socket, handler)
+                }
+                Err(error) => {
+                    panic("http.serve stopped: {message(from_net(error))}")
+                }
+            }
+        }
+    }
+}
+
+/// Serves one request per connection in its own task. Each task receives a delegated root,
+/// so an effectful handler narrows its own authority before I/O.
+pub fn serve(root: Caps, listener: net.Listener, handler: transfer fn(Request, Caps) -> Response)
+    uses net.listen
+{
+    var bound = listener
+    scope {
+        loop {
+            match net.accept(&bound) {
+                Ok(socket) => {
+                    let handed = delegate(root)
+                    let _ = spawn exchange_with_root(socket, handed, handler)
                 }
                 Err(error) => {
                     panic("http.serve stopped: {message(from_net(error))}")

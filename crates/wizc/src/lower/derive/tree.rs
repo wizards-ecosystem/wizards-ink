@@ -676,6 +676,7 @@ impl<'lowerer, 'source, 'meter, 'db> Tree<'lowerer, 'source, 'meter, 'db> {
             pat: self.binder(name)?,
             inout,
             read,
+            transfer: false,
             ty,
             default: None,
         })

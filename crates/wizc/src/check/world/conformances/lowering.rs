@@ -927,6 +927,7 @@ impl World {
                     pattern: param.pat,
                     inout: param.inout,
                     read: param.read,
+                    transfer: param.transfer,
                     ty,
                     default: None,
                     span: pattern.span,

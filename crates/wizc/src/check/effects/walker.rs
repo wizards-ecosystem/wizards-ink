@@ -1349,6 +1349,8 @@ impl<'budget> Walk<'budget> {
             ast: self.ast,
             tables: self.tables,
             bounds,
+            module: self.module,
+            function: self.scopes.first().and_then(|scope| scope.fn_id),
         };
         let refusals = crossing.refusals(closure, false, true)?;
         let first = refusals.first().copied();

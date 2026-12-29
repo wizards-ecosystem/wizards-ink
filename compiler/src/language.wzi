@@ -576,7 +576,17 @@ fn function(
         let written_type =
             view.children(s, node).get(0) ?? return Err(refuse("a parameter has a type"))
         let ty = try lower(s, written_type, generics.names, &found)
-        params.push(Param(label: None, passing, ty, default: false, start: 0, end: 0))
+        params.push(
+            Param(
+                label: None,
+                passing,
+                transfer: false,
+                ty,
+                default: false,
+                start: 0,
+                end: 0,
+            ),
+        )
     }
     let result_text = try text(entries, "result")
     let s =

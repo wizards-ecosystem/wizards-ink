@@ -659,6 +659,10 @@ fn mismatch(
                 found_message = Some(
                     "{lead}: its parameter `{label}` is `read` in only one of them",
                 )
+            } else if expected.transfer != param.transfer {
+                found_message = Some(
+                    "{lead}: its parameter `{label}` is `transfer fn` in only one of them",
+                )
             } else if index > 0 && expected.label != param.label {
                 found_message = Some(
                     "{lead}: its parameter `{label}` is `{expected.label ?? "unnamed"}` in the requirement, so a labelled call reads the same through a bound",

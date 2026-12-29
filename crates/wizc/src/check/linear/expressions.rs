@@ -196,6 +196,7 @@ impl<'budget> Walk<'budget> {
         optional: bool,
         work: &mut Work<'budget>,
     ) -> Result<()> {
+        self.check_transfer_args(expr)?;
         self.lint_send(expr)?;
         work.push(|| Frame::Method {
             expr,
@@ -291,6 +292,7 @@ impl<'budget> Walk<'budget> {
         args: &'budget [ast::Arg],
         work: &mut Work<'budget>,
     ) -> Result<()> {
+        self.check_transfer_args(expr)?;
         self.lint_send(expr)?;
         work.push(|| Frame::Writebacks(expr))?;
         work.push(|| Frame::Discard(callee, Site::Expr(expr)))?;

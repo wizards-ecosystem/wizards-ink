@@ -612,6 +612,7 @@ pub struct Param {
     pub pat: PatId,
     pub inout: bool,
     pub read: bool,
+    pub transfer: bool,
     pub ty: TypeId,
     pub default: Option<ExprId>,
 }

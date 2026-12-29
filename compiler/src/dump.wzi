@@ -319,9 +319,10 @@ fn signature_text(found: World, names: List<String>, signature: Signature) -> St
             Read => "read "
             ByValue => ""
         }
+        let transfer = if param.transfer { "transfer " } else { "" }
         let default = if param.default { " = default" } else { "" }
         params.push(
-            "{param.label ?? "_"}: {mode}{found.display(names, param.ty)}{default}",
+            "{param.label ?? "_"}: {mode}{transfer}{found.display(names, param.ty)}{default}",
         )
     }
     let effects = signature.effects.map(fn(id) { found.effects[id].path })

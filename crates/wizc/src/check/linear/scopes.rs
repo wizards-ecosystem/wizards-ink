@@ -89,6 +89,7 @@ impl<'budget> Walk<'budget> {
     pub(super) fn enter_fn(&mut self, id: FnId) -> Result<()> {
         self.open_block()?;
         self.budget.work(1)?;
+        self.function = Some(id);
         let info = self.world.fn_info(id);
         if self.world.is_own_close(id) {
             self.closing = self.world.resource_of(&info.params[0].ty);

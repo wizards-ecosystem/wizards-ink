@@ -195,7 +195,12 @@ impl Outline {
         outline.witnesses(budget, world, keys, &info.witnesses)?;
         outline.count(budget, info.params.len())?;
         for param in &info.params {
-            outline.scalar(budget, u64::from(param.inout) | u64::from(param.read) << 1)?;
+            outline.scalar(
+                budget,
+                u64::from(param.inout)
+                    | u64::from(param.read) << 1
+                    | u64::from(param.transfer) << 2,
+            )?;
             outline.parameter_shape(budget, world, keys, param, Some(source))?;
         }
         outline.ty(budget, world, &info.return_type, keys)?;
@@ -458,7 +463,12 @@ impl Outline {
     ) -> Result<(), CompilerError> {
         self.count(budget, params.len())?;
         for param in params {
-            self.scalar(budget, u64::from(param.inout) | u64::from(param.read) << 1)?;
+            self.scalar(
+                budget,
+                u64::from(param.inout)
+                    | u64::from(param.read) << 1
+                    | u64::from(param.transfer) << 2,
+            )?;
             self.scalar(budget, u64::from(param.nonescaping))?;
             self.parameter_shape(budget, world, keys, param, source)?;
         }

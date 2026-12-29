@@ -285,6 +285,7 @@ fn copy_rejected_function(
                 pat: param.pat,
                 inout: param.inout,
                 read: param.read,
+                transfer: param.transfer,
                 ty: param.ty,
                 default: param.default,
             })

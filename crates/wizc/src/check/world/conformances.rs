@@ -306,6 +306,7 @@ enum Mismatch {
     Arity,
     Inout(usize),
     Read(usize),
+    Transfer(usize),
     Name(usize),
     Default(usize),
     /// The parameter's type the requirement expects here.
@@ -849,6 +850,9 @@ impl World {
                 if wanted.read != given.read {
                     return Ok(Some(Mismatch::Read(index)));
                 }
+                if wanted.transfer != given.transfer {
+                    return Ok(Some(Mismatch::Transfer(index)));
+                }
                 if index > 0 && wanted.label != given.label {
                     return Ok(Some(Mismatch::Name(index)));
                 }
@@ -936,6 +940,10 @@ impl World {
             )),
             Mismatch::Read(index) => report(format_args!(
                 "`{name}` does not match `{owner}.{name}`: its parameter `{}` is `read` in only one of them",
+                label(index)
+            )),
+            Mismatch::Transfer(index) => report(format_args!(
+                "`{name}` does not match `{owner}.{name}`: its parameter `{}` is `transfer fn` in only one of them",
                 label(index)
             )),
             Mismatch::Name(index) => report(format_args!(

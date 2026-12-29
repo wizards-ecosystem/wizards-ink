@@ -1,0 +1,22 @@
+// check-fail
+
+fn count<T>(held: T) -> Int {
+    1
+}
+
+fn run(handler: transfer fn() -> Int) -> Int {
+    scope {
+        let task = spawn handler()
+        task.join()
+    }
+}
+
+fn forward(handler: fn() -> Int) -> Int {
+    run(handler) //~ ERROR transfer-capture
+}
+
+fn main(caps: Caps) {
+    let messages: Channel<Int> = channel(1)
+    let _ = run(fn() { count(caps) }) //~ ERROR transfer-capture
+    let _ = run(fn() { count(messages) }) //~ ERROR transfer-capture
+}

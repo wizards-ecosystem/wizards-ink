@@ -6,6 +6,7 @@ import report
 import report.Diagnostic
 import shape_reach
 import storage
+import traits
 import token.TokenKind
 import tree.NodeId
 import tree.NodeKind
@@ -166,17 +167,19 @@ pub fn stored(
 pub fn tasks(
     found: World,
     shapes: Shapes,
+    solved: traits.Solved,
     s: Syntax,
     bodies: List<Body>,
     meter: inout Meter,
 ) -> List<Diagnostic> {
     var diagnostics = List<Diagnostic>()
     for body in bodies {
+        let context = context(found, shapes, s, body)
+        diagnostics.extend(transfer_callbacks(context, solved, &meter))
         let candidates = closures(s, body, task: true)
         if candidates.len() == 0 {
             continue
         }
-        let context = context(found, shapes, s, body)
         for row in candidates {
             let node = NodeId(index: body.first + row)
             if !meter.charge(s.tree.size[node.index], 0) {
@@ -194,6 +197,159 @@ pub fn tasks(
         }
     }
     diagnostics
+}
+
+fn transfer_callbacks(
+    c: Context,
+    solved: traits.Solved,
+    meter: inout Meter,
+) -> List<Diagnostic> {
+    var diagnostics = List<Diagnostic>()
+    for row in 0..c.body.calls.len() {
+        if !meter.charge(1, 0) {
+            break
+        }
+        let call = c.body.calls[row] ?? continue
+        let params = match call.callee {
+            CallsFunction(id) => c.world.fns[id].signature.params
+            CallsRequirement(contract, requirement, _) =>
+                c.world.interfaces[contract].requirements[requirement].signature.params
+            _ => continue
+        }
+        if !params.any(fn(param) { param.transfer }) {
+            continue
+        }
+        let node = NodeId(index: c.body.first + row)
+        let arguments = view.arguments(c.s, node)
+        for at in 0..min(params.len(), call.sources.len()) {
+            if !params[at].transfer {
+                continue
+            }
+            let value = match call.sources[at] {
+                Given(index) => arguments.get(index).map(fn(arg) { arg.value })
+                FromReceiver => view.receiver(c.s, node)
+                _ => None
+            }
+            let callback = value ?? continue
+            if let Some(unsafe_value) = unsafe_callback(c, solved, callback, &meter) {
+                let direct = unsafe_value == callback
+                let message = if direct {
+                    "this callback has no proof that it can cross into a task"
+                } else {
+                    "this callback captures a value that cannot cross into a task"
+                }
+                let help = if direct {
+                    "pass a closure that captures only transferable data, or forward a `transfer fn` parameter"
+                } else {
+                    "pass the capability through `delegate(...)` as a separate argument to the task"
+                }
+                diagnostics.push(
+                    report.with_fix(
+                        report.error(
+                            "transfer-capture",
+                            view.start(c.s, unsafe_value),
+                            view.end(c.s, unsafe_value),
+                            message,
+                        ),
+                        report.suggest(help, []),
+                    ),
+                )
+            }
+        }
+    }
+    diagnostics
+}
+
+fn unsafe_callback(
+    c: Context,
+    solved: traits.Solved,
+    written: NodeId,
+    meter: inout Meter,
+) -> NodeId? {
+    var pending = [written]
+    var seen = Set<Int>()
+    let copy = traits.table(solved, world.Trait.Copy, c.body.module)
+    let transfer = traits.table(solved, world.Trait.Transfer, c.body.module)
+    while let Some(written) = pending.pop() {
+        if !meter.charge(1, 0) {
+            return Some(written)
+        }
+        let node = view.unwrapped(c.s, written)
+        if seen.contains(node.index) {
+            continue
+        }
+        seen.add(node.index)
+        let row = node.index - c.body.first
+        if view.kind(c.s, node) == ClosureExpr {
+            let made = c.body.closures[row] ?? return Some(node)
+            for at in 0..made.captures.len() {
+                let place = storage.captured(c.body, c.frames, row, at)
+                if made.capture_cells.contains(at) {
+                    return Some(capture_name(c, row, at, &meter) ?? node)
+                }
+                if proved_callback(c, place) {
+                    continue
+                }
+                let ty = match slot_type(c, place) {
+                    Some(ty) => ty
+                    None => return Some(capture_name(c, row, at, &meter) ?? node)
+                }
+                if traits.holds(c.world, copy, ty, c.bounds)
+                    && traits.holds(c.world, transfer, ty, c.bounds) {
+                    continue
+                }
+                let name = capture_name(c, row, at, &meter) ?? node
+                if let Callable(_, _, _) = c.world.types.kind(ty) {
+                    pending.push(name)
+                } else {
+                    return Some(name)
+                }
+            }
+            continue
+        }
+        let resolved = c.body.names[row] ?? return Some(node)
+        match resolved {
+            FunctionRef(_) | BuiltinRef(_) => {}
+            LocalSlot(_) | CaptureIndex(_) => {
+                let place = storage.root(c.body, c.frames, row, resolved) ?? return Some(node)
+                if proved_callback(c, place) {
+                    continue
+                }
+                let initializer = c.immutable[place] ?? return Some(node)
+                pending.push(NodeId(index: c.body.first + initializer))
+            }
+            _ => return Some(node)
+        }
+    }
+    None
+}
+
+fn capture_name(c: Context, closure: Int, capture: Int, meter: inout Meter) -> NodeId? {
+    let node = NodeId(index: c.body.first + closure)
+    let body = view.children(c.s, node).last() ?? return None
+    let begin = body.index - c.s.tree.size[body.index] + 1
+    for at in begin..body.index + 1 {
+        if !meter.charge(1, 0) {
+            return None
+        }
+        if own_capture(c, at - c.body.first, closure) == Some(capture) {
+            return Some(NodeId(index: at))
+        }
+    }
+    None
+}
+
+fn proved_callback(c: Context, place: (Int, Int)) -> Bool {
+    let (frame, slot) = place
+    if frame >= 0 {
+        return false
+    }
+    match c.body.owner {
+        OfFunction(id) =>
+            c.world.fns[id].signature.params.get(slot).map(fn(param) { param.transfer })
+                == Some(true)
+        _ => false
+    }
 }
 
 fn closures(s: Syntax, body: Body, task: Bool) -> List<Int> {
@@ -273,6 +429,9 @@ fn inspect(
         let capture = own_capture(c, row, closure) ?? continue
         let binding = storage.captured(c.body, c.frames, closure, capture)
         let ty = c.body.types[row] ?? (slot_type(c, binding) ?? continue)
+        if proved_callback(c, binding) {
+            continue
+        }
         let why = if reaches(c, ty, functions: false) {
             if delegated.contains(name.index) {
                 continue

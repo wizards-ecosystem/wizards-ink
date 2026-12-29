@@ -132,6 +132,7 @@ struct Walk<'budget> {
     spawned: Option<(ExprId, u32)>,
     /// The body whose plans the walk records: a function's, a test's or a default's body, or a closure.
     owner: ExprId,
+    function: Option<FnId>,
     /// The walked function's own type parameter bounds.
     bounds: &'budget [TraitSet],
 }
@@ -190,6 +191,7 @@ impl<'budget> Walk<'budget> {
             observed: None,
             spawned: None,
             owner,
+            function: None,
             bounds: &[],
         })
     }

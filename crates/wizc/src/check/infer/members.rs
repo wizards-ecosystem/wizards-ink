@@ -489,7 +489,7 @@ impl Checker<'_> {
         materialize::error_type(self.budget)
     }
 
-    /// A function type has no place for an `inout` write-back, a `read` parameter's ownership or a bound's conformances.
+    /// A function type has no place for parameter passing contracts or a bound's conformances.
     fn reject_fn_value(
         &mut self,
         resolution: NameRes,
@@ -499,21 +499,23 @@ impl Checker<'_> {
     ) -> CheckResult<()> {
         let dot = if module.is_some() { "." } else { "" };
         let module = module.unwrap_or("");
-        let (inout, read, bounded) = match resolution {
+        let (inout, read, transfer, bounded) = match resolution {
             NameRes::Fn(id) => {
                 let info = self.world.fn_info(id);
                 let mut inout = false;
                 let mut read = false;
+                let mut transfer = false;
                 for param in &info.params {
                     self.budget.work(1)?;
                     inout |= param.inout;
                     read |= param.read;
+                    transfer |= param.transfer;
                 }
-                (inout, read, !info.witnesses.is_empty())
+                (inout, read, transfer, !info.witnesses.is_empty())
             }
             NameRes::Builtin(id) => {
                 let written = &self.world.builtin(id).written;
-                (written.first_inout, written.first_read, false)
+                (written.first_inout, written.first_read, false, false)
             }
             _ => return Ok(()),
         };
@@ -538,6 +540,17 @@ impl Checker<'_> {
                     format_args!(
                         "`{module}{dot}{name}` has a read parameter, so it can only be called \
                          directly, not passed as a value: pass a closure that calls it"
+                    ),
+                )?,
+            )?;
+        } else if transfer {
+            self.error(
+                "transfer-fn-value",
+                span,
+                format_text(
+                    self.budget,
+                    format_args!(
+                        "`{module}{dot}{name}` has a `transfer fn` parameter, so it can only be called directly: a function value would lose its transfer contract"
                     ),
                 )?,
             )?;

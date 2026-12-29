@@ -398,12 +398,17 @@ impl Lowerer<'_, '_, '_> {
         let ty = children.next().expect("the parameter type").ty();
         let default = children.next().map(Built::expr);
         let inout = self.has(node, T::Inout)?;
-        let read = self.has(node, T::Ident)?;
+        let mode = self
+            .token_of(node, T::Ident)?
+            .map(|token| token.span.text(self.source));
+        let read = mode == Some("read");
+        let transfer = mode == Some("transfer");
         self.meter.nodes(1)?;
         Ok(Param {
             pat: pattern,
             inout,
             read,
+            transfer,
             ty,
             default,
         })

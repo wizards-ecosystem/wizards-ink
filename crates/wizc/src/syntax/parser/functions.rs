@@ -165,7 +165,7 @@ impl<M: Budget> Parser<'_, '_, M> {
     }
 
     pub(super) fn passing(&mut self) -> Result<(), CompilerError> {
-        if !self.eat(T::Inout)? && self.at_read_mode()? {
+        if !self.eat(T::Inout)? && (self.at_read_mode()? || self.at_transfer_mode()?) {
             self.advance()?;
         }
         Ok(())
@@ -175,6 +175,11 @@ impl<M: Budget> Parser<'_, '_, M> {
         Ok(self.at(T::Ident)?
             && self.spelled(self.current_text()?, "read")?
             && matches!(self.nth(1)?, T::Ident | T::Fn | T::LParen))
+    }
+
+    fn at_transfer_mode(&self) -> Result<bool, CompilerError> {
+        Ok(self.at(T::Ident)?
+            && self.spelled(self.current_text()?, "transfer")?)
     }
 
     fn generic_params(&mut self) -> Result<(), CompilerError> {

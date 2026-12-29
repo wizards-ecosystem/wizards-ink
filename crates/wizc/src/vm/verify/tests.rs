@@ -987,7 +987,13 @@ fn borrow_across_a_requirement(program: &mut Program) {
     let read = Op::Assign(same, Operand::local(borrowed, Mode::Copy));
     insert(program, ("total", at + 1), read, after, None);
     let cell = Operand::local(cell, Mode::Borrow);
-    insert(program, ("total", at), Op::Load(borrowed, cell), before, None);
+    insert(
+        program,
+        ("total", at),
+        Op::Load(borrowed, cell),
+        before,
+        None,
+    );
 }
 
 /// The function an image's code calls by `name`.

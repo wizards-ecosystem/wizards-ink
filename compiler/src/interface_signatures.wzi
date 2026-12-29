@@ -189,7 +189,8 @@ fn param_text(
         world.Passing.Read => "read "
         world.Passing.ByValue => ""
     }
-    "{pattern}: {mode}{found.display(names, param.ty)}"
+    let transfer = if param.transfer { "transfer " } else { "" }
+    "{pattern}: {mode}{transfer}{found.display(names, param.ty)}"
 }
 
 fn returned(found: World, names: List<String>, signature: Signature) -> String {

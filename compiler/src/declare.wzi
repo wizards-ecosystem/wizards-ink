@@ -773,6 +773,7 @@ fn lower_generated(
                         Param(
                             label: Some(param.label),
                             passing: param.passing,
+                            transfer: false,
                             ty,
                             default: false,
                             start: built.start,
@@ -1264,7 +1265,38 @@ fn lower_param(
         }
     }
     defaults.push(if requirement { None } else { default })
-    Param(label, passing, ty, default: default.is_some() && !requirement, start, end)
+    let transfer = view.transfers(s, param)
+    if transfer
+        && (
+            passing != ByValue
+                || written.map(fn(node) { view.kind(s, node) }) != Some(FnType)
+        ) {
+        complain(
+            &d,
+            "transfer-needs-fn",
+            start,
+            end,
+            "`transfer` applies only to a by-value function parameter",
+        )
+    }
+    if transfer && default.is_some() {
+        complain(
+            &d,
+            "transfer-default",
+            start,
+            end,
+            "a `transfer fn` parameter needs an argument so its captures can be checked",
+        )
+    }
+    Param(
+        label,
+        passing,
+        transfer,
+        ty,
+        default: default.is_some() && !requirement,
+        start,
+        end,
+    )
 }
 
 /// A bare function type at the top of a parameter forwards what its argument does; an `inout`

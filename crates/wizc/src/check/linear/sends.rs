@@ -104,6 +104,8 @@ impl<'budget> Walk<'budget> {
             ast: self.ast,
             tables: self.tables,
             bounds: self.bounds,
+            module: self.module,
+            function: self.function,
         }
     }
 }

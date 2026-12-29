@@ -2,12 +2,14 @@
 // A preview service. `std.http` runs every request under `supervise`, so a handler that
 // panics answers 500 for its connection and nothing else. The session token is minted once,
 // inside a supervised domain, from the one `secrets.Source` this program narrows from its root.
-// A listener is net.listen authority and nothing else, so the manifest says so.
 //
-//   wzi run examples/v0.3/http_service.wzi --allow io --allow secrets --allow net.listen:127.0.0.1:8080
+//   wzi run examples/v0.3/http_service.wzi --allow fs.read:. --allow io --allow secrets --allow net.listen:127.0.0.1:8080 --allow net.connect:127.0.0.1:8080
 //   curl 'http://127.0.0.1:8080/greet?name=Ada'
+//   curl 'http://127.0.0.1:8080/readme'
+//   curl 'http://127.0.0.1:8080/upstream'
 //   curl -H 'x-preview-token: <the token printed at start>' http://127.0.0.1:8080/preview
 
+import std.fs
 import std.http
 import std.json
 import std.net
@@ -53,16 +55,43 @@ fn preview(req: http.Request, session: Session) -> http.Response {
     }
 }
 
-fn route(req: http.Request, session: Session) -> http.Response {
+fn readme(root: Caps) -> http.Response uses fs.read {
+    match fs.read_only(root, ".") {
+        Ok(dir) => match dir.read_text("README.md") {
+            Ok(text) => http.ok(text)
+            Err(_) => http.respond(500, "reading README.md failed")
+        }
+        Err(_) => http.respond(500, "opening the read-only directory failed")
+    }
+}
+
+fn upstream(root: Caps) -> http.Response uses net.connect {
+    match net.host(root, "127.0.0.1") {
+        Ok(host) => match http.endpoint("http", host, 8080, "/") {
+            Ok(endpoint) => match http.get(endpoint, "/health") {
+                Ok(body) => http.ok("upstream: {body}")
+                Err(error) => http.respond(502, "upstream: {http.message(error)}")
+            }
+            Err(error) => http.respond(500, http.message(error))
+        }
+        Err(_) => http.respond(500, "the upstream host is unavailable")
+    }
+}
+
+fn route(req: http.Request, session: Session, root: Caps) -> http.Response
+    uses fs.read, net.connect
+{
     match req.path() {
         "/greet" => greet(req)
         "/health" => health(req)
+        "/readme" => readme(root)
+        "/upstream" => upstream(root)
         "/preview" => preview(req, session)
         _ => http.not_found()
     }
 }
 
-fn main(caps: Caps) uses io, net.listen, secrets {
+fn main(caps: Caps) uses fs.read, io, net, secrets {
     let source = secrets.source(caps)
     let session = match supervise {
         open_session(delegate(source), "preview")
@@ -74,5 +103,5 @@ fn main(caps: Caps) uses io, net.listen, secrets {
     let listener = net.listen(host, 8080).unwrap()
     print("listening on :{net.local_port(listener)}")
     print("preview token {secrets.expose(session.token).unwrap()}")
-    http.serve(listener, fn(req) { route(req, session) })
+    http.serve(caps, listener, fn(req, root) { route(req, session, root) })
 }

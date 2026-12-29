@@ -818,13 +818,7 @@ fn params(params: &[ParamSig], names: &dyn TypeNames) -> String {
     let parts: Vec<String> = params
         .iter()
         .map(|param| {
-            let mode = if param.inout {
-                "inout "
-            } else if param.read {
-                "read "
-            } else {
-                ""
-            };
+            let mode = param.mode_prefix();
             let label = param.label.as_deref().unwrap_or("_");
             let default = if param.default.is_some() {
                 " = default"

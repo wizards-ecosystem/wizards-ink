@@ -6,7 +6,7 @@ use crate::ast;
 use crate::check::effects::EffectId;
 use crate::check::traits::TraitSet;
 use crate::check::types::{ConformanceId, Row, Ty, TypeNames, display};
-use crate::check::world::{BoundWitness, Head, World};
+use crate::check::world::{BoundWitness, EnumInfo, Head, StructInfo, World};
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::{CompilerError, CompilerRequest};
 use crate::diagnostics::Severity;
@@ -49,6 +49,7 @@ pub(super) struct Param {
     label: Option<String>,
     inout: bool,
     read: bool,
+    transfer: bool,
     ty: Shape,
 }
 
@@ -168,6 +169,9 @@ impl Body {
                 }
                 if param.read {
                     out.push_str("read ");
+                }
+                if param.transfer {
+                    out.push_str("transfer ");
                 }
                 param.ty.encode(&[], out);
             }
@@ -503,6 +507,7 @@ impl Reader<'_> {
                 label: param.label.clone(),
                 inout: param.inout,
                 read: param.read,
+                transfer: param.transfer,
                 ty: self.shape(&param.ty),
             })
             .collect()
@@ -580,6 +585,79 @@ impl Reader<'_> {
         })
     }
 
+    fn fields(&self, data: &ModuleData, info: &StructInfo) -> Result<Body, InterfaceError> {
+        let Some(ast::Item::Struct(source)) = info
+            .item
+            .and_then(|item| data.ast().items.get(item as usize))
+        else {
+            return Err(CompilerError::Invalidated.into());
+        };
+        if info.fields.len() != source.fields.len()
+            || info
+                .fields
+                .iter()
+                .zip(&source.fields)
+                .any(|((name, _), field)| name != &field.name.text)
+        {
+            return Err(CompilerError::Invalidated.into());
+        }
+        let fields = info
+            .fields
+            .iter()
+            .zip(&source.fields)
+            .map(|((name, ty), written)| {
+                (
+                    name.clone(),
+                    written
+                        .external
+                        .as_ref()
+                        .map_or_else(|| name.clone(), |external| external.text.clone()),
+                    self.shape(ty),
+                )
+            })
+            .collect();
+        Ok(Body::Fields(fields))
+    }
+
+    fn variants(&self, data: &ModuleData, info: &EnumInfo) -> Result<Body, InterfaceError> {
+        let Some(ast::Item::Enum(source)) = info
+            .item
+            .and_then(|item| data.ast().items.get(item as usize))
+        else {
+            return Err(CompilerError::Invalidated.into());
+        };
+        if info.variants.len() != source.variants.len()
+            || info
+                .variants
+                .iter()
+                .zip(&source.variants)
+                .any(|((name, _), variant)| name != &variant.name.text)
+            || source.variants.iter().enumerate().any(|(index, variant)| {
+                variant.labels.len() != variant.externals.len()
+                    || variant.labels.len() != info.variant_labels(index as u32).len()
+            })
+        {
+            return Err(CompilerError::Invalidated.into());
+        }
+        let variants = info
+            .variants
+            .iter()
+            .enumerate()
+            .map(|(index, (name, payload))| Variant {
+                name: name.clone(),
+                labels: info.variant_labels(index as u32).to_vec(),
+                external_labels: source.variants[index]
+                    .labels
+                    .iter()
+                    .zip(&source.variants[index].externals)
+                    .map(|(label, external)| external.as_ref().unwrap_or(label).text.clone())
+                    .collect(),
+                payload: payload.iter().map(|ty| self.shape(ty)).collect(),
+            })
+            .collect();
+        Ok(Body::Variants(variants))
+    }
+
     fn shaped(&self, data: &ModuleData, origin: Origin) -> Result<Shaped, InterfaceError> {
         let world = self.world;
         let plain = |public, body, bounds| Shaped {
@@ -599,37 +677,7 @@ impl Reader<'_> {
                         ..plain(info.public, Body::Hidden, bounds)
                     }
                 } else {
-                    let Some(ast::Item::Struct(source)) = info
-                        .item
-                        .and_then(|item| data.ast().items.get(item as usize))
-                    else {
-                        return Err(CompilerError::Invalidated.into());
-                    };
-                    if info.fields.len() != source.fields.len()
-                        || info
-                            .fields
-                            .iter()
-                            .zip(&source.fields)
-                            .any(|((name, _), field)| name != &field.name.text)
-                    {
-                        return Err(CompilerError::Invalidated.into());
-                    }
-                    let fields = info
-                        .fields
-                        .iter()
-                        .zip(&source.fields)
-                        .map(|((name, ty), written)| {
-                            (
-                                name.clone(),
-                                written
-                                    .external
-                                    .as_ref()
-                                    .map_or_else(|| name.clone(), |external| external.text.clone()),
-                                self.shape(ty),
-                            )
-                        })
-                        .collect();
-                    plain(info.public, Body::Fields(fields), bounds)
+                    plain(info.public, self.fields(data, info)?, bounds)
                 }
             }
             Origin::Enum(id) => {
@@ -641,44 +689,7 @@ impl Reader<'_> {
                         ..plain(info.public, Body::Hidden, bounds)
                     }
                 } else {
-                    let Some(ast::Item::Enum(source)) = info
-                        .item
-                        .and_then(|item| data.ast().items.get(item as usize))
-                    else {
-                        return Err(CompilerError::Invalidated.into());
-                    };
-                    if info.variants.len() != source.variants.len()
-                        || info
-                            .variants
-                            .iter()
-                            .zip(&source.variants)
-                            .any(|((name, _), variant)| name != &variant.name.text)
-                        || source.variants.iter().enumerate().any(|(index, variant)| {
-                            variant.labels.len() != variant.externals.len()
-                                || variant.labels.len() != info.variant_labels(index as u32).len()
-                        })
-                    {
-                        return Err(CompilerError::Invalidated.into());
-                    }
-                    let variants = info
-                        .variants
-                        .iter()
-                        .enumerate()
-                        .map(|(index, (name, payload))| Variant {
-                            name: name.clone(),
-                            labels: info.variant_labels(index as u32).to_vec(),
-                            external_labels: source.variants[index]
-                                .labels
-                                .iter()
-                                .zip(&source.variants[index].externals)
-                                .map(|(label, external)| {
-                                    external.as_ref().unwrap_or(label).text.clone()
-                                })
-                                .collect(),
-                            payload: payload.iter().map(|ty| self.shape(ty)).collect(),
-                        })
-                        .collect();
-                    plain(info.public, Body::Variants(variants), bounds)
+                    plain(info.public, self.variants(data, info)?, bounds)
                 }
             }
             Origin::Interface(id) => {

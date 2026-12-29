@@ -4258,14 +4258,21 @@ fn function_value(c: inout Checker, target: Target) -> TypeId {
 fn declared_value(c: inout Checker, node: NodeId, id: Int, written: String) -> TypeId {
     let found = c.world.fns[id]
     let passings = found.signature.params.map(fn(param) { param.passing })
-    refuse_value(&c, node, written, passings, found.generics.witnesses.len() > 0)
+    refuse_value(
+        &c,
+        node,
+        written,
+        passings,
+        found.generics.witnesses.len() > 0,
+        found.signature.params.any(fn(param) { param.transfer }),
+    )
     put(&c.resolutions, &c.writes, node.index, typed.Resolution.FunctionRef(id))
     function_value(&c, Declared(id))
 }
 
 fn builtin_value(c: inout Checker, node: NodeId, id: Int, written: String) -> TypeId {
     let passings = c.world.builtins[id].signature.params.map(fn(param) { param.passing })
-    refuse_value(&c, node, written, passings, false)
+    refuse_value(&c, node, written, passings, false, false)
     check_builtin_use(&c, node, id)
     put(&c.resolutions, &c.writes, node.index, typed.Resolution.BuiltinRef(id))
     function_value(&c, Provided(id))
@@ -4279,6 +4286,7 @@ fn refuse_value(
     written: String,
     passings: List<Passing>,
     bounded: Bool,
+    transfer: Bool,
 ) {
     if passings.contains(Passing.Inout) {
         error_at(
@@ -4300,6 +4308,13 @@ fn refuse_value(
             "bounded-fn-value",
             node,
             "`{written}` has an interface bound, so it can only be called directly, not passed as a value: pass a closure that calls it",
+        )
+    } else if transfer {
+        error_at(
+            &c,
+            "transfer-fn-value",
+            node,
+            "`{written}` has a `transfer fn` parameter, so it can only be called directly: an ordinary function type cannot preserve that argument contract",
         )
     }
 }
