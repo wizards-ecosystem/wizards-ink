@@ -133,31 +133,28 @@ fn valid_host(name: &str) -> bool {
 }
 
 fn bound(target: &str) -> Option<(String, Option<u16>, bool)> {
-    let (target, private) = match target.strip_prefix("private@") {
-        Some(target) => (target, true),
-        None => (target, false),
-    };
-    if target == "*" {
-        return Some((target.to_string(), None, false));
-    }
     if let Some(inner) = target.strip_prefix('[') {
         let (host, rest) = inner.split_once(']')?;
-        host.parse::<Ipv6Addr>().ok()?;
+        let address = host.parse::<IpAddr>().ok()?;
         let port = if rest.is_empty() {
             None
         } else {
             Some(rest.strip_prefix(':')?.parse().ok()?)
         };
-        return Some((host_name(host), port, private));
+        return Some((address.to_string(), port, false));
     }
-    if target.parse::<IpAddr>().is_ok() {
-        return Some((host_name(target), None, private));
+    if let Ok(address) = target.parse::<IpAddr>() {
+        return Some((address.to_string(), None, false));
     }
     let (host, port) = match target.split_once(':') {
         Some((host, port)) => (host, Some(port.parse().ok()?)),
         None => (target, None),
     };
-    valid_host(host).then(|| (host_name(host), port, private))
+    if let Some(name) = host.strip_prefix("private@") {
+        return (valid_host(name) && name.parse::<IpAddr>().is_err())
+            .then(|| (host_name(name), port, true));
+    }
+    valid_host(host).then(|| (host_name(host), port, false))
 }
 
 fn granted(program: &Program, effect: &str, name: &str, listening: bool) -> Option<Rc<[u16]>> {
@@ -173,13 +170,15 @@ fn granted(program: &Program, effect: &str, name: &str, listening: bool) -> Opti
         .iter()
         .filter(|(right, _)| right == effect)
         .collect();
-    if scoped.is_empty() {
+    if scoped.is_empty() || (!listening && scoped.iter().any(|(_, target)| target == "*")) {
         return Some(Rc::default());
     }
     let matching: Vec<_> = scoped
         .iter()
         .filter_map(|(_, target)| bound(target))
-        .filter(|(host, port, _)| (host == name || host == "*") && (!listening || port.is_some()))
+        .filter(|(host, port, private)| {
+            host == name && (!listening || (!private && port.is_some()))
+        })
         .map(|(_, port, _)| port)
         .collect();
     if matching.is_empty() {
