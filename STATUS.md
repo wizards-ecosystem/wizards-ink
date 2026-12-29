@@ -92,6 +92,11 @@ How to run Wizzy well, and what to know when a program does one of these things.
 
 ### Tasks, memory and supervision
 
+- **Graph domains are part of level `2026`.** The migration promise covers them at the
+  Foundation Baseline. The `arena full` panic omits the place name. The VM counts
+  `domain_slots_reclaimed` when the last owner releases the slot table, before the deferred
+  drain visits each slot. Neither the counter nor the diagnostic meets the full
+  [ADR-0206](docs/decisions/0206-a-graph-domain-is-a-tagged-value-whose-handles-are-checked-positions.md) contract yet.
 - **Which host calls park and which hold the thread.** A [host
   wait](docs/design/concurrency.md#host-waits), such as a timer or a socket read, parks only its own
   task. A file operation, a write to standard
