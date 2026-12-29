@@ -2047,8 +2047,6 @@ fn test_body(c: inout Checker, node: NodeId, id: Int) {
         } else {
             c.world.types.failed()
         }
-        record(&c, node, false, unit)
-        record(&c, node, false, caps)
         let given = c.catalog.builtins[(c.world.prelude, "%test_root")]?.get(0)
         if let (true, Some(root)) = (accepted, given) {
             let pending = Pending(
@@ -2062,6 +2060,8 @@ fn test_body(c: inout Checker, node: NodeId, id: Int) {
         }
         for param in view.children_of(c.s, list, Param) {
             if let Some(pattern) = view.children(c.s, param).get(0) {
+                let at = view.start(c.s, pattern)
+                record_at(&c, at, at, false, caps)
                 let slot = new_slot(&c, caps)
                 bind_param(&c, pattern, caps, slot)
             }
@@ -2167,9 +2167,11 @@ fn infer_expr(
     if !c.world.types.meter.charge(8, 256) {
         return c.world.types.failed()
     }
-    // An expression has no one-element tuple either: a refused `(e,)` is `e`.
     if view.kind(c.s, node) == ParenExpr
-        || (view.kind(c.s, node) == TupleExpr && !view.generated(c.s, node) && view.children(c.s, node).len() == 1) {
+        || (
+            view.kind(c.s, node) == TupleExpr && !view.generated(c.s, node)
+                && view.children(c.s, node).len() == 1
+        ) {
         return match view.children(c.s, node).get(0) {
             Some(inner) => infer_expr(&c, inner, expected, what)
             None => c.world.types.failed()
