@@ -553,7 +553,6 @@ fn benchmark_pins(
         let program = image::decode(&bytes).expect("the benchmark image verifies");
         let executable = link_program(toolchain, &super::derived(&built, &program), &program)
             .unwrap_or_else(|error| panic!("cannot build {label}: {error:?}"));
-        eprintln!("comparing standalone {label} with the VM");
         let ran = compare_executable(case, toolchain, &built, &executable, StandaloneWorld::Plain)
             .unwrap_or_else(|error| panic!("{label}: {error:?}"));
         assert_eq!(ran.stdout, expected.stdout, "{label}: executable stdout");

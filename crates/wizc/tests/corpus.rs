@@ -2029,8 +2029,21 @@ fn compare_executable(
     executable: &[u8],
     world: StandaloneWorld<'_>,
 ) -> Result<Reported, ExecutableError> {
+    let started = std::time::Instant::now();
+    eprintln!("running standalone {}", case.label);
     let (program, ran) = run_alone(executable, toolchain.target(), case, world)?;
+    eprintln!(
+        "ran standalone {} in {:.2}s; comparing with the stage 0 erased VM",
+        case.label,
+        started.elapsed().as_secs_f64()
+    );
+    let started = std::time::Instant::now();
     let vm = reported_by_wzi_run(built, case, program);
+    eprintln!(
+        "ran stage 0 erased VM {} in {:.2}s",
+        case.label,
+        started.elapsed().as_secs_f64()
+    );
     if ran != vm {
         return Err(ExecutableError::Failed(format!(
             "the executable diverged from the VM\n  vm:         {vm:?}\n  executable: {ran:?}"
