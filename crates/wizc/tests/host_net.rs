@@ -525,7 +525,7 @@ fn the_http_service_example_serves_greet_and_health_and_answers_bad_requests() {
         "io",
         "secrets",
         "fs.read:.",
-        "net.listen:127.0.0.1",
+        "net.listen:127.0.0.1:0",
         "net.connect:127.0.0.1",
     ]
     .map(str::to_string);
