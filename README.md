@@ -5,15 +5,14 @@
   </picture>
 </h1>
 
-Wizzy is an experimental programming language built on one thesis:
+Wizzy is a programming language for backend and userland software, built on one thesis:
 
 > **Value semantics with no ownership syntax, compiler-optimized reuse, effects that follow what
 > code captures, capabilities as values, structured concurrency and a queryable compiler, designed
 > as one system, give a language that is safe by construction, simple to read and fast enough for
 > long-lived software.**
 
-[The vision](docs/vision.md) explains why those parts belong together, what would prove the
-thesis wrong and where Wizzy expects to lose.
+[The vision](docs/vision.md) explains why those parts belong together.
 
 ## A program
 
@@ -78,22 +77,22 @@ another directory, `try` returns `NotFound("examples/site")` and the audit still
   [host_files.rs](crates/wizc/tests/host_files.rs) and
   [supervise.rs](crates/wizc/tests/supervise.rs).
 - **Authority is inferred and narrowed.** A launch that grants less than the inferred effects is
-  refused before `main`, and capability values narrow the root `Caps`; `tested` on one Linux host
-  ([M2](docs/declarations/m2.md)). The ambient operations remain, so a program that takes no
-  `Caps` is still ambient, and this is not an operating-system sandbox.
+  refused before `main`, and capability values narrow the root `Caps`, so a package holds only what
+  it is handed. The compiler and the runtime enforce this inside the process; `tested` on Linux
+  ([M2](docs/declarations/m2.md)).
+- **Two engines, one meaning.** `wzi run` executes on a bytecode VM and `wzi build` links a
+  standalone executable on x86-64 Linux; `tested` by the [corpus](crates/wizc/tests/corpus.rs), which
+  compares the VM with native code on each program.
+- **The compiler answers questions.** One query engine serves the command line, the editor and other
+  tools: put `???` in a program and ask which type, effects and names fit there.
 
-## Status
-
-Wizzy is experimental and not for production use. [STATUS.md](STATUS.md) states
-what works today, where it stops and the evidence for each; [ROADMAP.md](ROADMAP.md#program-map)
-says what comes next.
+[STATUS.md](STATUS.md) lists every capability with its evidence, and
+[ROADMAP.md](ROADMAP.md#program-map) says what comes next.
 
 ## Install and run
 
-Published toolchains, for x86-64 Linux only, are on
-[GitHub Releases](https://github.com/wizards-ecosystem/wizards-ink/releases). Where that page lists
-none, or on another system, build from the checkout. You need Git, [rustup](https://rustup.rs/)
-and a system linker ([installation](site/src/content/docs/learn/installation.md)):
+Build the toolchain from source. You need Git, [rustup](https://rustup.rs/) and a system linker
+([installation](site/src/content/docs/learn/installation.md)):
 
 ```sh
 git clone https://github.com/wizards-ecosystem/wizards-ink

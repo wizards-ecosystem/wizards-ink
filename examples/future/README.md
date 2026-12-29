@@ -1,6 +1,6 @@
 # Design sketches
 
-Programs for language Wizzy does not have yet. They are the design read back as code:
+Programs written against accepted designs before they are built. They are the design read back as code:
 if a decided feature reads badly here, the decision is wrong, not the example
 ([CONTRIBUTING](../../CONTRIBUTING.md), "design from programs inward").
 

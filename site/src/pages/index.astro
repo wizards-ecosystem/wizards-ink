@@ -11,7 +11,6 @@ import {
 } from "../../scripts/site-metadata.mjs";
 
 const publicDocs = sitePublicDocs();
-const released = sitePublic() && !publicDocs;
 
 const concurrencyProgram = exampleSources.concurrency
   .split(/\r?\n\r?\ntest "/, 1)[0]
@@ -40,7 +39,7 @@ const structuredData = {
     : "The Wizard's Ink",
   description: publicDocs
     ? "The Wizzy programming language. Read the language guide, specification, and toolchain documentation."
-    : "An experimental language whose compiler checks value semantics, structured concurrency, and program authority.",
+    : "A programming language whose compiler checks value semantics, structured concurrency, and program authority.",
   ...(canonical ? { url: canonical } : {}),
   codeRepository: "https://github.com/wizards-ecosystem/wizards-ink",
   runtimePlatform: "Wizzy bytecode VM",
@@ -55,33 +54,26 @@ const structuredData = {
   title={
     publicDocs
       ? "Wizzy Programming Language | Docs and Examples"
-      : "Wizzy | An experimental language whose compiler checks values, tasks, and authority"
+      : "Wizzy | A programming language whose compiler checks values, tasks, and authority"
   }
-  description="Wizzy is an experimental language for backend and userland software. Values copy instead of aliasing, tasks stay inside their scope, and the compiler reports what a program may do."
+  description="Wizzy is a programming language for backend and userland software. Values copy instead of aliasing, tasks stay inside their scope, and the compiler reports what a program may do."
   structuredData={structuredData}
 >
   <section class="hero" aria-labelledby="hero-title">
     <div class="shell hero-grid">
       <div class="hero-copy">
         <p class="eyebrow">
-          Wizzy{" "}
-          <span>
-            {publicDocs
-              ? "Experimental, not for production use"
-              : released
-                ? "Experimental preview"
-                : "Source preview"}
-          </span>
+          Wizzy <span>Programming language</span>
         </p>
         <h1 id="hero-title">
           Simple source. <em>Sophisticated compiler.</em>
         </h1>
         <p class="hero-lede">
-          Wizzy is an experimental language for durable backend and userland
+          Wizzy is a programming language for durable backend and userland
           software, built on{" "}
-          <a href={sitePath("design/vision/#the-thesis")}>one thesis</a>. It
-          moves mechanically checkable reasoning into the compiler while keeping
-          the source model small.
+          <a href={sitePath("design/vision/#the-thesis")}>one thesis</a>. The
+          compiler infers types, effects, and authority, checks ownership and
+          task lifetimes, and keeps the source small.
         </p>
         <div class="actions">
           <a
@@ -156,8 +148,8 @@ const structuredData = {
         <article>
           <h3>Tasks and cleanup stay scoped</h3>
           <p>
-            Leaving a <code>scope</code> joins or cancels its tasks on the
-            current VM. Resources still open at the end of a block close there.
+            Leaving a <code>scope</code> joins or cancels its tasks. Resources
+            still open at the end of a block close there.
           </p>
           <a href={sitePath("guides/structured-concurrency/")}>
             How tasks finish
@@ -169,8 +161,8 @@ const structuredData = {
           </h3>
           <p>
             If a program needs to read a file and you grant only console output,{" "}
-            <code>wzi run</code> refuses to start it. This checks launch grants;
-            it is not an operating-system sandbox.
+            <code>wzi run</code> refuses to start it and names the grant it
+            needs.
           </p>
           <a href={sitePath("reference/authority/")}>See a refused launch</a>
         </article>
@@ -219,15 +211,13 @@ const structuredData = {
   <section class="section" aria-labelledby="status-title">
     <div class="shell detail-grid project-links">
       <div>
-        <h2 id="status-title">
-          {publicDocs ? "Project status" : "Status and evidence"}
-        </h2>
+        <h2 id="status-title">Inside the toolchain</h2>
         <p>
-          Experimental and not for production use. See what works today and
-          where it stops.
+          One <code>wzi</code> binary holds the compiler, bytecode VM, test
+          runner, formatter, package tools, and language server.
         </p>
         <div class="actions detail-links">
-          <a href={sitePath("project/status/")}>Read the current status</a>
+          <a href={sitePath("project/status/")}>See what is implemented</a>
           {!publicDocs && (
             <a href={sitePath("project/roadmap/")}>See the roadmap</a>
           )}
@@ -235,13 +225,10 @@ const structuredData = {
       </div>
       {sitePublic() ? (
         <div>
-          <h2 id="invitation-title">Downloads</h2>
-          <p>
-            {releaseStatus()} See the release targets and what each archive has
-            been checked on.
-          </p>
+          <h2 id="invitation-title">Get Wizzy</h2>
+          <p>{releaseStatus()}</p>
           <div class="actions detail-links">
-            <a href={sitePath("downloads/")}>Find the toolchain</a>
+            <a href={sitePath("downloads/")}>Install the toolchain</a>
             <a href={sitePath("guides/agents/")}>Use Wizzy with AI</a>
             <a href={sitePath("skills/wizzy-language.zip")}>Agent skill ZIP</a>
           </div>

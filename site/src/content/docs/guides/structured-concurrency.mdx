@@ -12,11 +12,10 @@ leaves out.
 ## Failure and cancellation
 
 Leaving a `scope`, by falling off its end, returning or failing, first waits for every
-task it started. The first task to panic cancels its siblings; the scope waits for them to
-finish cleaning up, then the panic propagates out of the `scope` expression. With nested
-scopes, or when the owner is itself cancelled or closing something, a failure can today be
-reported in a different order or lost
-([project status](../../project/status/#known-defects-and-limitations)). Cancellation
+task it started. In a single scope, the first task to panic cancels its siblings; the scope
+waits for them to finish cleaning up, then the panic propagates out of the `scope`
+expression. When several scopes are open, or the owner is cancelled or closing something, a
+failure one of them stored can be dropped or reported in another order. Cancellation
 is delivered at every suspension point and every scheduling check, so a task in a tight
 loop is still cancelled. A scope is left with a task still alive only when nothing in the
 program can run: the task passes to the scope above, or, in the root's own scopes, stays
@@ -48,8 +47,8 @@ The rules are in [chapter 7](../../reference/spec/07-errors/#supervised-domains)
 Tasks run on the bytecode VM, the default for `wzi run` and `wzi test`, one at a time on
 one host thread with a first-in, first-out ready queue. Under controlled inputs a run
 repeats, but time, randomness, the network and other host effects can still change a
-program's output. The policy is not a language guarantee: a later scheduler may run tasks
-in parallel ([chapter 11](../../reference/spec/11-concurrency/#preemption)).
+program's output. The language leaves the order to the scheduler, so write tasks that are
+correct in any order ([chapter 11](../../reference/spec/11-concurrency/#preemption)).
 
 ## See where tasks waited
 

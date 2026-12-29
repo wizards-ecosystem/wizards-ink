@@ -7,8 +7,8 @@ trait.
 Hosts select instruction, frame, live-register, and cumulative-output limits through
 `ExecutionLimits`. The
 [portable-bytecode contract](https://github.com/wizards-ecosystem/wizards-ink/blob/main/docs/design/portable-bytecode.md)
-owns the format, supported subset, validation rules, and default limits. This is a
-detached scalar runtime, not an implementation of the whole language.
+owns the format, supported subset, validation rules, and default limits. `wizrt` runs
+that scalar subset.
 
 The frame allowance counts the entry and simultaneous guest calls, with a default of
 65,536. Refusal returns `ExecutionError::ResourceLimit` with the `guest-call-depth`
@@ -18,7 +18,7 @@ resource limits retain their distinct traps. This host outcome does not change t
 bytecode format.
 
 See [STATUS.md](https://github.com/wizards-ecosystem/wizards-ink/blob/main/STATUS.md) for
-implementation and release limits.
+what Wizzy does today and its evidence.
 
 Licensed under [MIT](LICENSE-MIT) OR [Apache-2.0](LICENSE-APACHE), at your option.
 [NOTICE](NOTICE) carries distribution attribution; the

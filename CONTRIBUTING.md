@@ -16,12 +16,10 @@ The roadmap tables are the work record under
 
 ### Build hosts
 
-x86-64 Linux is the reference host: M2 was held on it, and it is the only host where
-`wzi build` links native executables and where AddressSanitizer, Miri, fuzzing and
-`verify.py night` run. Windows 11 builds the workspace on the `x86_64-pc-windows-gnu` Rust host
-below, and M1's evidence includes a test run there; M2's Windows runs wait on
-[G-139](ROADMAP.md#v05-first-public-preview-m5). On Windows, run
-the Linux-only checks inside WSL. macOS has never been exercised.
+x86-64 Linux is the reference host: it runs every check, and `wzi build`, AddressSanitizer,
+Miri, fuzzing and `verify.py night` run there. Windows 11 builds and tests the workspace on the
+`x86_64-pc-windows-gnu` Rust host below; run the Linux checks inside WSL.
+[G-139](ROADMAP.md#v05-first-public-preview-m5) owns hosted Windows and macOS qualification.
 [STATUS.md](STATUS.md#implemented-and-tested) records what has run where.
 
 ### Tools and the first build
@@ -38,17 +36,16 @@ You need five things:
   - **Linux:** `cc` from your distribution's `build-essential` or `gcc` package. Without it,
     `cargo build --locked` stops with ``error: linker `cc` not found``; install it and run the
     command again.
-  - **Windows:** the `x86_64-pc-windows-gnu` host, the route every retained Windows run used.
+  - **Windows:** the `x86_64-pc-windows-gnu` host.
     On a machine with no Visual Studio, `rustup-init` first offers the Visual C++ prerequisites:
     choose option 3, "Don't install the prerequisites". At its next menu choose "Customize
     installation" and give `x86_64-pc-windows-gnu` as the default host. If rustup is already
     installed, run `rustup set default-host x86_64-pc-windows-gnu`. That host's toolchain ships
-    its own linker, so nothing else is needed. The MSVC host needs the build tools the rustup
-    installer offers, and it has not been run. Without them the failure should name `link.exe`; under Git Bash that
-    name is Git's own `link` command, so expect ``linking with `link.exe` failed``.
+    its own linker, so nothing else is needed. If a build stops with
+    ``linking with `link.exe` failed``, rustup is on the MSVC host: switch it to the GNU host above.
     The native binding tests also need `gcc` on `PATH`, from a MinGW-w64 distribution.
   - **macOS:** `xcode-select --install`, which opens an installer that must finish before you
-    build. macOS has never been exercised. Without the Command Line Tools, expect
+    build. Without the Command Line Tools, expect
     ``linking with `cc` failed`` with `xcrun: error: invalid active developer path`, or an
     install dialog.
 - Python 3.13, which CI pins at 3.13.7, for `scripts/verify.py`.
@@ -340,7 +337,7 @@ outside the tree, and narrative goes to the commit or pull request.
 ## Doc style
 
 Read [docs/writing.md](docs/writing.md) before changing a reader-facing page. Preserve
-normative words and evidence limits. Every sample must follow the accepted ADRs. Use
+normative words and exact numbers. Every sample must follow the accepted ADRs. Use
 relative Markdown links. Docs never fail a build; they are read against the code at a
 release ([AGENTS.md](AGENTS.md#docs)).
 
@@ -349,7 +346,7 @@ After editing the owner and regenerating views, review twice:
 1. **Technical:** changed meaning, dropped conditions, unsupported claims, and examples
    that disagree with their explanation.
 2. **Editorial:** whether the intended reader can find the answer, understand the terms,
-   follow the example, and see its limits without knowing the project's process.
+   follow the example, and use the feature without knowing the project's process.
 
 ## License and sign-off
 

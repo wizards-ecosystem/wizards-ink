@@ -17,5 +17,5 @@ sidebar:
 - [Architecture decisions](./decisions/): the accepted records, the language's law.
 - [Formal model](./formal/): the Core calculus and its theorems.
 
-A design page yields to the accepted decisions. What holds today is the
-[status page](../project/status/).
+A design page yields to the accepted decisions. The [status page](../project/status/) lists
+what the toolchain implements.

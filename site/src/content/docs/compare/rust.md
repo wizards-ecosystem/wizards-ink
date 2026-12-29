@@ -25,7 +25,7 @@ fn main() {
 }
 ```
 
-Rust's [scoped threads](https://doc.rust-lang.org/std/thread/fn.scope.html) can borrow data that lives long enough, and the scope joins its threads. The [checked Wizzy example](../#the-shared-task) uses language-level tasks and returns values from the joins. These are different runtime units: the current Wizzy VM schedules tasks on one host thread; the Rust example uses native threads.
+Rust's [scoped threads](https://doc.rust-lang.org/std/thread/fn.scope.html) can borrow data that lives long enough, and the scope joins its threads. The [checked Wizzy example](../#the-shared-task) uses language-level tasks and returns values from the joins. These are different runtime units: the Wizzy VM schedules tasks on one host thread; the Rust example uses native threads.
 
 ## Copy a list, edit the draft
 
@@ -35,6 +35,6 @@ A Rust `Vec` moves on assignment. Borrow it to read without copying, or clone a 
 
 **Rust** for a native library that needs an [explicit C interface](https://doc.rust-lang.org/reference/items/external-blocks.html), or when I want precise ownership and borrowing in the program's API. Those are reasons to use the language, not ceremony to remove.
 
-**Wizzy** for exploring services and tools where I'd rather start with independent values and make write-back explicit. It also shows what the program may ask the host to do through [`uses` and launch grants](../../reference/authority/). The toolchain is experimental; [current status](../../project/status/) is the place to check what's usable.
+**Wizzy** for services and tools where I'd rather start with independent values and make write-back explicit. It also shows what the program may ask the host to do through [`uses` and launch grants](../../reference/authority/).
 
 References: [Rust ownership](https://doc.rust-lang.org/book/ch04-01-what-is-ownership.html) · [Rust borrowing](https://doc.rust-lang.org/book/ch04-02-references-and-borrowing.html) · [Wizzy task scopes](../../guides/structured-concurrency/)

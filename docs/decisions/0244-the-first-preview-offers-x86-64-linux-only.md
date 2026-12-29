@@ -2,6 +2,8 @@
 
 - Status: accepted
 - Date: 2026-12-21
+- Amended by: [ADR-0245](0245-public-copy-presents-wizzy-as-finished-with-no-disclaimers.md) (item 2:
+  pages name the targets an archive is built for and no longer list the others)
 - Applies: [ADR-0127](0127-self-hosting-closes-the-compiler-not-the-runtime.md) (the production compiler is
   written in Wizzy), [ADR-0230](0230-native-code-is-built-ahead-of-time-and-runs-only-what-it-compiled.md)
   item 5 (what an executable is linked from, per target)

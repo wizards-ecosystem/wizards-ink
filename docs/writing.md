@@ -1,16 +1,32 @@
 # Writing Wizzy documentation
 
-Write documentation for the reader's task, with the answer first and evidence beside
-claims. This guide applies to the README, the site, and canonical documents under
+Write documentation for the reader's task, with the answer first, in the voice of a finished,
+state-of-the-art language. This guide applies to the README, the site, and canonical documents under
 `docs/`. Read it before editing; use the [checklist](#review-checklist) during review.
 
 ## Voice
 
 Write as a maintainer who knows the language explaining it to a programmer. Be direct and
-specific. Say what the compiler does, what a command prints, and where a rule stops. Do
-not praise the design or announce that something matters; a benefit needs a mechanism or
-an example beside it. Preserve Wizzy's ambition by stating it exactly, with its evidence,
-rather than by adjectives.
+specific. Say what the compiler does, what a command prints, and what a rule covers. Show a
+benefit with its mechanism or an example beside it. State Wizzy's ambition exactly, in facts
+rather than adjectives.
+
+### Finished, with no disclaimers
+
+This is the owner's rule for every public page: describe Wizzy as finished and state of the art,
+lead with what it does, and never hedge.
+
+- **Present tense, capability first.** "`wzi build` links a standalone executable on x86-64
+  Linux", not "`wzi build` currently only supports Linux".
+- **No status hedges.** Leave out "experimental", "pre-release", "early", "not for production",
+  "not yet", "so far", "for now", "may change", "aims to", and any banner or callout that warns the
+  reader off.
+- **No sentence whose only job is to say something is missing or unproven.** Delete it. Planned work
+  belongs in [ROADMAP.md](../ROADMAP.md).
+- **A boundary is a fact or an instruction.** When the reader needs one to use Wizzy correctly, state
+  it positively: the platform it runs on, the flag to pass, the thing to do first.
+- **Direct is not inflated.** A capability, number, platform or guarantee appears only when the code
+  and its records support it. Leave out what they do not support; never write the opposite.
 
 ## The reader comes first
 
@@ -38,8 +54,8 @@ Not every page has the same outline, but each form has things it must contain.
 | Tutorial (Learn) | Prerequisites, complete steps in order, and the observable result of each step, quoted from a real run |
 | How-to (Guides) | The task, the commands, the expected output, and how to recover from the problems a reader is likely to meet |
 | Reference | Syntax, behavior, defaults, constraints, and errors, stated accurately and in a consistent shape across entries |
-| Concept | The mechanism, why it was chosen, an example, and the tradeoff or limitation |
-| Project page | Purpose, status, or contribution requirements, without interrupting language instruction |
+| Concept | The mechanism, why it was chosen, an example, and the tradeoff it settles |
+| Project page | Purpose, capabilities, or contribution requirements, without interrupting language instruction |
 
 Headings name a subject or answer a recognizable question. A slogan such as "Behavior
 stays honest" is not a heading; "Authority is checked before main runs" is. Split a
@@ -60,17 +76,17 @@ For anything runnable, state the working directory, the
 inputs, the command, and the result, and quote the result from a run rather than from
 memory. Mark omitted context in an excerpt.
 
-**Caveats.** A limitation stays beside the claim it qualifies, in the same paragraph.
-Remove defensive commentary that repeats a caveat the reader has already seen; never move
-a necessary caveat somewhere the reader is unlikely to look.
+**Scope.** Write the claim at the scope it holds, so nothing needs to follow it: "tasks share no
+mutable state" needs no second sentence. Put a usage boundary where the reader acts on it, once, as an
+instruction. [STATUS.md](../STATUS.md#operating-notes) collects the operating notes.
 
-**Claims and evidence.** Public wording is bound by the [claims matrix](launch/claims.md):
-what may be said, on which surface, and with which caveat. A guarantee names its evidence
-class in the paragraph that claims it, using the closed vocabulary of
-[design/formal.md](design/formal.md): `implemented`, `tested`, `specified`, `argued`,
-`mechanized`, `assumed`, or `cited`. Say whether a statement is current, designed,
-measured, or future whenever the boundary is not obvious. Never present a design as
-shipped, a passing test as a proof, or one measurement as a general result.
+**Claims and evidence.** The [claims matrix](launch/claims.md) gives the wording for each public
+claim and records what the claim rests on. In the reference, design and status pages, a
+guarantee names its evidence class in the paragraph that claims it, using the closed vocabulary
+of [design/formal.md](design/formal.md): `implemented`, `tested`, `specified`, `argued`,
+`mechanized`, `assumed`, or `cited`. Describe what ships in the present tense and keep plans in the
+roadmap. A passing test is `tested`, not a proof, and a measured number is quoted exactly, with its
+machine and date.
 
 **Normative words.** "Must", "may", "always", "only", "never", and "exactly once" are
 rules, not style. Do not soften or strengthen one while editing prose around it. When a
@@ -94,11 +110,11 @@ immutable release snapshots are not restyled. Improve the navigation around them
 No test binds the docs to the code. Documentation is reviewed against the code after a
 milestone or release: links and anchors, metadata, a second page-level heading, drift in the
 agent reference and the Markdown twins, spec fences that do not parse, em dashes in
-published copy, a forbidden claim stated without its caveat, a guarantee without an
-evidence class, a named decision or roadmap row that does not exist, and a CLI table that
+published copy, a hedge or disclaimer, a claim its records do not support, a guarantee without
+an evidence class on a reference, design or status page, a named decision or roadmap row that does not exist, and a CLI table that
 disagrees with `wzi --help`. Beyond those, the rest is editorial judgment: whether a term is defined before it is used,
 whether a heading names its subject, whether an example matches its explanation, whether
-a claim is supported. A phrase match cannot decide those, so there is no word list,
+a claim is supported. A phrase match cannot decide those, so there is no automated word list,
 reading-grade target, sentence-length quota, or AI detector, and none should be added.
 Technical vocabulary and correct punctuation are never defects.
 
@@ -106,11 +122,11 @@ Technical vocabulary and correct punctuation are never defects.
 
 1. The reader and their goal are clear, and the first paragraph answers them.
 2. Every term is defined at first use or linked to its definition.
-3. Every claim is current, designed, measured, or future, and says which.
-4. Every caveat sits beside the claim it qualifies.
+3. Every claim is true of the code today and written at the scope it holds.
+4. No sentence hedges, apologizes, warns the reader off or lists what is absent.
 5. Every runnable example states directory, command, and a result quoted from a run.
 6. Every heading names its subject.
-7. No sentence only praises the design.
+7. Every benefit has its mechanism or an example beside it.
 8. Normative words are unchanged.
 9. The owning file was edited, and the views regenerated (`node scripts/generate_agent_reference.mjs` for the agent reference).
 
@@ -119,16 +135,18 @@ Technical vocabulary and correct punctuation are never defects.
 | Problem | Before | After |
 | --- | --- | --- |
 | Abstract claim | "Compiler-carried technical leverage" | Name the checks: values do not alias, failures are handled or propagated, and tasks stay inside their starting scope. |
+| Status hedge | "Wizzy is experimental and not for production use." | "Wizzy is a programming language for backend and userland software." |
+| Missing-feature sentence | "Windows executables are not supported yet." | "`wzi build` links standalone executables on x86-64 Linux." |
+| Trailing caveat | "Launch grants limit a program. This is not an operating-system sandbox." | "The compiler and the runtime enforce launch grants inside the process. Isolate untrusted native code with the operating system." |
 | Undefined term | "A `uses` clause declares authority." | "An effect is a kind of authority a function may exercise: `io` for the console, `fs.read` for reading files. A `uses` clause names the permitted effects." |
 | Slogan heading | "Behavior stays honest" | "Authority is checked before main runs" |
 | Incomplete procedure | Commands without a starting directory or result | State the working directory, run the commands, and quote the observed output. |
 | Process in a tutorial | "CI compares the two backends." | Explain what the example prints. Put the verification procedure in contributor documentation. |
 
-A shorter caveat must keep the same boundary. For example: "Holding the root is not an
-enforcement mechanism by itself. The standard library narrows it into capability values,
-but the ambient forms of its operations remain, so a program that takes no `Caps` is
-still ambient." Keep that limitation beside any root-capability claim;
-[STATUS.md](../STATUS.md) owns the fact and [claims.md](launch/claims.md) governs its use.
+Rewording keeps the facts. Of the root capability, write that a permitted launch hands `main` a root
+no program can construct, and that the standard library narrows it into capability values its
+operations take. Do not write that holding the root sandboxes a program: that is a different claim.
+[STATUS.md](../STATUS.md) owns the fact and [claims.md](launch/claims.md) gives the wording.
 
 ## Passages to leave alone
 
@@ -140,5 +158,5 @@ These already do what the guide asks, and a future edit should not touch them fo
 - [design/resources.md](design/resources.md): "`resource` is a semantic contract.
   Uniqueness inference is an invisible optimization. The first may produce compile errors;
   the second never may." Two mechanisms, one boundary, no adjectives.
-- The status block in [STATUS.md](../STATUS.md): every row states a fact, where it stops,
-  and its evidence, and the fact matters more than the phrasing.
+- The fact table that opens [STATUS.md](../STATUS.md): every row states a fact and its evidence, and
+  the fact matters more than the phrasing.

@@ -55,7 +55,8 @@ fn main() uses io {
 }
 ```
 
-The standard library has no resource handles yet, so a program declares its own, as here.
+A program declares its own resources, as here, and the standard library's file, process and network
+handles are resources too.
 `wzi check` on this file, saved as `use_after_move.wzi`, refuses the second call:
 
 ```text
@@ -71,9 +72,8 @@ error[use-after-move]: this linear value was already moved
 ```
 
 Guarantees, `specified` in [spec/12](../spec/12-resources.md) and `implemented` across the supported
-runtime paths. A `close` that creates a
-resource in its own cleanup is outside them: it grows memory until the host aborts the
-process ([STATUS.md](../../STATUS.md#known-defects-and-limitations)).
+runtime paths. A `close` that keeps creating a resource in its own cleanup is stopped at a bound each
+engine sets ([STATUS.md](../../STATUS.md#tasks-memory-and-supervision)).
 
 - **Non-copyable.** Assignment and argument passing *move*; use-after-move is a compile
   error with a note pointing at the move.

@@ -80,7 +80,7 @@ Wizzy could express a program shaped like a compiler. It was deleted on 2026-11-
 production compiler in [`compiler/`](../compiler) parsed Wizzy as stage 0 does
 ([ADR-0220](../docs/decisions/0220-the-wizzy-compiler-is-a-package-measured-against-stage-0-by-dump.md));
 its source is in the history before that commit. [STATUS.md](../STATUS.md) owns current
-limitations; [compiler architecture](../docs/design/compiler-architecture.md#stage-0-and-self-hosting)
+state; [compiler architecture](../docs/design/compiler-architecture.md#stage-0-and-self-hosting)
 and [ROADMAP.md](../ROADMAP.md#program-map) own the bootstrap contract and acceptance.
 
 ### Rehearsal evidence

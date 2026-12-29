@@ -19,8 +19,7 @@ The server negotiates what it sends: it publishes document versions, chooses the
 representation the client advertises, and validates positions before querying. It
 honors `$/cancelRequest` for the request in flight or one still queued.
 
-An edit reuses the results of definitions it did not affect. The latency measurement
-applies to the machine and workload named in [status](../../project/status/).
+An edit reuses the results of definitions it did not affect.
 
 To connect an editor, follow [Editor setup](../editor-setup/). The query model behind the
 server is described in [The compiler is a service](../../concepts/compiler-as-service/).

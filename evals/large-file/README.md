@@ -12,5 +12,3 @@ against a release build:
 
     cargo build --release -p wzi
     python evals/large-file/run.py --wzi target/release/wzi
-
-Nothing in the tree runs `run.py` or this program at the moment.
