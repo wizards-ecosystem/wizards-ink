@@ -19,7 +19,8 @@ The roadmap tables are the work record under
 x86-64 Linux is the reference host: it runs every check, and `wzi build`, AddressSanitizer,
 Miri, fuzzing and `verify.py night` run there. Windows 11 builds and tests the workspace on the
 `x86_64-pc-windows-gnu` Rust host below; run the Linux checks inside WSL.
-[G-139](ROADMAP.md#v05-first-public-preview-m5) owns hosted Windows and macOS qualification.
+The [hosted platform checks](https://github.com/wizards-ecosystem/wizards-ink/actions/runs/52476079132)
+use `x86_64-pc-windows-msvc` on Windows Server 2025 and `aarch64-apple-darwin` on macOS 26.
 [STATUS.md](STATUS.md#implemented-and-tested) records what has run where.
 
 ### Tools and the first build
@@ -36,7 +37,8 @@ You need five things:
   - **Linux:** `cc` from your distribution's `build-essential` or `gcc` package. Without it,
     `cargo build --locked` stops with ``error: linker `cc` not found``; install it and run the
     command again.
-  - **Windows:** the `x86_64-pc-windows-gnu` host.
+  - **Windows:** use `x86_64-pc-windows-msvc` with the Visual Studio C++ build tools or
+    `x86_64-pc-windows-gnu` with its bundled linker.
     On a machine with no Visual Studio, `rustup-init` first offers the Visual C++ prerequisites:
     choose option 3, "Don't install the prerequisites". At its next menu choose "Customize
     installation" and give `x86_64-pc-windows-gnu` as the default host. If rustup is already

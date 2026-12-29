@@ -11,7 +11,7 @@ archives that `wzi build` uses to make standalone executables.
 ## Build from source
 
 The checkout pins its Rust toolchain in `rust-toolchain.toml`, and rustup installs it on the first
-build. Install from the checkout, as step 3 does; the `wzi` name on crates.io only reserves the name.
+build. Install from the checkout in step 4; the `wzi` name on crates.io only reserves the name.
 The reference platform is x86-64 Linux.
 
 1. Install Git and [rustup](https://rustup.rs/). On Windows, read step 2 before you run the rustup
@@ -21,7 +21,8 @@ The reference platform is x86-64 Linux.
    - Linux: `cc` from your distribution's `build-essential` or `gcc` package. For the native
      toolchain use x86-64 Linux with GNU libc, Python 3.11 or newer and `musl-gcc` from
      `musl-tools`. The bundled linker runs on GNU libc and links static musl executables.
-   - Windows: the `x86_64-pc-windows-gnu` host.
+   - Windows: use `x86_64-pc-windows-msvc` with the Visual Studio C++ build tools or
+     `x86_64-pc-windows-gnu` with its bundled linker.
      On a machine with no Visual Studio, `rustup-init` first offers the Visual C++
      prerequisites: choose option 3, "Don't install the prerequisites". At its next menu
      choose "Customize installation" and give `x86_64-pc-windows-gnu` as the default host. If

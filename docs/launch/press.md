@@ -15,7 +15,7 @@ Wording comes from the [claims matrix](claims.md).
 | When did it start? | The repository's history begins on 2026-08-23 |
 | Who runs it? | One maintainer decides, under [GOVERNANCE.md](../../GOVERNANCE.md) |
 | What licence? | [MIT](../../LICENSE-MIT) or [Apache-2.0](../../LICENSE-APACHE), at your option; the names and the logo have a [separate policy](../../TRADEMARK.md) |
-| What does it run on? | x86-64 Linux and Windows 11, and `wzi build` links standalone executables on x86-64 Linux |
+| What does it run on? | [Source builds](../../STATUS.md) run on x86-64 Linux, Windows 11, Windows Server 2025 and macOS 26 on Apple silicon. The release archives and standalone linker target x86-64 Linux. |
 | Where can I try it? | [Evaluate Wizzy in ten minutes](../evaluate.md), with no account |
 | Whom do I ask? | Open an [issue](https://github.com/wizards-ecosystem/wizards-ink/issues/new) |
 
