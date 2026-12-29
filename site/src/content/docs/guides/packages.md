@@ -48,6 +48,8 @@ cd app
 wzi add mathx
 ```
 
+The final two lines follow the [install report](#see-what-an-install-changes).
+
 ```text
 locked 1 package
   mathx 0.1.0
@@ -92,10 +94,18 @@ wzi run --offline
 42
 ```
 
-Delete `.wzi/` and the same command stops instead of guessing:
+With the registry still away, move the cache aside with `mv .wzi .wzi.away`.
+The same command now stops:
 
 ```text
 error: not-cached: .wzi/cache/c1f405f6...: the artifact is not cached: run without `--offline` once, with its registry reachable
+```
+
+Restore both directories before the next example.
+
+```sh
+mv .wzi.away .wzi
+mv ../registry.away ../registry
 ```
 
 Without `--offline`, a command first copies the locked artifacts the cache lacks from their
@@ -142,8 +152,8 @@ error: policy-denied: a `deny` policy refuses these changes until each is acknow
 Running it records an `[[acknowledgment]]` in `wzi.lock` for that version and that value of the fact, so a
 version that gains more authority needs a new one. In a terminal, `wzi add` and `wzi update` ask instead;
 `--non-interactive` never asks, and a CI job never does, so the accepted lines stay in the repository you
-review. `wzi audit` prints the same report for the whole lock and exits 1 while a `deny` is unacknowledged;
-it also lists locked versions that were yanked and refuses a lock whose recorded facts are not what the
+review. `wzi audit` prints the same report for the whole lock and exits 1 while a `deny` is unacknowledged.
+It lists [withdrawals recorded in the lock](#withdraw-a-version) and refuses a lock whose recorded facts differ from what the
 packages declare and exercise. A dependency whose public functions reach code that does not resolve cannot be assessed.
 
 ## Generate code with a build plugin
@@ -205,13 +215,15 @@ the graph: a native package ships its binding as source and never its library.
 
 A signature says who published a release. A registry has a key, each package has a publisher, and the
 registry's signed `owners.toml` says which publisher answers for which versions. A release published without
-a key stays unsigned, so publish `mathx` again from its own directory into a new registry. Make a seed with any
-`wzi key`, which writes `ed25519-seed:` and the base64 of 32 random bytes to a file that must not exist, owner-only on Unix, and prints the public key:
+a key stays unsigned. For this exercise, publish `mathx` into a separate registry.
+From the `mathx` directory, create two disposable keys outside the checkout. Each
+`wzi key` prints a public key and writes its private seed to a new file, owner-only on Unix.
 
 ```sh
-wzi key publisher.key
-wzi key registry.key
-wzi publish --registry ../signed-registry --key publisher.key --registry-key registry.key
+keys=$(mktemp -d)
+wzi key "$keys/publisher"
+wzi key "$keys/registry"
+wzi publish --registry ../signed-registry --key "$keys/publisher" --registry-key "$keys/registry"
 ```
 
 ```text
@@ -219,8 +231,8 @@ published mathx 0.1.0 (c1f405f6...) signed by ed25519:Zm9v... (registry key ed25
 ```
 
 `--registry-key` is needed only when the registry must list a new owner, the first time a name is published or
-when it changes hands. The consumer pins the registry's public key, which `--registry-key` prints, in its `wzi.toml`, a reviewed
-change to a file in the repository:
+when it changes hands. Keep the seed files private. In a new consumer's `wzi.toml`, pin the
+registry's public key. Copy the full `ed25519:...` value after `registry key`, without the closing parenthesis.
 
 ```toml
 [registries]
@@ -294,9 +306,19 @@ Adding a release to a registry changes nothing until a requirement asks for it.
 wzi yank mathx 0.1.0 --registry ../registry
 ```
 
-A yank stops new resolutions from choosing the version: `wzi add` and `wzi update` refuse it with
-`yanked-version`. A project whose `wzi.lock` already pins it keeps building, and the artifact stays
-in the registry. `--undo` allows the version again.
+A new project that asks for this version gets `yanked-version`. The artifact stays in the
+registry, and the original `app` still builds with its locked version. In that project,
+refresh the lock from the registry, then inspect it offline.
+
+```sh
+wzi update
+wzi audit --offline
+```
+
+Both commands report `yanked mathx@0.1.0`. The audit reads the withdrawal from the lock,
+so it cannot show a new withdrawal until the lock is refreshed. To move to a replacement
+in the same major version, publish it and run `wzi update mathx`. To offer the original
+version again, add `--undo` to the yank command.
 
 ## What is refused
 
