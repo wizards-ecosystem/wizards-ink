@@ -14,15 +14,19 @@ use super::{CheckResult, Checker, finalize, materialize};
 
 /// The row of the position a function value flows into, beside the value's own row.
 #[derive(Clone, PartialEq, Eq, Debug)]
-pub(super) struct PendingFlow {
-    expr: ExprId,
-    row: Row,
-    own: Row,
+pub(super) enum PendingFlow {
+    Function { expr: ExprId, row: Row, own: Row },
+    Unified { expr: ExprId, variable: u32 },
 }
 
 impl retire::Retirement for PendingFlow {
     fn retirement_work_in(&self, budget: &dyn Budget) -> CheckResult<u64> {
-        retire::record(budget, [&self.row as &dyn retire::Retirement, &self.own])
+        match self {
+            Self::Function { row, own, .. } => {
+                retire::record(budget, [row as &dyn retire::Retirement, own])
+            }
+            Self::Unified { .. } => Ok(1),
+        }
     }
 }
 
@@ -191,9 +195,12 @@ impl Checker<'_> {
         }
         for index in from..self.flows.len() {
             self.budget.work(1)?;
-            let own = self.unifier.row_in(&self.flows[index].own, self.budget)?;
+            let PendingFlow::Function { row, own, .. } = &self.flows[index] else {
+                continue;
+            };
+            let own = self.unifier.row_in(own, self.budget)?;
             if matches!(own, Row::Var(_)) {
-                let row = self.unifier.row_in(&self.flows[index].row, self.budget)?;
+                let row = self.unifier.row_in(row, self.budget)?;
                 self.unifier
                     .unify_rows_in(&own, &row, self.budget, &self.resources.unifier)?;
             }
@@ -202,7 +209,10 @@ impl Checker<'_> {
         let mut capacity = 0;
         for index in from..self.flows.len() {
             self.budget.work(1)?;
-            let Row::Var(var) = self.unifier.row_in(&self.flows[index].row, self.budget)? else {
+            let PendingFlow::Function { row, own, .. } = &self.flows[index] else {
+                continue;
+            };
+            let Row::Var(var) = self.unifier.row_in(row, self.budget)? else {
                 continue;
             };
             self.budget.work(reached.len() as u64)?;
@@ -216,7 +226,7 @@ impl Checker<'_> {
                     reached.push((var, effects));
                     reached.len() - 1
                 };
-            if let Row::Uses(own) = self.unifier.row_in(&self.flows[index].own, self.budget)? {
+            if let Row::Uses(own) = self.unifier.row_in(own, self.budget)? {
                 for &effect in own.effects() {
                     self.budget.work(1)?;
                     reached[position].1.insert_in(self.budget, effect)?;
@@ -237,14 +247,33 @@ impl Checker<'_> {
     }
 
     pub(super) fn publish_flow(&mut self, flow: PendingFlow) -> CheckResult<()> {
-        let row = self.unifier.row_in(&flow.row, self.budget)?;
-        let result = finalize::insert_flow(self, flow.expr, row);
+        let (expr, row) = match &flow {
+            PendingFlow::Function { expr, row, .. } => {
+                (*expr, self.unifier.row_in(row, self.budget)?)
+            }
+            PendingFlow::Unified { expr, variable } => {
+                let ty = self.shallow(&Ty::Var(*variable))?;
+                let row = match &ty {
+                    Ty::Fn(_, _, row) => Some(self.unifier.row_in(row, self.budget)?),
+                    _ => None,
+                };
+                retire::finish(self.budget, ty, Ok(()))?;
+                let Some(row) = row else {
+                    return retire::finish(self.budget, flow, Ok(()));
+                };
+                (*expr, row)
+            }
+        };
+        let result = finalize::insert_flow(self, expr, row);
         retire::finish(self.budget, flow, result)
     }
 
     /// A copy of a function type with fresh rows; `None` for any other type.
     fn flowing(&mut self, expr: ExprId, found: &Ty, span: Span) -> CheckResult<Option<Ty>> {
         let shallow = self.shallow(found)?;
+        if let Ty::Var(variable) = shallow {
+            self.push_flow(PendingFlow::Unified { expr, variable })?;
+        }
         if !matches!(shallow, Ty::Fn(..)) {
             retire::finish(self.budget, shallow, Ok(()))?;
             return Ok(None);
@@ -308,7 +337,7 @@ impl Checker<'_> {
         }
         let ty = values.pop().expect("a flowing function type");
         let (row, own) = top.expect("a flowing function's own row");
-        self.push_flow(PendingFlow { expr, row, own })?;
+        self.push_flow(PendingFlow::Function { expr, row, own })?;
         let ty = self.share_type(ty)?;
         Ok(Some(ty))
     }

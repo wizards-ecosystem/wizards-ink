@@ -16,20 +16,20 @@ fn keep(f: fn(String)) {
 }
 
 fn listed() {
-    //~ ERROR missing-effect
+    //~^ ERROR missing-effect
     keep(hush)
     handlers[0]("a list")
 }
 
 fn deeper() {
-    //~ ERROR missing-effect
+    //~^ ERROR missing-effect
     if let Some(lists) = nested {
         lists[1][0]("a nested list")
     }
 }
 
 fn through() {
-    //~ ERROR missing-effect
+    //~^ ERROR missing-effect
     if let Some(fs) = again["loud"] {
         fs[0]("a constant that reads another")
     }
@@ -40,6 +40,6 @@ fn chosen(f: fn(String) = Some(shout) ?? hush) {
 }
 
 fn defaulted() {
-    //~ ERROR missing-effect
+    //~^ ERROR missing-effect
     chosen()
 }

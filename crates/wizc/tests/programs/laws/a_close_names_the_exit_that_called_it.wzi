@@ -1,5 +1,7 @@
 // run
 // rules: R-CLEAN, R-DROP, R-CONTROL, R-SCOPE, R-CANCEL, R-SCHEDULE
+import std.io
+
 resource Held {
     name: String
 }

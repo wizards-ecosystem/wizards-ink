@@ -761,8 +761,8 @@ fn image_of(
     }
     var spent = meter.unlimited()
     let analysis = try driver.analyze(d, selection, source, 0, Every, &spent)
-    for diagnostics in analysis.issues {
-        for error in diagnostics {
+    for issues in analysis.issues {
+        for error in diagnostics.ordered(issues) {
             if !error.warning {
                 return Err("error[{error.code}]: {error.message}")
             }

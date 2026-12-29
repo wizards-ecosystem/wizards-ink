@@ -310,7 +310,11 @@ impl Lowerer<'_, '_, '_> {
             return self.complete(value);
         };
         if matches!(input.role, Role::Type) {
-            let ty = self.lower_type(node)?;
+            let ty = if self.span(node)?.is_empty() {
+                self.alloc_type(TypeRefKind::Missing, input.span)?
+            } else {
+                self.lower_type(node)?
+            };
             self.meter.nodes(1)?;
             return self.complete(Built::Type(ty));
         }
