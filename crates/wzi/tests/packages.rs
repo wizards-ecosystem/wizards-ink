@@ -294,14 +294,14 @@ fn a_wire_key_change_requires_a_major_version() {
         std::fs::write(
             dir.join("src/kit.wzi"),
             format!(
-                r#"pub struct User {{
+                r"pub struct User {{
     name: String{field_alias}
 }}
 
 pub enum Message {{
     Greeting(name: String{label_alias})
 }}
-"#
+"
             ),
         )
         .expect("module");

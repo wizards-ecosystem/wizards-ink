@@ -178,8 +178,7 @@ impl<M: Budget> Parser<'_, '_, M> {
     }
 
     fn at_transfer_mode(&self) -> Result<bool, CompilerError> {
-        Ok(self.at(T::Ident)?
-            && self.spelled(self.current_text()?, "transfer")?)
+        Ok(self.at(T::Ident)? && self.spelled(self.current_text()?, "transfer")?)
     }
 
     fn generic_params(&mut self) -> Result<(), CompilerError> {

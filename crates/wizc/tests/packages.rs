@@ -359,7 +359,7 @@ version = "0.1.0"
     .expect("dependency package");
     std::fs::write(
         app.join("src/main.wzi"),
-        r#"import probe.files
+        r"import probe.files
 
 fn see<T: files.Exists>(value: T) -> Bool uses fs.read, ambient {
     value.exists()
@@ -368,7 +368,7 @@ fn see<T: files.Exists>(value: T) -> Bool uses fs.read, ambient {
 fn main() uses fs.read, ambient {
     let _ = see(files.Reader(value: true))
 }
-"#,
+",
     )
     .expect("app module");
     let source = |declared: &str| {
