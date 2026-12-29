@@ -275,6 +275,7 @@ struct Held {
 }
 
 struct LocalUse {
+    enclosing_body: NodeId?
     name: String
     ty: TypeId
     start: Int
@@ -285,6 +286,7 @@ struct LocalUse {
 /// A frame being typed, the definition's or a closure's: its slots, and what it captures from
 /// the frames around it, each by the frame depth and slot it reads.
 struct Frame {
+    enclosing_body: NodeId?
     escaping: Bool
     slots: List<TypeId>
     captures: List<typed.Capture>
@@ -1062,10 +1064,26 @@ fn finish(c: inout Checker) {
     }
     let read = view.child(c.s, root, Block) ?? root
     let above = read.index + 1 - first
-    let incomplete = body.broken[above - c.s.tree.size[read.index]..above].contains(true)
+    var last_broken = List<Int>()
+    if body.broken[above - c.s.tree.size[read.index]..above].contains(true) {
+        var last = first - 1
+        for at in first..root.index + 1 {
+            if body.broken[at - first] {
+                last = at
+            }
+            last_broken.push(last)
+        }
+    }
     for binding in c.local_uses {
-        if incomplete || binding.used {
+        if binding.used {
             continue
+        }
+        if last_broken.len() > 0 {
+            let enclosing_body = binding.enclosing_body ?? read
+            if last_broken[enclosing_body.index - first]
+                > enclosing_body.index - c.s.tree.size[enclosing_body.index] {
+                continue
+            }
         }
         let ty = infer.resolved_in(c.infer, &c.world.types, &memo, binding.ty)
         if traits.holds(c.world, copy, ty, c.bounds) {
@@ -3581,7 +3599,6 @@ fn match_expr(
     let scrutinee_node = parts.get(0) ?? return c.world.types.failed()
     let scrutinee = infer_expr(&c, scrutinee_node, None)
     var result = never(&c)
-    var first = true
     var arms = List<Arm>()
     for arm in view.children_of(c.s, node, MatchArm) {
         let sides = view.children(c.s, arm)
@@ -3601,16 +3618,17 @@ fn match_expr(
         arms.push(Arm(pattern: Some(pattern), guarded: body_at == 2))
         if let Some(body) = sides.get(body_at) {
             let body_ty = infer_expr(&c, body, expected)
-            result = if first {
+            result = if arms.len() == 1 {
                 body_ty
             } else {
                 meet(&c, body, "this arm", body_ty, result)
             }
-            first = false
+        } else if is_never(&c, result) {
+            result = c.world.types.failed()
         }
         close_scope(&c, entered)
     }
-    if view.children_of(c.s, node, MatchArm).len() == 0 {
+    if arms.len() == 0 {
         error_at(&c, "empty-match", node, "match needs at least one arm")
         return c.world.types.failed()
     }
@@ -3782,7 +3800,16 @@ fn bind_local(c: inout Checker, node: NodeId, name: String, ty: TypeId) -> Int {
             use_index = Some(c.local_uses.len())
             c
                 .local_uses
-                .push(LocalUse(name, ty, start: word.start, end: word.end, used: false))
+                .push(
+                    LocalUse(
+                        enclosing_body: c.frames[c.frames.len() - 1].enclosing_body,
+                        name,
+                        ty,
+                        start: word.start,
+                        end: word.end,
+                        used: false,
+                    ),
+                )
         }
     }
     name_slot(&c, name, word, ty, slot, use_index, c.binding == Binding.Binder(true))
@@ -7924,7 +7951,8 @@ fn closure(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
         )
     }
     let entered = open_scope(&c)
-    c.frames.push(frame(!c.lent.entries.contains_key(node.index)))
+    let block = view.child(c.s, node, Block)
+    c.frames.push(frame(!c.lent.entries.contains_key(node.index), block))
     var param_types = List<TypeId>()
     for at in 0..params.len() {
         let ty = match view.param_type(c.s, params[at]) {
@@ -7948,7 +7976,7 @@ fn closure(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
         Some(written) => lower(&c, written)
         None => expected_result ?? fresh(&c)
     }
-    let body = match view.child(c.s, node, Block) {
+    let body = match block {
         Some(found) => found
         None => {
             leave_frame(&c, node, entered)
@@ -7977,7 +8005,7 @@ fn thunk(c: inout Checker, node: NodeId, body: NodeId) -> TypeId {
     let outer_scopes = c.scope_depth
     let outer_loops = c.loop_depth
     let entered = open_scope(&c)
-    c.frames.push(frame(true))
+    c.frames.push(frame(true, Some(body)))
     c.scope_depth = 0
     c.loop_depth = 0
     let returned = fresh(&c)
@@ -8019,8 +8047,16 @@ fn leave_frame(c: inout Checker, node: NodeId, entered: Scope) {
     put(&c.closures, &c.writes, node.index, made)
 }
 
-fn frame(escaping: Bool) -> Frame {
-    Frame(escaping, slots: [], captures: [], captured: [], cells: [], capture_cells: [])
+fn frame(escaping: Bool, enclosing_body: NodeId? = None) -> Frame {
+    Frame(
+        enclosing_body,
+        escaping,
+        slots: [],
+        captures: [],
+        captured: [],
+        cells: [],
+        capture_cells: [],
+    )
 }
 
 /// A type written inside a body, read as a signature reads it.
