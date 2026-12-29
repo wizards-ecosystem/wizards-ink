@@ -201,6 +201,7 @@ fn is_link(s: Syntax, parent: NodeId, node: NodeId) -> Bool {
 
 fn compares(s: Syntax, node: NodeId) -> Bool {
     view.kind(s, node) == BinaryExpr && view.expressions(s, node).len() == 2
+        && !view.shifts_right(s, node)
         && [EqEq, BangEq, Lt, LtEq, Gt, GtEq].any(fn(op) { view.has_token(s, node, op) })
 }
 

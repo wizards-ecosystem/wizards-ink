@@ -510,12 +510,6 @@ fn operator(l: Lowering, node: NodeId) -> TokenKind {
     Error
 }
 
-/// `>>`, which the lexer leaves as two `>`.
-fn shifts_right(l: Lowering, node: NodeId) -> Bool {
-    view.tokens_of(l.s, node).filter(fn(token) { l.s.tokens.kinds[token] == Gt }).len()
-        == 2
-}
-
 /// The integer literal a `-` touches, which the check reads as one negative literal.
 fn negated_literal(l: Lowering, node: NodeId) -> Int? {
     if view.kind(l.s, node) != UnaryExpr || operator(l, node) != Minus {
@@ -595,7 +589,7 @@ fn binary(l: inout Lowering, node: NodeId, want: Want) -> Value? {
 }
 
 fn is_comparison(l: Lowering, node: NodeId) -> Bool {
-    if view.kind(l.s, node) != BinaryExpr || shifts_right(l, node) {
+    if view.kind(l.s, node) != BinaryExpr || view.shifts_right(l.s, node) {
         return false
     }
     match operator(l, node) {
@@ -635,7 +629,7 @@ fn arithmetic_op(op: NumOp, rep: Rep) -> String? {
 }
 
 fn num_op(l: Lowering, node: NodeId, op: TokenKind) -> NumOp? {
-    if shifts_right(l, node) {
+    if view.shifts_right(l.s, node) {
         return Some(Shr)
     }
     match op {

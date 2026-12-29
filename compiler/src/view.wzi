@@ -108,6 +108,10 @@ pub fn transfers(s: Syntax, param: NodeId) -> Bool {
         == Some("transfer")
 }
 
+pub fn shifts_right(s: Syntax, node: NodeId) -> Bool {
+    tokens_of(s, node).filter(fn(token) { s.tokens.kinds[token] == Gt }).len() == 2
+}
+
 pub fn has_token(s: Syntax, node: NodeId, kind: TokenKind) -> Bool {
     token_of(s, node, kind).is_some()
 }

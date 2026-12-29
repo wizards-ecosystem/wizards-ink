@@ -2686,7 +2686,7 @@ fn binary(
     if misspelled(c, node) {
         return missing(&c, [lhs, rhs])
     }
-    let shift = op == LtLt || is_shift(c, node)
+    let shift = op == LtLt || view.shifts_right(c.s, node)
     let logical = op == AmpAmp || op == PipePipe
     let symmetric = !shift && !logical && op != QuestionQuestion
     let literal_lhs = is_numeric_literal(c, lhs)
@@ -2757,12 +2757,6 @@ fn chain(c: inout Checker, node: NodeId) -> TypeId {
         let _ = infer_expr(&c, operands[at], Some(first))
     }
     binary_result(&c, node, first_op, first, false)
-}
-
-/// `>>`, written as two `>` tokens.
-fn is_shift(c: Checker, node: NodeId) -> Bool {
-    view.tokens_of(c.s, node).filter(fn(token) { c.s.tokens.kinds[token] == Gt }).len()
-        == 2
 }
 
 fn binary_result(
@@ -2863,7 +2857,7 @@ fn is_comparison(op: TokenKind) -> Bool {
 
 fn is_comparison_node(c: Checker, node: NodeId) -> Bool {
     view.kind(c.s, node) == BinaryExpr && is_comparison(operator(c, node))
-        && !is_shift(c, node)
+        && !view.shifts_right(c.s, node)
         && view.children(c.s, node).len() == 2
 }
 
