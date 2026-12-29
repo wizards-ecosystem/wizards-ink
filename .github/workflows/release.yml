@@ -46,20 +46,8 @@ jobs:
       - name: refuse a private repository
         if: github.event.repository.private
         run: |
-          echo "::error::a release and its rehearsal need a public repository: ci.yml runs only there, and GitHub cannot attest a private release. Make the repository public and start again; delete a pushed tag first and push it again."
+          echo "::error::a release and its rehearsal need a public repository: ci.yml runs only there, and GitHub cannot attest a private release. Check repository visibility before choosing a release tag."
           exit 1
-      # GitHub creates an environment that is missing when a job names it, with no protection.
-      - name: refuse a tag when nobody has to approve the crates.io publication
-        if: github.event_name == 'push'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          if ! reviewers=$(gh api "repos/$GITHUB_REPOSITORY/environments/release" \
-            --jq '[.protection_rules[] | select(.type == "required_reviewers") | .reviewers[]] | length') \
-            || [ "$reviewers" -eq 0 ]; then
-            echo "::error::the \`release\` environment must exist and require a reviewer before a tag is pushed: crates.io never withdraws a version."
-            exit 1
-          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
@@ -89,7 +77,7 @@ jobs:
           if git ls-remote --exit-code --tags origin "refs/tags/$REQUESTED_TAG" > /dev/null; then
             git fetch --force --no-tags origin \
               "refs/tags/$REQUESTED_TAG:refs/tags/$REQUESTED_TAG"
-            tagged_commit=$(git rev-parse "$REQUESTED_TAG^{commit}")
+            tagged_commit=$(git rev-parse "refs/tags/$REQUESTED_TAG^{commit}")
             if [ "$tagged_commit" != "$commit" ]; then
               echo "tag $REQUESTED_TAG points to $tagged_commit, not build commit $commit" >&2
               exit 1
@@ -107,6 +95,28 @@ jobs:
             echo "language_level=$LANGUAGE_LEVEL"
             echo "previous_language_level=$PREVIOUS_LANGUAGE_LEVEL"
           } >> "$GITHUB_OUTPUT"
+
+      - name: verify the signed release tag and both approvals
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          object=$(git rev-parse --verify "refs/tags/$RELEASE_TAG^{tag}")
+          signed=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$object" \
+            --jq 'select(.verification.verified == true and .object.type == "commit") | .tag')
+          if [ "$signed" != "$RELEASE_TAG" ]; then
+            echo "::error::GitHub must verify a signed tag named $RELEASE_TAG on the release commit."
+            exit 1
+          fi
+          for target in release production; do
+            reviewers=$(gh api "repos/$GITHUB_REPOSITORY/environments/$target" \
+              --jq '[.protection_rules[] | select(.type == "required_reviewers") | .reviewers[]] | length')
+            if ! [[ "$reviewers" =~ ^[1-9][0-9]*$ ]]; then
+              echo "::error::the $target environment must require a reviewer before publication."
+              exit 1
+            fi
+          done
 
   # A tag does not inherit the checks of a branch push.
   verify:

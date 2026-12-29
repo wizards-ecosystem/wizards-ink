@@ -83,7 +83,11 @@ further routing change before making it.
    can leave only some versions on crates.io.
 3. Set `WIZZY_AGENT_EVIDENCE_COMMIT` to the full SHA of E. Verify that E binds the tag
    to C, to the exact rehearsal archives and to the bootstrap of C.
-4. Push the signed tag at C. GitHub compares the complete rebuilt native and skill
+4. Create a signed annotated tag directly on C with a signing key registered on GitHub.
+   Verify the signature locally and check the tag name and target before pushing it. The
+   repository protects release tags against replacement and deletion. The workflow
+   requires GitHub to verify the signature and both environments to require reviewers.
+   GitHub compares the complete rebuilt native and skill
    archive set with the rehearsal manifest before public attestation and publication.
    Review and approve `crates-io` in `release` after the GitHub Release is published.
    Once that job and the candidate preview pass, review and approve `approve-site`

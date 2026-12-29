@@ -6,7 +6,8 @@ sidebar:
 ---
 
 A Wizzy toolchain release on GitHub carries a `SHA256SUMS` file and a GitHub artifact
-attestation for each of its files. There is no separate signing key.
+attestation for each of its files. The workflow checks that GitHub verified the signature
+on the source tag. The files themselves use GitHub attestations.
 The [release workflow](https://github.com/wizards-ecosystem/wizards-ink/blob/main/.github/workflows/release.yml)
 builds and attests them, and published versions appear on
 [GitHub Releases](https://github.com/wizards-ecosystem/wizards-ink/releases).
