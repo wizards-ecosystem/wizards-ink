@@ -86,6 +86,15 @@ pub fn children_of(s: Syntax, node: NodeId, kind: NodeKind) -> List<NodeId> {
     s.tree.children(node).filter(fn(found) { s.tree.kinds[found.index] == kind })
 }
 
+pub fn named_variants(s: Syntax, node: NodeId) -> List<(NodeId, Word)> {
+    var found = List<(NodeId, Word)>()
+    for variant in children_of(s, node, VariantDef) {
+        let name = first_word(s, variant) ?? continue
+        found.push((variant, name))
+    }
+    found
+}
+
 pub fn tokens_of(s: Syntax, node: NodeId) -> List<Int> {
     tree.token_children(s.tree, s.tokens, node)
 }

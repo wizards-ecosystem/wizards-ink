@@ -400,7 +400,10 @@ impl<'input> Walk<'input> {
                 .map_or(body.start, |guard| checker.ast.expr(guard).span.start);
             checker.push_scope(Span::new(start, body.end))?;
             checker.bind_pattern(arm.pat, &scrutinee, None)?;
-            let body_expected = checker.copy_optional_ty(expected.as_ref())?;
+            let body_expected = match (first, source) {
+                (Some(_), ast::MatchSource::IfLet { with_else: false }) => None,
+                _ => checker.copy_optional_ty(expected.as_ref())?,
+            };
             walk.next(move |checker, walk| {
                 let body_ty = walk.take()?;
                 let result = match first {

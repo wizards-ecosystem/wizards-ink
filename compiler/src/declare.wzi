@@ -576,7 +576,7 @@ fn generics_of(
                 },
             )
             var bits = 0
-            for bound in view.children(s, param) {
+            for bound in written_bounds(s, param) {
                 bits = bits | written_trait(s, bound)
             }
             if copyable && !linear {
@@ -586,6 +586,25 @@ fn generics_of(
         }
     }
     Generics(names, bounds, witnesses: [])
+}
+
+fn written_bounds(s: Syntax, param: NodeId) -> List<NodeId> {
+    var bounds = List<NodeId>()
+    for child in view.children(s, param) {
+        if !view.is_type(view.kind(s, child)) {
+            continue
+        }
+        var bound = child
+        while view.kind(s, bound) == TupleType {
+            let parts = view.children(s, bound)
+            if parts.len() != 1 {
+                break
+            }
+            bound = parts[0]
+        }
+        bounds.push(bound)
+    }
+    bounds
 }
 
 /// The derived trait a bound names, as its bit, or 0.
@@ -1005,17 +1024,16 @@ fn lower_def(d: inout Declarer, s: Syntax, node: NodeId, id: Int) {
     let reading = Reading(module: def.module, generics: def.generics, now: None)
     let _ = interface_bounds(&d, s, node, 0, false, reading)
     if def.kind == EnumDef {
-        let variants = view.children_of(s, node, VariantDef)
+        let variants = view.named_variants(s, node)
         var labeled = false
-        for variant in variants {
+        for (variant, _) in variants {
             if view.child(s, variant, FieldDef).is_some() {
                 labeled = true
             }
         }
         var lowered = List<Variant>()
         var named = Set<String>()
-        for variant in variants {
-            let name = (view.words(s, variant).get(0) ?? Word(text: "", start: 0, end: 0))
+        for (variant, name) in variants {
             if named.contains(name.text) {
                 complain(
                     &d,
@@ -1643,11 +1661,9 @@ fn interface_bounds(
     let params = view.children_of(s, list, GenericParam)
     for index in 0..params.len() {
         let param = params[index]
-        spelling(&d, s, param, allowed)
-        for bound in view.children(s, param) {
-            if !view.is_type(view.kind(s, bound)) {
-                continue
-            }
+        let bounds = written_bounds(s, param)
+        spelling(&d, s, param, allowed, bounds)
+        for bound in bounds {
             if let Some((contract, args)) = written_bound(
                 &d,
                 s,
@@ -1672,7 +1688,13 @@ fn interface_bounds(
 }
 
 /// `resource` on a parameter that takes any type already, and a written `Copy`.
-fn spelling(d: inout Declarer, s: Syntax, param: NodeId, allowed: Bool) {
+fn spelling(
+    d: inout Declarer,
+    s: Syntax,
+    param: NodeId,
+    allowed: Bool,
+    bounds: List<NodeId>,
+) {
     let name = generic_name(s, param)
     if !allowed {
         for at in view.tokens_of(s, param) {
@@ -1689,9 +1711,6 @@ fn spelling(d: inout Declarer, s: Syntax, param: NodeId, allowed: Bool) {
             }
         }
     }
-    let bounds = view
-        .children(s, param)
-        .filter(fn(bound) { view.is_type(view.kind(s, bound)) })
     let linear = view.has_token(s, param, Resource)
     for index in 0..bounds.len() {
         let bound = bounds[index]

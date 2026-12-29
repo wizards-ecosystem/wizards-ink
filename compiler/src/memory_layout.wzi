@@ -59,10 +59,10 @@ pub fn declarations(snapshot: query_inputs.Snapshot) -> List<Declaration> {
                     layouts.push(Declaration(name: def.name, layout: "no values", at))
                 }
                 let syntax = module.outlined.syntax
-                let variants = view.children_of(syntax, item, NodeKind.VariantDef)
+                let variants = view.named_variants(syntax, item)
                 for row in 0..min(def.variants.len(), variants.len()) {
                     let variant = def.variants[row]
-                    let word = view.first_word(syntax, variants[row]) ?? continue
+                    let (_, word) = variants[row]
                     layouts.push(
                         Declaration(
                             name: "{def.name}.{variant.name}",

@@ -32,14 +32,15 @@ struct Codec {
 }
 
 pub fn build(s: inout Syntax, def: Def, written: NodeId) -> List<NodeId> {
-    let cases = view.children_of(s, written, VariantDef)
+    let cases = view.named_variants(s, written)
     var variants = List<Case>()
     for at in 0..cases.len() {
         let declared = def.variants[at]
+        let (variant, _) = cases[at]
         variants.push(
             Case(
                 name: declared.name,
-                fields: fields(s, cases[at]),
+                fields: fields(s, variant),
                 count: declared.payload.len(),
             ),
         )

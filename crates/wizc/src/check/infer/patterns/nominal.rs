@@ -519,7 +519,7 @@ impl Patterns<'_, '_> {
             // Bare name, no args: a variant of the scrutinee's enum, else a binding.
             (Ty::Enum(id, _), None, false) if matches!(self.mode, Mode::Match) => {
                 self.reject_lowercase_variant(*id, name)?;
-                self.bind_name(input.pat, &name.text, expected, bindings, span)?;
+                self.bind_name(input.pat, &name.text, expected, bindings, name.span)?;
             }
             (Ty::Error, _, _) => self.mark_pattern(input.pat, bindings)?,
             _ if uppercase && let Some(TypeDef::Enum(enumeration)) = named => {
@@ -546,7 +546,9 @@ impl Patterns<'_, '_> {
                 )?;
                 self.mark_pattern(input.pat, bindings)?;
             }
-            (_, None, false) => self.bind_name(input.pat, &name.text, expected, bindings, span)?,
+            (_, None, false) => {
+                self.bind_name(input.pat, &name.text, expected, bindings, name.span)?;
+            }
             (_, None, true) => {
                 let shown = self.checker.show(&scrutinee)?;
                 shown.retire_in(self.checker.budget, |shown| {

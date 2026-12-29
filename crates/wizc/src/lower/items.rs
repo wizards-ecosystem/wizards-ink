@@ -762,7 +762,9 @@ impl Lowerer<'_, '_, '_> {
 
     fn params_of(&mut self, node: NodeId) -> Result<Vec<Param>, CompilerError> {
         match self.node_of(node, N::ParamList)? {
-            Some(list) => self.fn_params(list),
+            Some(list) => Ok(self
+                .walk_node(walk::Role::FunctionParams, list, self.span(node)?)?
+                .function_params()),
             None => Ok(Vec::new()),
         }
     }
@@ -792,11 +794,5 @@ impl Lowerer<'_, '_, '_> {
             uses,
             span,
         })
-    }
-
-    fn fn_params(&mut self, list: NodeId) -> Result<Vec<Param>, CompilerError> {
-        Ok(self
-            .walk_node(walk::Role::FunctionParams, list, self.span(list)?)?
-            .function_params())
     }
 }

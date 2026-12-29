@@ -189,7 +189,7 @@ pub fn definition(found: World, def: world.Def, s: Syntax, written: NodeId?) -> 
     }
     let node = written ?? return definition_shape(found, def)
     let wire = if def.kind == world.DefKind.EnumDef {
-        view.children_of(s, node, VariantDef).map(fn(variant) { field_keys(s, variant) })
+        view.named_variants(s, node).map(fn((variant, _)) { field_keys(s, variant) })
     } else {
         [field_keys(s, node)]
     }
