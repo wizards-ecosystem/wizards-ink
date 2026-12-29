@@ -83,11 +83,9 @@ fn primitive(b: inout Builder, name: String, operands: List<Operand>) {
         }
         operand(&b, operands[index])
     }
-    if operands.len() == 1 {
-        b.token(Comma, ",")
-    }
     b.token(Rparen, ")")
-    let _ = b.node(tuple, TupleExpr)
+    let kind = if operands.len() == 1 { ParenExpr } else { TupleExpr }
+    let _ = b.node(tuple, kind)
     let _ = b.node(arg, Arg)
     b.token(Rparen, ")")
     let _ = b.node(args, ArgList)

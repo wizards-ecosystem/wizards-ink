@@ -1254,7 +1254,8 @@ fn finish(c: inout Checker) {
         }
         if let Some(found) = body.calls[at] {
             let text = call_text(c, found)
-            c.lines.push((view.start(c.s, node), view.end(c.s, node), "call", text))
+            let (start, end) = call_site(c, body, node)
+            c.lines.push((start, end, "call", text))
         }
         if body.flattened[at] {
             c.lines.push((view.start(c.s, node), view.end(c.s, node), "flatten", ""))
@@ -1278,6 +1279,22 @@ fn finish(c: inout Checker) {
     }
     c.diagnostics.extend(exclusivity.check(c.s, body, &c.world.types.meter))
     c.bodies.push(body)
+}
+
+fn call_site(c: Checker, body: read typed.Body, node: NodeId) -> (Int, Int) {
+    if let typed.Owner.OfTest(_) = body.owner {
+        if node == body.root {
+            if let Some(list) = view.child(c.s, node, ParamList) {
+                for param in view.children_of(c.s, list, Param) {
+                    if let Some(pattern) = view.children(c.s, param).get(0) {
+                        let at = view.start(c.s, pattern)
+                        return (at, at)
+                    }
+                }
+            }
+        }
+    }
+    (view.start(c.s, node), view.end(c.s, node))
 }
 
 /// What a name resolved to, as the body dump writes it; a local or capture by kind alone, since
@@ -3210,6 +3227,7 @@ fn names_no_variable(c: Checker, written: String) -> Bool {
 /// The type of the place an `&` argument lends: a variable, a field path or an index, whose index
 /// expressions are typed as any expression is.
 fn place(c: inout Checker, node: NodeId) -> TypeId {
+    let node = view.unwrapped(c.s, node)
     require_writable(&c, node)
     let path = place_path(&c, node)
     let (_, ty) = path[path.len() - 1]
@@ -7695,6 +7713,7 @@ fn finish_with_fallback(
                     .push(
                         report.error("ambiguous-call", member.start, member.end, message),
                     )
+                ignored(&c, args)
                 return c.world.types.failed()
             }
         }
