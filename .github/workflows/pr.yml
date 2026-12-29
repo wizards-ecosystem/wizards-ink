@@ -47,22 +47,24 @@ jobs:
   dco:
     if: "!github.event.repository.private && github.event.pull_request.author_association != 'OWNER' && github.event.pull_request.author_association != 'MEMBER'"
     runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-      pull-requests: read
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
       - name: Require a sign-off on every commit
         env:
-          GH_TOKEN: ${{ github.token }}
-          REPOSITORY: ${{ github.repository }}
-          NUMBER: ${{ github.event.pull_request.number }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
-          unsigned=$(gh api --paginate "repos/${REPOSITORY}/pulls/${NUMBER}/commits" --jq '
-            .[] | select((.parents | length) == 1)
-            | select(.commit.message | test("(?m)^Signed-off-by: .+ <.+@.+>[[:space:]]*$") | not)
-            | .sha[0:12] + " " + (.commit.message | split("\n")[0])')
-          if [ -n "$unsigned" ]; then
-            echo "These commits lack a Signed-off-by line; add one with git commit -s:"
-            echo "$unsigned"
-            exit 1
-          fi
+          commits=$(git rev-list "$BASE..$HEAD")
+          failed=0
+          for commit in $commits; do
+            signers=$(git show -s --format='%(trailers:key=Signed-off-by,valueonly)' "$commit")
+            if ! grep -Eq '^[^<>]+ <[^<>[:space:]@]+@[^<>[:space:]@]+>$' <<< "$signers"; then
+              echo "::error::$commit lacks a Signed-off-by trailer. Use git commit -s."
+              failed=1
+            fi
+          done
+          exit "$failed"
