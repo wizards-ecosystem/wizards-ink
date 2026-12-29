@@ -212,14 +212,24 @@ fn closes(trace: &[wizexec::runtime::EffectEvent]) -> usize {
 }
 
 /// What the program wrote, and a wake for whoever waits on what it has written so far.
+#[derive(Default)]
+struct Output {
+    bytes: Vec<u8>,
+    hold_at_waiting: bool,
+}
+
 #[derive(Clone, Default)]
-struct Shared(Arc<(Mutex<Vec<u8>>, Condvar)>);
+struct Shared(Arc<(Mutex<Output>, Condvar)>);
 
 impl Write for Shared {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        let (written, wake) = &*self.0;
-        written.lock().unwrap().extend_from_slice(bytes);
+        let (output, wake) = &*self.0;
+        let mut output = output.lock().unwrap();
+        output.bytes.extend_from_slice(bytes);
         wake.notify_all();
+        while output.hold_at_waiting && output.bytes.ends_with(WAITING.as_bytes()) {
+            output = wake.wait(output).unwrap();
+        }
         Ok(bytes.len())
     }
 
@@ -230,14 +240,24 @@ impl Write for Shared {
 
 impl Shared {
     fn text(&self) -> String {
-        String::from_utf8(self.0.0.lock().unwrap().clone()).unwrap()
+        String::from_utf8(self.0.0.lock().unwrap().bytes.clone()).unwrap()
+    }
+
+    fn hold_at_waiting(&self) {
+        self.0.0.lock().unwrap().hold_at_waiting = true;
+    }
+
+    fn release(&self) {
+        let (output, wake) = &*self.0;
+        output.lock().unwrap().hold_at_waiting = false;
+        wake.notify_all();
     }
 
     fn await_end(&self, end: &str) {
-        let (written, wake) = &*self.0;
+        let (output, wake) = &*self.0;
         let timed_out = wake
-            .wait_timeout_while(written.lock().unwrap(), Duration::from_mins(1), |bytes| {
-                !bytes.ends_with(end.as_bytes())
+            .wait_timeout_while(output.lock().unwrap(), Duration::from_mins(1), |output| {
+                !output.bytes.ends_with(end.as_bytes())
             })
             .unwrap()
             .1
@@ -265,6 +285,9 @@ fn send(signal: HostSignal) {
 
 fn produce(source: &str, signal: Option<HostSignal>) -> Run {
     let out = Shared::default();
+    if signal.is_some() {
+        out.hold_at_waiting();
+    }
     let sink = out.clone();
     let source = source.to_owned();
     let running = std::thread::spawn(move || {
@@ -286,6 +309,7 @@ fn produce(source: &str, signal: Option<HostSignal>) -> Run {
     if let Some(signal) = signal {
         out.await_end(WAITING);
         send(signal);
+        out.release();
     }
     let (code, failure, closes) = running.join().unwrap();
     Run {
