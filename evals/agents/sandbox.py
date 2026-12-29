@@ -55,7 +55,7 @@ def execute(argv: list[str], attempt: Path, cwd: str, installations: list[Path],
     command += ["--", *argv]
     if record:
         calls = ",".join(sorted(OPENS | CHANGES | LAUNCHES | NETWORK | MOVES))
-        command = ["strace", "-f", "-y", "-qq", "--signal=none", "--decode-pids=pidns", "-e", f"trace={calls}", "-o", str(record), *command]
+        command = ["strace", "-f", "-y", "-qq", "-s", "4096", "--signal=none", "--decode-pids=pidns", "-e", f"trace={calls}", "-o", str(record), *command]
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
         try:
             code = subprocess.run(command, input=stdin.encode(), stdout=out, stderr=err, timeout=TIMEOUT_SECONDS,
@@ -97,13 +97,25 @@ def reached(record: Path, installations: list[Path], cwd: str) -> set[str]:
     uncounted = [ROOT, *UNCOUNTED, *map(str, installations)]
     # Threads share one holder; a child process gets a copy.
     directories = {calls[start][0]: [cwd]}
+    driver = calls[start][0]
+    hosts = {str(path / "bin/wizhost") for path in installations if path.name == "wizzy"}
+    created = set()
+    staged = set()
+    loading = {}
     events = set()
     for process, name, rest in calls[start + 1:]:
         if process in own:
             continue
         directory = directories.setdefault(process, [cwd])
         if name in ("execve", "execveat"):
-            events.add("launch " + PATH.search(rest).group(2))
+            launched = PATH.search(rest).group(2)
+            events.add("launch " + launched)
+            if launched in hosts and rest.endswith(" = 0"):
+                args = re.findall(QUOTED, rest)
+                if len(args) > 4 and args[2] in ("run", "test") and args[3] in created and args[4].startswith("--sha256="):
+                    created.remove(args[3])
+                    loading[process] = args[3]
+                    staged.add(args[3])
         elif name in LAUNCHES:
             if child := CHILD.search(rest):
                 directories[child.group(1)] = directory if "CLONE_FS" in rest else directory.copy()
@@ -124,6 +136,17 @@ def reached(record: Path, installations: list[Path], cwd: str) -> set[str]:
             paths = [posixpath.normpath(posixpath.join(base or directory[0], path))
                      for base, path in PATH.findall(rest)]
             if opened := OPENED.search(rest):
-                paths.append(opened.group(1))
+                path = opened.group(1)
+                paths.append(path)
+                if (hosts and process == driver and "O_CREAT" in rest and "O_EXCL" in rest
+                        and re.fullmatch(r"/tmp/\.wzi-\d+-\d+\.wzm", path)):
+                    created.add(path)
+                    paths = [p for p in paths if p != path]
+                elif loading.get(process) == path and not write:
+                    del loading[process]
+                    paths = [p for p in paths if p != path]
+            if process == driver and name == "unlinkat" and rest.endswith(" = 0") and len(paths) == 1 and paths[0] in staged:
+                staged.remove(paths[0])
+                continue
             events |= {f"{'write' if write else 'read'} {path}" for path in paths if not inside(path, uncounted)}
-    return events
+    return events | {f"write {path}" for path in created}

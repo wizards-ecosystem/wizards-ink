@@ -168,7 +168,9 @@ The check does not see:
 
 - a path that is only tested for existence, or its metadata;
 - `/proc`, `/sys`, `/dev`, the shared-library directories, the local time zone, the language's own
-  installation, and the files an empty program in that language touches;
+  installation, and the files an empty program in that language touches. This includes the
+  temporary image the Wizzy compiler creates and removes, and the image host's first read of
+  that exact file;
 - a link inside the attempt that points outside and fails to open, or an access through `io_uring`:
   the sandbox still limits both;
 - anything the program would do on another input;

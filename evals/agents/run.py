@@ -18,14 +18,23 @@ WRITTEN_BY_TOOLS = (".d.ts", "package-lock.json")
 DETAIL_CHARACTERS = 4000
 
 
+def tool_paths(tool: str) -> list[Path]:
+    path = installation(tool)
+    if tool == "wzi":
+        library = path.parent.parent / "lib" / "wizzy"
+        if (library / "toolchain.toml").is_file():
+            return [path, path.with_name("wizfiles"), library]
+    return [path]
+
+
 class Grader:
     def __init__(self, language: str, cache: Path):
         self.name = language
         self.language = LANGUAGES[language]
         self.cache = cache
         self.versions = versions(language)
-        self.installations = [installation(tool) for tool in self.language["tools"]]
-        self.runtime = [installation(tool) for tool in self.language["runtime"]]
+        self.installations = [path for tool in self.language["tools"] for path in tool_paths(tool)]
+        self.runtime = [path for tool in self.language["runtime"] for path in tool_paths(tool)]
         folders = {str(locate(tool).parent): None for tool in self.language["tools"]}
         self.path = ":".join([*folders, "/usr/bin"])
         self.unavoidable: dict[str, set[str]] = {"run": set(), "test": set()}
