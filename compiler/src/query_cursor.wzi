@@ -72,16 +72,19 @@ pub fn under(s: Syntax, offset: Int) -> Under {
             found.expressions.push(written)
             continue
         }
-        let value = match view.kind(s, node) {
-            LetStmt | ConstItem => view.value_after(s, node, Eq)
-            _ => None
-        }
-        for child in view.children(s, node) {
-            // A value that no `=` leads to is not read.
-            if value.is_none() || value == Some(child)
-                || !view.is_expression(view.kind(s, child))
-                || is_pattern(s, node, child) {
-                pending.push((child, node))
+        let kind = view.kind(s, node)
+        if kind != BreakStmt && kind != ContinueStmt {
+            let value = match kind {
+                LetStmt | ConstItem => view.value_after(s, node, Eq)
+                MatchExpr => view.expressions(s, node).get(0)
+                _ => None
+            }
+            for child in view.children(s, node) {
+                if value.is_none() || value == Some(child)
+                    || !view.is_expression(view.kind(s, child))
+                    || is_pattern(s, node, child) {
+                    pending.push((child, node))
+                }
             }
         }
         if start == end {
