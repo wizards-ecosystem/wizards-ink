@@ -1,7 +1,7 @@
 //! What a register holds at an instruction: a type from the program's table, the representation the
 //! engines distinguish it by, and whether its frame owns it ([ADR-0228], [ADR-0236] item 2).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use crate::ids::{EnumId, StructId};
 use crate::numeric::{FloatKind, IntKind, NumKind};
@@ -539,6 +539,8 @@ pub struct Typing {
     pub results: Vec<Option<Type>>,
     /// Per instruction, the representation of that type.
     pub result_reps: Vec<Option<Rep>>,
+    /// Per instruction, fields already moved from the value written to its result register.
+    pub result_holes: BTreeMap<usize, Vec<Vec<u32>>>,
 }
 
 impl Typing {

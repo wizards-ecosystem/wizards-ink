@@ -19,9 +19,19 @@ struct Scope<'scope> {
     outer: Option<&'scope Self>,
 }
 
-/// Whether `value` is a value of `ty`, a type of the body's scope.
-pub(crate) fn conforms(types: &Types, world: &RunWorld, value: &Value, ty: TypeId) -> bool {
-    Check { types, world }.value(value, ty, None, DEPTH)
+/// Whether `value` is a value of `ty`, excluding places already moved from a cleanup owner.
+pub(crate) fn conforms(
+    types: &Types,
+    world: &RunWorld,
+    value: &Value,
+    ty: TypeId,
+    moved: &[Vec<u32>],
+) -> bool {
+    let mut fields = Fields {
+        moved,
+        path: Vec::new(),
+    };
+    Check { types, world }.value(value, ty, None, DEPTH, &mut fields)
 }
 
 struct Check<'check> {
@@ -29,8 +39,41 @@ struct Check<'check> {
     world: &'check RunWorld,
 }
 
+struct Fields<'moved> {
+    moved: &'moved [Vec<u32>],
+    path: Vec<u32>,
+}
+
 impl Check<'_> {
-    fn value(&self, value: &Value, ty: TypeId, scope: Option<&Scope<'_>>, depth: u32) -> bool {
+    fn field(
+        &self,
+        value: &Value,
+        ty: TypeId,
+        scope: Option<&Scope<'_>>,
+        depth: u32,
+        index: usize,
+        fields: &mut Fields<'_>,
+    ) -> bool {
+        if fields.moved.is_empty() {
+            return self.value(value, ty, scope, depth, fields);
+        }
+        fields.path.push(index as u32);
+        let fits = self.value(value, ty, scope, depth, fields);
+        fields.path.pop();
+        fits
+    }
+
+    fn value(
+        &self,
+        value: &Value,
+        ty: TypeId,
+        scope: Option<&Scope<'_>>,
+        depth: u32,
+        fields: &mut Fields<'_>,
+    ) -> bool {
+        if matches!(value, Value::Unit) && fields.moved.contains(&fields.path) {
+            return true;
+        }
         let Some(shape) = self.types.get(ty) else {
             return false;
         };
@@ -43,7 +86,7 @@ impl Check<'_> {
                 Some(scope) => scope
                     .args
                     .get(*index as usize)
-                    .is_some_and(|&arg| self.value(value, arg, scope.outer, depth + 1)),
+                    .is_some_and(|&arg| self.value(value, arg, scope.outer, depth + 1, fields)),
                 None => true,
             },
             (Shape::Int, Value::Int(_))
@@ -73,7 +116,7 @@ impl Check<'_> {
                 (0..items.len().min(ELEMENTS)).all(|at| {
                     items
                         .get(at)
-                        .is_some_and(|item| self.value(&item, *element, scope, depth))
+                        .is_some_and(|item| self.field(&item, *element, scope, depth, at, fields))
                 })
             }
             (Shape::Tuple(parts), Value::Tuple(block)) => {
@@ -81,7 +124,10 @@ impl Check<'_> {
                     && parts
                         .iter()
                         .zip(block.iter())
-                        .all(|(&part, field)| self.value(field, part, scope, depth))
+                        .enumerate()
+                        .all(|(index, (&part, field))| {
+                            self.field(field, part, scope, depth, index, fields)
+                        })
             }
             (Shape::Dict(..), Value::Tuple(block)) => matches!(block.first(), Some(Value::Int(_))),
             (Shape::Struct(id, _), Value::Fault(_)) => *id == FAULT,
@@ -90,7 +136,7 @@ impl Check<'_> {
                 handle.id() == *id
                     && match handle.delegated() {
                         Some(held) => {
-                            matches!(args.as_slice(), [ty] if self.value(held, *ty, scope, depth))
+                            matches!(args.as_slice(), [ty] if self.value(held, *ty, scope, depth, fields))
                         }
                         None => args.is_empty(),
                     }
@@ -103,11 +149,11 @@ impl Check<'_> {
                 Rep::of_struct(*id).is_block()
                     && block.id() == id.0
                     && block.len() == info.field_types.len()
-                    && info
-                        .field_types
-                        .iter()
-                        .zip(block.iter())
-                        .all(|(&field, held)| self.value(held, field, Some(&inner), depth))
+                    && info.field_types.iter().zip(block.iter()).enumerate().all(
+                        |(index, (&field, held))| {
+                            self.field(held, field, Some(&inner), depth, index, fields)
+                        },
+                    )
             }
             (Shape::Enum(id, args), Value::Enum(block)) => {
                 let Some(payload) = self
@@ -121,10 +167,11 @@ impl Check<'_> {
                 let inner = Scope { args, outer: scope };
                 block.id() == id.0
                     && block.len() == payload.len()
-                    && payload
-                        .iter()
-                        .zip(block.iter())
-                        .all(|(&field, held)| self.value(held, field, Some(&inner), depth))
+                    && payload.iter().zip(block.iter()).enumerate().all(
+                        |(index, (&field, held))| {
+                            self.field(held, field, Some(&inner), depth, index, fields)
+                        },
+                    )
             }
             _ => false,
         }

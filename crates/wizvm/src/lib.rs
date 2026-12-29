@@ -286,9 +286,14 @@ impl Vm<'_> {
         let Some(reg) = wizir::types::written(op, self.program.tables()) else {
             return;
         };
+        let moved = info
+            .typing
+            .result_holes
+            .get(&previous)
+            .map_or(&[][..], Vec::as_slice);
         let verify = |value: &Value| {
             assert!(
-                oracle::conforms(&self.program.types, &self.program.world, value, ty),
+                oracle::conforms(&self.program.types, &self.program.world, value, ty, moved),
                 "type oracle: `{}` instruction {previous} ({op:?}) wrote {value:?} where its type is {:?}",
                 info.name,
                 self.program.types.get(ty),

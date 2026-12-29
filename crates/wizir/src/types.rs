@@ -320,6 +320,7 @@ pub fn walk(
             scalar: vec![true; registers],
             results: vec![None; length],
             result_reps: vec![None; length],
+            result_holes: Default::default(),
         },
         held: vec![false; registers],
         annotated: vec![false; length],

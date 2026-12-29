@@ -1,9 +1,9 @@
-use std::collections::{HashSet, VecDeque};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::rc::Rc;
 
 use crate::code::{
     Access, BodyId, Mode, Operand, OwnershipClass as Class, ParamDecl, ParamMode, Place, Proj,
-    local_operand, operand, resume_plan,
+    Typing, local_operand, operand, resume_plan,
 };
 
 use super::places::Cursor;
@@ -829,14 +829,18 @@ pub(super) fn overlaps(left: &[Proj], right: &[Proj]) -> bool {
     true
 }
 
-pub(super) fn verify(program: &Program) -> Result<(), InvalidBytecode> {
+type ResultHoles = BTreeMap<usize, Vec<Vec<u32>>>;
+
+pub(super) fn verify(program: &Program, typings: &mut [Typing]) -> Result<(), InvalidBytecode> {
     let mut returned = Vec::with_capacity(program.bodies.len());
     for (index, body) in program.bodies.iter().enumerate() {
         CodeLocation::in_body(index).require(
             moves_linear_captures_first(body),
             "a linear capture moves into a register before the body runs",
         )?;
-        returned.push(verify_body(program, body, CodeLocation::in_body(index))?);
+        let (classes, holes) = verify_body(program, body, CodeLocation::in_body(index))?;
+        returned.push(classes);
+        typings[index].result_holes = holes;
     }
     for (index, body) in program.bodies.iter().enumerate() {
         for (pc, op) in body.code.iter().enumerate() {
@@ -1140,15 +1144,16 @@ fn verify_body(
     program: &Program,
     body: &Body,
     site: CodeLocation,
-) -> Result<Vec<Class>, InvalidBytecode> {
+) -> Result<(Vec<Class>, ResultHoles), InvalidBytecode> {
     if body.code.is_empty() {
         site.require(
             !body.params.iter().copied().any(ParamDecl::owns_linear),
             DISPOSE,
         )?;
-        return Ok(Vec::new());
+        return Ok((Vec::new(), BTreeMap::new()));
     }
     let mut returned = Vec::new();
+    let mut result_holes = BTreeMap::new();
     let owners: Rc<[bool]> = cleanup_owners(&program.cleanups, body).into();
     site.require(plans_agree(program, body, &owners), ORDER)?;
     let starts = block_starts(body);
@@ -1171,6 +1176,15 @@ fn verify_body(
                 returned.push(state.local(reg, site)?.class);
             }
             step(program, body, pc, &mut state, site)?;
+            if let Some(reg) = body.code[pc].assigned_reg()
+                && let Some(payload) = &state.locals[reg as usize]
+                && !payload.holes.is_empty()
+            {
+                let holes = moved_fields(payload);
+                if !holes.is_empty() {
+                    result_holes.insert(pc, holes);
+                }
+            }
             state.entry = false;
         }
         for next in successors(body.code[end - 1], end).into_iter().flatten() {
@@ -1191,7 +1205,7 @@ fn verify_body(
             }
         }
     }
-    Ok(returned)
+    Ok((returned, result_holes))
 }
 
 fn call(

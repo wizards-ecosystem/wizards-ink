@@ -1083,9 +1083,9 @@ pub fn verify(program: &Program) -> Result<(Vec<Typing>, Types), InvalidBytecode
     entry_arities(program)?;
     closure_maps(program)?;
     instructions(program)?;
-    let verified = types::verify(program)?;
+    let (mut typings, types) = types::verify(program)?;
     initialization::verify(program)?;
-    ownership::verify(program)?;
+    ownership::verify(program, &mut typings)?;
     sharing::verify(program)?;
     for (index, body) in program.bodies.iter().enumerate() {
         BodyVerifier {
@@ -1096,7 +1096,7 @@ pub fn verify(program: &Program) -> Result<(Vec<Typing>, Types), InvalidBytecode
         }
         .failure_metadata()?;
     }
-    Ok(verified)
+    Ok((typings, types))
 }
 
 pub fn verify_session_suffix(

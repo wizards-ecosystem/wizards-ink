@@ -987,7 +987,7 @@ fn borrow_across_a_requirement(program: &mut Program) {
     let bound = |op: &Op| matches!(op, Op::Call(_, Callee::Bound(..), ..));
     let at = total.code.iter().position(bound).expect("a bound call");
     let (borrowed, same, plan) = (fresh(total), fresh(total), total.unwind[at]);
-    let read = Op::Eq(same, borrowed, borrowed);
+    let read = Op::Assign(same, Operand::local(borrowed, Mode::Copy));
     insert(program, ("total", at + 1), read, plan, None);
     let cell = Operand::new(cell.expect("a shared cell"), Mode::Borrow);
     insert(program, ("total", at), Op::Load(borrowed, cell), plan, None);
