@@ -982,6 +982,7 @@ fn finish(c: inout Checker) {
     let first = root.index - rows + 1
     var body = typed.empty(current.owner, c.module, first, root)
     body.bounds = c.witnesses
+    body.row_count = c.infer.rows.len()
     for node in unreached {
         body.unreached[node.index - first] = true
     }
@@ -7424,6 +7425,7 @@ pub fn receiver_candidates(
     receiver: TypeId,
     usage: ReceiverUse,
     enclosing: Int?,
+    row_count: Int,
 ) -> List<(String, typed.Callee)> {
     let owned = match owned(found) {
         Ok(owned) => owned
@@ -7441,6 +7443,14 @@ pub fn receiver_candidates(
         known,
         Map<Int, List<Bool>>(),
     )
+    if !c.world.types.settled[receiver.index] {
+        if !c.world.types.meter.charge(row_count, 0) {
+            return []
+        }
+        for _ in 0..row_count {
+            let _ = infer.fresh_row(&c.infer)
+        }
+    }
     c.frames = [frame(false)]
     if let Some(id) = enclosing {
         let generics = found.fns[id].generics

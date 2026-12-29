@@ -110,6 +110,9 @@ fn member_access(syntax: Syntax, offset: Int) -> Access? {
         return None
     }
     let operator = end - 1
+    if tokens.starts[operator + 1] > offset {
+        return None
+    }
     let optional = match tokens.kinds[operator] {
         TokenKind.Dot => false
         TokenKind.QuestionDot => true
@@ -359,6 +362,7 @@ fn receiver_members(
         typed.Owner.OfFunction(id) => Some(id)
         _ => None
     }
+    let row_count = receiver.body.row_count
     let root = mutable_root(snapshot, cursor.index, syntax, receiver)
     let mutable = root.is_some() && !access.optional
     let place = if access.optional { None } else { place_type(&found, syntax, receiver) }
@@ -410,10 +414,18 @@ fn receiver_members(
         }
     }
     let index = cursor.index
-    entries.extend(methods(snapshot, found, index, ty, usage, enclosing))
+    entries.extend(methods(snapshot, found, index, ty, usage, enclosing, row_count))
     if let Some(ty) = direct {
         entries.extend(
-            methods(snapshot, found, index, ty, ReceiverUse.InoutReceiver, enclosing),
+            methods(
+                snapshot,
+                found,
+                index,
+                ty,
+                ReceiverUse.InoutReceiver,
+                enclosing,
+                row_count,
+            ),
         )
     }
     query_symbols.json_symbols(snapshot, distinct(found, entries))
@@ -426,6 +438,7 @@ fn methods(
     ty: TypeId,
     usage: ReceiverUse,
     enclosing: Int?,
+    row_count: Int = 0,
 ) -> List<Symbol> {
     let candidates = bodies.receiver_candidates(
         found,
@@ -435,6 +448,7 @@ fn methods(
         ty,
         usage,
         enclosing,
+        row_count,
     )
     var entries = List<Symbol>()
     for (name, callee) in candidates {

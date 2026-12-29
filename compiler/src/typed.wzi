@@ -161,6 +161,7 @@ pub struct Body {
     calls: List<Call?>
     /// Each function value's destinations. None means the position erases its row.
     row_flows: Map<Int, List<Row?>>
+    row_count: Int
     /// Each field read's index among its struct's fields.
     fields: List<Int?>
     indexes: List<IndexKind?>
@@ -202,6 +203,7 @@ pub fn empty(owner: Owner, module: Int, first: Int, root: NodeId) -> Body {
         names: nothing.map(fn(_) { None }),
         calls: nothing.map(fn(_) { None }),
         row_flows: Map<Int, List<Row?>>(),
+        row_count: 0,
         fields: nothing.map(fn(_) { None }),
         indexes: nothing.map(fn(_) { None }),
         iterations: nothing.map(fn(_) { None }),
