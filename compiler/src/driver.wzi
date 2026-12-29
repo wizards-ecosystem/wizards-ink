@@ -319,9 +319,16 @@ pub fn analyze(
     try proceed(program, &spent)
     let entry_unit = entry.module_of(d.units, selection)
     let refused = entry.validate(&program.world, owned, solved, hosts + entry_unit)
-    var settled = refused
-    for found_in in ordered.diagnostics {
-        settled.extend(found_in)
+    var bindings = ordered.diagnostics
+    for index in 0..d.units.len() {
+        bindings[index].extend(
+            constants.linear(
+                program.world,
+                solved,
+                d.units[index].syntax,
+                program.modules[index].bodies,
+            ),
+        )
     }
     // As stage 0 does: linearity and task handles are checked only in a program no earlier pass
     // refused.
@@ -334,7 +341,11 @@ pub fn analyze(
         &program.world.types.meter,
     )
     try proceed(program, &spent)
-    let checking = sound(d, program) && settled.all(fn(diagnostic) { diagnostic.warning })
+    let checking =
+        sound(d, program) && refused.all(fn(diagnostic) { diagnostic.warning })
+            && bindings.all(
+                fn(issues) { issues.all(fn(diagnostic) { diagnostic.warning }) },
+            )
     for index in 0..d.units.len() {
         let module = program.modules[index]
         if !checking {
@@ -399,12 +410,8 @@ pub fn analyze(
     var issues = List<List<report.Diagnostic>>()
     for index in 0..d.units.len() {
         let checked = program.modules[index]
-        let unit = d.units[index]
         var diagnostics = declaration_diagnostics(d, index)
-        diagnostics.extend(ordered.diagnostics[index])
-        diagnostics.extend(
-            constants.linear(program.world, solved, unit.syntax, checked.bodies),
-        )
+        diagnostics.extend(bindings[index])
         diagnostics.extend(checked.diagnostics)
         diagnostics.extend(escaped[index])
         diagnostics.extend(effected.diagnostics[index])
