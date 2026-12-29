@@ -154,7 +154,7 @@ run is at the [evidence tag](https://github.com/wizards-ecosystem/wizards-ink/bl
 
 ## Distribution
 
-Build Wizzy from source with `cargo install --path crates/wzi --locked`
+Stage the x86-64 Linux toolchain with `python3 scripts/toolchain.py <new-directory>`
 ([installation](site/src/content/docs/learn/installation.md)). That installs the Rust compiler. Install
 from the checkout: the crates.io entries at `0.0.0` reserve the project's names.
 

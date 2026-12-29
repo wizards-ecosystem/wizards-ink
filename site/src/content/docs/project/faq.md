@@ -28,7 +28,7 @@ compiler's test corpus, and the [CLI reference](../../reference/cli/) lists ever
 
 ## How do I get it?
 
-Build it from source: clone the repository and run `cargo install --path crates/wzi --locked`.
+Build the toolchain from source or install a release archive.
 [Installation](../../learn/installation/) gives the steps for each system, and
 [Your first project](../../learn/first-project/) goes from `wzi new` to a tested program.
 

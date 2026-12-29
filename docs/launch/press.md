@@ -10,7 +10,7 @@ Wording comes from the [claims matrix](claims.md).
 | What is it? | Wizzy is a programming language for backend and userland software: services, command-line tools, compilers and build tools |
 | What do the names mean? | Wizzy is the language, `wzi` is its command, `.wzi` is its file extension, and The Wizard's Ink is the project's home |
 | What is it for in one sentence? | The [thesis](../vision.md#the-thesis), quoted whole |
-| How do I get it? | Build it from source with `cargo install --path crates/wzi --locked` ([installation](../../site/src/content/docs/learn/installation.md)) |
+| How do I get it? | Build the toolchain from source ([installation](../../site/src/content/docs/learn/installation.md)) |
 | What does it do today? | [STATUS.md](../../STATUS.md) lists every capability with its evidence |
 | When did it start? | The repository's history begins on 2026-08-23 |
 | Who runs it? | One maintainer decides, under [GOVERNANCE.md](../../GOVERNANCE.md) |

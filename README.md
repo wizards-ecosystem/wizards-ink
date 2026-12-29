@@ -91,13 +91,15 @@ another directory, `try` returns `NotFound("examples/site")` and the audit still
 
 ## Install and run
 
-Build the toolchain from source. You need Git, [rustup](https://rustup.rs/) and a system linker
-([installation](site/src/content/docs/learn/installation.md)):
+On x86-64 Linux with GNU libc, install Git, [rustup](https://rustup.rs/), Python 3.11 or
+newer, a C compiler and `musl-tools`. See [installation](site/src/content/docs/learn/installation.md)
+for other systems. From a fresh checkout, build the compiler, linker and runtime together.
 
 ```sh
 git clone https://github.com/wizards-ecosystem/wizards-ink
 cd wizards-ink
-cargo install --path crates/wzi --locked
+python3 scripts/toolchain.py "$HOME/.local/wizzy"
+export PATH="$HOME/.local/wizzy/bin:$PATH"
 wzi run examples/site/audit.wzi
 ```
 
@@ -108,9 +110,11 @@ wzi new hello_wizzy
 cd hello_wizzy
 wzi test --deny-all
 wzi run --allow io
+wzi build --output hello
+./hello
 ```
 
-One test passes and the program prints `Hello, Wizzy!`.
+One test passes and both runs print `Hello, Wizzy!`.
 [Your first project](site/src/content/docs/learn/first-project.md) continues from there.
 
 ## Where to go next

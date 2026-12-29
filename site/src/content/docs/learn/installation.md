@@ -5,8 +5,8 @@ sidebar:
   order: 3
 ---
 
-Install Wizzy by building it from its repository. Cargo puts one `wzi` binary on your machine:
-the compiler, bytecode VM, test runner, formatter, package tools and language server.
+Install Wizzy from its repository. On x86-64 Linux the toolchain includes the linker and runtime
+archives that `wzi build` uses to make standalone executables.
 
 ## Build from source
 
@@ -18,7 +18,9 @@ The reference platform is x86-64 Linux.
    installer, because it asks about the linker. Choose a shallow checkout path on Windows.
    [Contributor setup](../../project/contributing/#getting-set-up) explains Git's long-path option.
 2. Get a system linker for your platform.
-   - Linux: `cc` from your distribution's `build-essential` or `gcc` package.
+   - Linux: `cc` from your distribution's `build-essential` or `gcc` package. For the native
+     toolchain use x86-64 Linux with GNU libc, Python 3.11 or newer and `musl-gcc` from
+     `musl-tools`. The bundled linker runs on GNU libc and links static musl executables.
    - Windows: the `x86_64-pc-windows-gnu` host.
      On a machine with no Visual Studio, `rustup-init` first offers the Visual C++
      prerequisites: choose option 3, "Don't install the prerequisites". At its next menu
@@ -28,21 +30,33 @@ The reference platform is x86-64 Linux.
    - macOS: `xcode-select --install`, which opens an installer that must finish before you
      build.
 
-   `wzi build` links standalone executables on x86-64 Linux.
-
-3. Clone the repository and install the toolchain.
+3. Clone the repository.
 
    ```sh
    git clone https://github.com/wizards-ecosystem/wizards-ink
    cd wizards-ink
-   cargo install --path crates/wzi --locked
-   wzi --version
    ```
 
-   Cargo installs the binary in its install root, usually `~/.cargo/bin`. If your
-   shell cannot find `wzi`, open a
-   new terminal or add Cargo's binary directory to `PATH`. Rerun the install from
-   the checkout after pulling a revision you want to use.
+4. On x86-64 Linux, choose a new installation directory and put its `bin` first on `PATH`.
+
+   ```sh
+   python3 scripts/toolchain.py "$HOME/.local/wizzy"
+   export PATH="$HOME/.local/wizzy/bin:$PATH"
+   wzi --version
+   wzi new hello_wizzy
+   cd hello_wizzy
+   wzi build --output hello
+   ./hello
+   ```
+
+   The executable prints `Hello, Wizzy!`. Keep `bin` and `lib` together and add the
+   `export` line to your shell profile. To upgrade, stage into a new directory and switch
+   `PATH`. If `wzi build` reports a missing linker or runtime, check `command -v wzi`
+   and select the staged compiler.
+
+   On other systems, install the compiler, VM, test runner, formatter, package tools
+   and language server with `cargo install --path crates/wzi --locked`. Add Cargo's
+   binary directory (usually `~/.cargo/bin`) to `PATH`, then run `wzi --version`.
 
 If Cargo reports ``error: linker `cc` not found``, install the linker in step 2 and retry.
 If the error names `link.exe`, rustup is using the MSVC host: switch to the GNU host in step 2.

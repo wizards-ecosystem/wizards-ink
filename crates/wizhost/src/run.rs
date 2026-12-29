@@ -204,7 +204,7 @@ impl Admitted<'_> {
 fn toolchain(root: &Path, target: Target) -> Result<Toolchain, String> {
     Toolchain::at(root, target).map_err(|error| {
         format!(
-            "{error}: an executable is linked with the rust-lld and runtime archive installed beside `wzi`, which a checkout stages with `python3 scripts/toolchain.py`"
+            "{error}. From the checkout, run `python3 scripts/toolchain.py <new-directory>` and use `<new-directory>/bin/wzi` to build with its linker and runtime"
         )
     })
 }

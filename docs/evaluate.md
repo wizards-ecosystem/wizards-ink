@@ -12,9 +12,9 @@ git clone https://github.com/wizards-ecosystem/wizards-ink
 cd wizards-ink
 ```
 
-[Build `wzi`](../site/src/content/docs/learn/installation.md) with
-`cargo install --path crates/wzi --locked`. The first build compiles every dependency, before the ten
-minutes start: it took three to four minutes on six cores of a desktop.
+For an archive, check out its matching tag with `git checkout vVERSION`, replacing `VERSION` with
+the archive version. For a source build, [install the toolchain](../site/src/content/docs/learn/installation.md)
+before starting the ten minutes.
 
 ## How the parts connect
 

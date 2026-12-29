@@ -81,7 +81,7 @@ export function releaseStatus(env = process.env) {
   const { released, version } = documentationIdentity(env);
   return released
     ? `Wizzy ${version} is the current release.`
-    : "Get Wizzy by building it from source: clone the repository, then run cargo install --path crates/wzi --locked.";
+    : "Build Wizzy from source with the installation guide for your system.";
 }
 
 // Major social crawlers do not render SVG previews.

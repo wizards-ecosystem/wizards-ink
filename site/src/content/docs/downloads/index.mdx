@@ -10,11 +10,12 @@ import ReleaseStatus from "../../../components/ReleaseStatus.astro";
 ```sh
 git clone https://github.com/wizards-ecosystem/wizards-ink
 cd wizards-ink
-cargo install --path crates/wzi --locked
+python3 scripts/toolchain.py "$HOME/.local/wizzy"
+export PATH="$HOME/.local/wizzy/bin:$PATH"
 wzi --version
 ```
 
-You need Git, [rustup](https://rustup.rs/) and a system linker. [Installation](../learn/installation/) names the linker for each system, and [Your first project](../learn/first-project/) takes it from there.
+These commands use x86-64 Linux with GNU libc, Git, [rustup](https://rustup.rs/), Python 3.11 or newer, a C compiler and `musl-tools`. [Installation](../learn/installation/) covers other systems, and [Your first project](../learn/first-project/) takes it from there.
 
 ## Release archives
 
