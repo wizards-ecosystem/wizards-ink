@@ -127,7 +127,7 @@ struct Origin {
 
 enum InstanceKey {
     Function(FnId, Rc<[Ty]>),
-    Oversized,
+    Erased(FnId),
     Local,
 }
 
@@ -156,7 +156,11 @@ impl Body<'_> {
     fn capture(&self, index: u32) -> Root {
         match self.moved.get(&index) {
             Some(slot) => Root::Local(*slot),
-            None => Root::Capture(index),
+            None => Root::Capture(
+                index
+                    .checked_sub(self.instance.witnesses.len() as u32)
+                    .expect("a value capture is not a dictionary"),
+            ),
         }
     }
 
@@ -181,6 +185,7 @@ struct Elaborator<'checked> {
     origins: Vec<Origin>,
     current: Option<u32>,
     code_of: HashMap<FnId, Instances>,
+    erased_of: HashMap<FnId, u32>,
     jobs: VecDeque<u32>,
     consts: Vec<Constant>,
     const_of: HashMap<ConstId, Option<u32>>,
@@ -218,6 +223,7 @@ pub(crate) fn elaborate<'checked>(
         origins: Vec::new(),
         current: None,
         code_of: HashMap::new(),
+        erased_of: HashMap::new(),
         jobs: VecDeque::new(),
         consts: Vec::new(),
         const_of: HashMap::new(),
@@ -875,6 +881,17 @@ fn children(ty: &Ty) -> Vec<&Ty> {
     }
 }
 
+fn has_param(ty: &Ty) -> bool {
+    let mut pending = vec![ty];
+    while let Some(part) = pending.pop() {
+        if matches!(part, Ty::Param(_)) {
+            return true;
+        }
+        pending.extend(children(part));
+    }
+    false
+}
+
 fn exceeds_instance<'ty>(ty: &'ty Ty, layers: impl Iterator<Item = &'ty [Ty]> + Clone) -> bool {
     let mut pending = vec![(ty, layers)];
     for _ in 0..MAX_TYPE_NODES {
@@ -931,11 +948,13 @@ impl<'checked> Elaborator<'checked> {
             self.current = Some(code);
             let (id, theta) = match &self.origins[code as usize].instance {
                 InstanceKey::Function(id, theta) => (*id, Rc::clone(theta)),
-                InstanceKey::Oversized => {
-                    return outside(format!(
-                        "a demanded recursive type argument exceeds {MAX_TYPE_NODES} nodes"
-                    ));
-                }
+                InstanceKey::Erased(id) => (
+                    *id,
+                    (0..self.world.fn_info(*id).generics)
+                        .map(Ty::Param)
+                        .collect::<Vec<_>>()
+                        .into(),
+                ),
                 InstanceKey::Local => return stuck("a deferred body without a function instance"),
             };
             self.function(id, theta, code as usize)?;
@@ -1031,6 +1050,13 @@ impl<'checked> Elaborator<'checked> {
 
     fn struct_instance(&mut self, id: StructId, ty: Option<&Ty>) -> Done<u32> {
         let info = self.world.struct_info(id);
+        if info
+            .close
+            .is_some_and(|close| matches!(close, Close::Fn(_)))
+            && ty.is_some_and(has_param)
+        {
+            return outside("a resource close whose type remains open");
+        }
         let close = match info.close {
             Some(Close::Fn(close)) => {
                 let function = self.world.fn_info(close);
@@ -1116,6 +1142,12 @@ impl<'checked> Elaborator<'checked> {
         if theta.len() != self.world.fn_info(id).generics as usize {
             return outside("a call whose type arguments the checker did not record");
         }
+        if theta.iter().any(has_param) {
+            return match self.erased_ancestor(id) {
+                Some(code) => Ok(code),
+                None => outside("a call whose type-dependent body remains open"),
+            };
+        }
         if let Some((_, code)) = self
             .code_of
             .get(&id)
@@ -1129,7 +1161,7 @@ impl<'checked> Elaborator<'checked> {
                 .iter()
                 .any(|ty| exceeds_instance(ty, std::iter::empty()))
         {
-            return Ok(self.declare(id, InstanceKey::Oversized));
+            return Ok(self.erased_for(id));
         }
         let theta: Rc<[Ty]> = theta.into();
         let code = self.declare(id, InstanceKey::Function(id, Rc::clone(&theta)));
@@ -1144,12 +1176,34 @@ impl<'checked> Elaborator<'checked> {
         let mut asking = self.current;
         while let Some(code) = asking {
             let origin = &self.origins[code as usize];
-            if matches!(origin.instance, InstanceKey::Function(function, _) if function == id) {
+            if matches!(origin.instance, InstanceKey::Function(function, _) | InstanceKey::Erased(function) if function == id)
+            {
                 return true;
             }
             asking = origin.parent;
         }
         false
+    }
+
+    fn erased_ancestor(&self, id: FnId) -> Option<u32> {
+        let mut asking = self.current;
+        while let Some(code) = asking {
+            let origin = &self.origins[code as usize];
+            if matches!(origin.instance, InstanceKey::Erased(function) if function == id) {
+                return Some(code);
+            }
+            asking = origin.parent;
+        }
+        None
+    }
+
+    fn erased_for(&mut self, id: FnId) -> u32 {
+        if let Some(code) = self.erased_of.get(&id) {
+            return *code;
+        }
+        let code = self.declare(id, InstanceKey::Erased(id));
+        self.erased_of.insert(id, code);
+        code
     }
 
     fn reserve(&mut self, instance: InstanceKey, code: Code) -> u32 {
@@ -1276,11 +1330,12 @@ impl<'checked> Elaborator<'checked> {
         let mut scope = self.scope_for(module, expr, instance, result);
         let mut entry = Vec::new();
         if thunk {
-            for (index, ty) in captures.iter().enumerate() {
+            let dictionaries = scope.instance.witnesses.len();
+            for (index, ty) in captures.iter().enumerate().skip(dictionaries) {
                 if ty.as_ref().is_some_and(|ty| self.linear(&scope, ty)) {
                     let slot = scope.fresh();
                     scope.moved.insert(index as u32, slot);
-                    entry.push((index as u32, slot));
+                    entry.push(((index - dictionaries) as u32, slot));
                 }
             }
         }
@@ -1493,6 +1548,9 @@ impl<'checked> Elaborator<'checked> {
             .iter()
             .map(|arg| body.instance.close(arg))
             .collect();
+        if has_param(&ty) || args.iter().any(has_param) {
+            return outside("a requirement whose conformance depends on an open type");
+        }
         let (conformance, theta) = self.entail(&ty, interface, &args)?;
         match conformance.implementations.get(requirement as usize) {
             Some(Some(function)) => Ok((*function, theta)),
@@ -1502,6 +1560,9 @@ impl<'checked> Elaborator<'checked> {
 
     /// The instance of `convert` from the one `ConvertsTo<to>` conformance `[S-ENTAIL]` selects for `from`.
     fn conversion(&mut self, from: &Ty, to: &Ty) -> Done<u32> {
+        if has_param(from) || has_param(to) {
+            return outside("a conversion whose conformance depends on an open type");
+        }
         let Some(interface) = self.world.converts_to() else {
             return stuck("a try that converts with no ConvertsTo in the prelude");
         };
@@ -1546,11 +1607,19 @@ impl<'checked> Elaborator<'checked> {
             }
             ExprKind::Int(value) => {
                 self.fire(Rule::GValue);
-                term(Term::Value(integer(Self::ty(body, id).as_ref(), *value)?))
+                let ty = Self::ty(body, id);
+                if ty.as_ref().is_some_and(has_param) {
+                    return outside("an integer literal whose type remains open");
+                }
+                term(Term::Value(integer(ty.as_ref(), *value)?))
             }
             ExprKind::Float(literal) => {
                 self.fire(Rule::GValue);
-                term(Term::Value(match Self::ty(body, id) {
+                let ty = Self::ty(body, id);
+                if ty.as_ref().is_some_and(has_param) {
+                    return outside("a float literal whose type remains open");
+                }
+                term(Term::Value(match ty {
                     Some(Ty::Raw(FloatKind::F32)) => match literal.single {
                         Some(single) => Value::Raw(Raw::F32(single.to_bits())),
                         None => return stuck("a Float32 literal binary32 cannot hold"),
@@ -1624,6 +1693,7 @@ impl<'checked> Elaborator<'checked> {
                             result,
                             &mut std::iter::once(args).chain(body.instance.layers()),
                         )
+                        .filter(|ty| !has_param(ty))
                         .map(|ty| self.flattens(ty))
                     };
                     let flattens = match body
@@ -2750,7 +2820,12 @@ impl<'checked> Elaborator<'checked> {
             })
             .collect();
         let mut captures = Vec::with_capacity(info.captures.len());
-        for (index, source) in info.captures.iter().enumerate() {
+        for (index, source) in info
+            .captures
+            .iter()
+            .enumerate()
+            .skip(body.instance.witnesses.len())
+        {
             let moved = thunk
                 && types[index]
                     .as_ref()
@@ -3021,7 +3096,7 @@ impl<'checked> Elaborator<'checked> {
                         .iter()
                         .any(|ty| exceeds_instance(ty, body.instance.layers()))
                 {
-                    self.declare(*function, InstanceKey::Oversized)
+                    self.erased_for(*function)
                 } else {
                     self.code_for(
                         *function,
@@ -3134,6 +3209,9 @@ impl<'checked> Elaborator<'checked> {
         (module, instance): &(ModuleId, Instance<'checked>),
         expr: ExprId,
     ) -> Done<T> {
+        if instance.theta.iter().any(has_param) {
+            return outside("a default whose type argument remains open");
+        }
         let module = *module;
         let mut scope = Body {
             module,
