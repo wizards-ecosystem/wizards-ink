@@ -2,6 +2,7 @@
 
 - Status: accepted
 - Date: 2026-12-05
+- Amended by: [ADR-0254](0254-the-object-target-is-independent-of-the-build-host.md) in item 6 (Cranelift object targets)
 - Amended by: [ADR-0236](0236-native-code-holds-machine-values-and-runs-each-task-on-its-own-stack.md) in items 4, 6, 9 and 10
 - Amended by: [ADR-0237](0237-a-launch-is-derived-from-the-verified-image-it-runs.md) (a launch is derived from the verified image's code)
 - Amends: [ADR-0012](0012-generics-in-v01.md) (polymorphic recursion keeps one erased instance),

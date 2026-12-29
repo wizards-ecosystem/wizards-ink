@@ -1,6 +1,7 @@
 # ADR-0202: Four records follow the M2 audit
 
 - Status: accepted
+- Amended by: [ADR-0253](0253-macos-process-identities-use-their-start-time-and-boot.md) for macOS child identity
 - Date: 2026-11-14
 - Amends: [ADR-0185](0185-a-host-wait-is-a-completion-the-driver-reports.md) in when the scheduler
   polls the driver, [ADR-0186](0186-a-child-process-runs-with-host-authority-and-the-launch-says-so.md)

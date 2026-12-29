@@ -264,6 +264,7 @@ decision instead.
 | [0251](0251-failure-reports-keep-secret-text-hidden-at-capacity.md) | Bounded text redaction covers entry errors and withholds long diagnostic strings after its capacity is reached |
 | [0252](0252-task-records-share-the-guest-memory-budget.md) | Child task records, inherited call traces and scope entries share the guest memory budget |
 | [0253](0253-macos-process-identities-use-their-start-time-and-boot.md) | macOS process identities use a start time and boot token so a runner can check and terminate its live child |
+| [0254](0254-the-object-target-is-independent-of-the-build-host.md) | The object writer enables the target instruction set on every build host |
 
 ## Researched and not taken
 

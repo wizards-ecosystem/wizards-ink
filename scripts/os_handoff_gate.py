@@ -42,7 +42,7 @@ HOST_BUDGET = {
 RUNTIME_BUDGET = {
     "wizexec": ({"wizir", "cap-std", "corosensei", "libc", "rustix", "windows-sys", "getrandom"}, {"serde", "serde_json"}),
     "wizvm": ({"wizir", "wizexec", "wizcomp"}, {"serde"}),
-    "wizgen": ({"wizir", "wizexec", "cranelift"}, set()),
+    "wizgen": ({"wizir", "wizexec", "cranelift", "cranelift-codegen"}, set()),
     "wizcomp": ({"wizir", "wizexec", "wasmtime", "wasmparser"}, set()),
     "wizbin": ({"wizir", "wizexec", "wizrt"}, set()),
     "wizbin-component": ({"wizir", "wizexec", "wizbin", "wizcomp"}, set()),
@@ -107,6 +107,13 @@ def check_dependencies(root):
                 failures.append(f"{crate} depends on {name}, outside its budget")
         if any("custom-build" in t["kind"] for t in package["targets"]):
             failures.append(f"{crate} must not have a build script")
+    if "wizgen" in packages:
+        nodes = {node["id"]: {edge["name"]: edge["pkg"] for edge in node["deps"]}
+                 for node in metadata["resolve"]["nodes"]}
+        generator = nodes[packages["wizgen"]["id"]]
+        codegen = generator.get("cranelift_codegen")
+        if not codegen or codegen != nodes.get(generator.get("cranelift"), {}).get("cranelift_codegen"):
+            failures.append("wizgen must use the same code generator as cranelift")
     if "wizbin" in packages:
         for name in reached_packages(metadata, packages["wizbin"]["id"]):
             if name in {"wizbin-component", "wizcomp"} or name.startswith("wasmtime"):
