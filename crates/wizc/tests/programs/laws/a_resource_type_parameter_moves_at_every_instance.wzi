@@ -137,6 +137,8 @@ fn main() uses io {
     every(fn(name) { keeper(filled(name)) }, fn(_holds) { print("used") })
     print("a method of a bound")
     through_a_bound(Line(messages: filled("replaced")))
+    var channels = [filled("first removed"), filled("last removed")]
+    channels.truncate(0)
     print("a default")
     with_a_default(filled("beside a default"))
     passing_on(filled("beside a passed default"))

@@ -82,6 +82,8 @@ refill ends
 report ends
 closed refilled
 bound calls end
+closed last removed
+closed first removed
 a default
 default ends
 closed beside a default

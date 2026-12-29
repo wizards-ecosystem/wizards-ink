@@ -1321,10 +1321,11 @@ impl<'program> Machine<'program> {
                     None => value,
                 };
                 self.fire(Rule::RLocal);
-                if let Err(fault) = self.write(&fixed, value) {
+                let mut displaced = Vec::new();
+                if let Err(fault) = self.write(&fixed, value, &mut displaced) {
                     return self.fault(fault, Rule::RLocal);
                 }
-                self.control = Control::Value(Value::unit());
+                self.unwind_values(displaced, site, Pending::Value(Value::unit()));
                 self.release_channels(site);
             }
             Frame::Evaluate(site) => self.abandon(value, site, Pending::Value(Value::unit())),
@@ -2002,7 +2003,21 @@ impl<'program> Machine<'program> {
         Ok(std::mem::replace(place, Value::Hole))
     }
 
-    fn write(&mut self, fixed: &Fixed, value: Value) -> Result<(), Fault> {
+    fn write(
+        &mut self,
+        fixed: &Fixed,
+        value: Value,
+        displaced: &mut Vec<Value>,
+    ) -> Result<(), Fault> {
+        let mut release = |old: Value| {
+            if owns_leaf(&old) {
+                return Err(Fault::Overwritten);
+            }
+            if old.holds() {
+                displaced.push(old);
+            }
+            Ok(())
+        };
         if let Some((last @ (Step::Index(..) | Step::Range { .. }), path)) = fixed.path.split_last()
         {
             let prefix = Fixed {
@@ -2036,12 +2051,7 @@ impl<'program> Machine<'program> {
                     return Err(Fault::NoRule("a write of no list into a list's range"));
                 };
                 let (from, to) = selected(last, items.len())?;
-                let removed = items.splice(from, to, more);
-                return if owns_leaf(&Value::List(removed)) {
-                    Err(Fault::Overwritten)
-                } else {
-                    Ok(())
-                };
+                return release(Value::List(items.splice(from, to, more)));
             }
         }
         if let Some((Step::Key(key, _), path)) = fixed.path.split_last() {
@@ -2052,19 +2062,10 @@ impl<'program> Machine<'program> {
             let Value::Map(entries) = self.at_mut(&prefix)? else {
                 return Err(Fault::NoRule("a key of a value that is no map"));
             };
-            let old = entries.insert(key.clone(), value);
-            return if old.as_ref().is_some_and(owns_leaf) {
-                Err(Fault::Overwritten)
-            } else {
-                Ok(())
-            };
+            return entries.insert(key.clone(), value).map_or(Ok(()), release);
         }
         let place = self.at_mut(fixed)?;
-        let old = std::mem::replace(place, value);
-        if owns_leaf(&old) {
-            return Err(Fault::Overwritten);
-        }
-        Ok(())
+        release(std::mem::replace(place, value))
     }
 
     fn next_argument(&mut self, mut args: Args) -> Stepped {
@@ -2291,8 +2292,9 @@ impl<'program> Machine<'program> {
             }
         }
         self.store.truncate(act.base);
+        let mut held = ret.temps;
         for (fixed, value) in written {
-            if let Err(fault) = self.write(&fixed, value) {
+            if let Err(fault) = self.write(&fixed, value, &mut held) {
                 return self.fault(fault, Rule::RCall);
             }
         }
@@ -2301,7 +2303,7 @@ impl<'program> Machine<'program> {
         }
         let site = self.leave_frame(ret.root);
         self.fire(Rule::RCall);
-        self.unwind_values(ret.temps, site, Pending::Value(value));
+        self.unwind_values(held, site, Pending::Value(value));
         drop(act);
         self.release_channels(site);
         Ok(())
@@ -2393,14 +2395,14 @@ impl<'program> Machine<'program> {
         &mut self,
         prim: Prim,
         writeback: Vec<(Fixed, bool)>,
-        temps: Vec<Value>,
+        mut temps: Vec<Value>,
         site: Site,
         outcome: Outcome,
     ) -> Stepped {
         match outcome {
             Outcome::Done { value, inout, rest } => {
                 for ((fixed, _), value) in writeback.into_iter().zip(inout) {
-                    if let Err(fault) = self.write(&fixed, value) {
+                    if let Err(fault) = self.write(&fixed, value, &mut temps) {
                         return self.fault(fault, Rule::PPure);
                     }
                 }
@@ -2424,7 +2426,7 @@ impl<'program> Machine<'program> {
                         ));
                     }
                     let original = rest.remove(0);
-                    if let Err(fault) = self.write(&fixed, original) {
+                    if let Err(fault) = self.write(&fixed, original, &mut temps) {
                         return self.fault(fault, Rule::PPure);
                     }
                 }
