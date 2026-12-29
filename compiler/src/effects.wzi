@@ -1298,15 +1298,8 @@ fn arguments(s: Syntax, node: NodeId) -> List<(NodeId, Bool)> {
     var found = List<(NodeId, Bool)>()
     match view.kind(s, node) {
         CallExpr => {
-            let list = view.child(s, node, ArgList) ?? return found
-            for arg in view.children_of(s, list, Arg) {
-                let value = view.children(s, arg).get(0) ?? continue
-                if view.kind(s, value) == RefExpr {
-                    let inner = view.children(s, value).get(0) ?? continue
-                    found.push((inner, true))
-                } else {
-                    found.push((value, false))
-                }
+            for arg in view.arguments(s, node) {
+                found.push((arg.value, arg.by_ref))
             }
         }
         TryExpr => {

@@ -937,14 +937,14 @@ fn call_occurrences(
     if let Some((identity, class)) = target {
         body_reference(unit, body, &found, callee, identity, class)
     }
-    let list = view.child(s, node, NodeKind.ArgList) ?? return
-    let args = view.children_of(s, list, NodeKind.Arg)
+    let args = view.arguments(s, node)
     for param in 0..call.sources.len() {
         if let typed.Source.Given(written) = call.sources[param] {
-            let argument = args.get(written) ?? continue
-            if view.has_token(s, argument, TokenKind.DotDot) {
+            let arg = args.get(written) ?? continue
+            if arg.update {
                 continue
             }
+            let argument = arg.node
             match call.callee {
                 Callee.CallsFunction(id) => {
                     let formal =

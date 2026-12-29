@@ -5096,54 +5096,25 @@ fn is_failed(c: inout Checker, ty: TypeId) -> Bool {
     c.world.types.kind(found) == Failed
 }
 
-fn arguments(c: inout Checker, list: NodeId?) -> List<Argument> {
+fn arguments(s: Syntax, node: NodeId) -> List<Argument> {
     var found = List<Argument>()
-    let written = list ?? return found
-    for arg in view.children_of(c.s, written, Arg) {
-        let value = view.children(c.s, arg).get(0) ?? continue
-        let update = view.has_token(c.s, arg, DotDot)
-        let label = if view.has_token(c.s, arg, Colon) {
-            view.words(c.s, arg).get(0)
+    for arg in view.arguments(s, node) {
+        let label = if view.has_token(s, arg.node, Colon) {
+            view.first_word(s, arg.node)
         } else {
             None
         }
-        let at = found.len()
-        if view.kind(c.s, value) == RefExpr {
-            let inner = view.children(c.s, value).get(0) ?? continue
-            found.push(Argument(value: inner, at, label, by_ref: true, update))
-        } else {
-            found.push(Argument(value, at, label, by_ref: false, update))
-        }
+        found.push(
+            Argument(
+                value: arg.value,
+                at: found.len(),
+                label,
+                by_ref: arg.by_ref,
+                update: arg.update,
+            ),
+        )
     }
-    based_first(found)
-}
-
-/// The arguments with a misplaced `..base` read as stage 0 reads them once `update-base` is
-/// reported: only the first argument updates, and when it does not, the first misplaced base
-/// moves ahead of the others.
-fn based_first(written: List<Argument>) -> List<Argument> {
-    var found = written
-    var misplaced: Int? = None
-    for at in 1..found.len() {
-        if found[at].update {
-            found[at].update = false
-            if misplaced.is_none() {
-                misplaced = Some(at)
-            }
-        }
-    }
-    if updates(found) {
-        return found
-    }
-    let from = misplaced ?? return found
-    var base = found.remove(from)
-    base.update = true
-    var ordered = [base]
-    ordered.extend(found)
-    for at in 0..ordered.len() {
-        ordered[at].at = at
-    }
-    ordered
+    found
 }
 
 /// A call, its facts recorded under its node for the target its typing chooses.
@@ -5211,7 +5182,7 @@ fn call_at(
 ) -> TypeId {
     let written = parts.get(0) ?? return c.world.types.failed()
     let callee = view.callee(c.s, node) ?? return c.world.types.failed()
-    let args = arguments(&c, view.child(c.s, node, ArgList))
+    let args = arguments(c.s, node)
     match view.kind(c.s, callee) {
         FieldExpr => method(&c, node, callee, args, expected)
         NameExpr => {
