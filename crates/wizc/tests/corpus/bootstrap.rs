@@ -547,12 +547,13 @@ fn benchmark_pins(
     let mut images = verified.into_inner().unwrap();
     for case in &cases {
         let label = &case.label;
-        eprintln!("checking standalone {label}");
+        eprintln!("linking standalone {label}");
         let (bytes, expected) = images.remove(label).expect("the verified benchmark image");
         let built = built_of(case, None).expect("stage 0 checks the benchmark");
         let program = image::decode(&bytes).expect("the benchmark image verifies");
         let executable = link_program(toolchain, &super::derived(&built, &program), &program)
             .unwrap_or_else(|error| panic!("cannot build {label}: {error:?}"));
+        eprintln!("comparing standalone {label} with the VM");
         let ran = compare_executable(case, toolchain, &built, &executable, StandaloneWorld::Plain)
             .unwrap_or_else(|error| panic!("{label}: {error:?}"));
         assert_eq!(ran.stdout, expected.stdout, "{label}: executable stdout");

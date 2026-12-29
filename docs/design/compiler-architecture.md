@@ -1594,7 +1594,9 @@ Without `--against` it rebuilds `HEAD` and records the digests for another host 
 Run the [seed replay workflow](../../.github/workflows/seed-replay.yml) on the candidate
 revision, or name a tag to rebuild. A fresh GitHub-hosted runner collects the archives, then
 rebuilds from them as an unprivileged user in a new Linux network namespace with no external
-interface. The public repository's `seed-replay` artifact keeps the complete `inputs/` directory
+interface. A systemd scope limits the rebuild to 80% of physical memory with no swap, so the
+runner can report a failed build. The log includes elapsed time and peak resident size.
+The public repository's `seed-replay` artifact keeps the complete `inputs/` directory
 and `rebuilt/replay.json` with the address of the run. Download that receipt from the workflow
 and give it with the parts of the night at the same commit. The receipt is not authenticated,
 so the command cannot tell an edited one.

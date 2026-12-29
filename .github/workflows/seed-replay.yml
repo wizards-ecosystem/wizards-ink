@@ -40,10 +40,12 @@ jobs:
         run: |
           manifest="$RUNNER_TEMP/inputs/seed.json"
           pin=$(sha256sum "$manifest" | cut -d' ' -f1)
-          sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --clear-groups \
+          sudo systemd-run --scope -p MemoryHigh=70% -p MemoryMax=80% -p MemorySwapMax=0 \
+            unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --clear-groups \
             env -i HOME="$HOME" PATH=/usr/bin:/bin LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}" \
             GITHUB_SERVER_URL="$GITHUB_SERVER_URL" GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_RUN_ID="$GITHUB_RUN_ID" \
-            "$(command -v python)" scripts/seed.py --manifest "$manifest" --manifest-sha256 "$pin" \
+            /usr/bin/time -f 'offline rebuild: %e seconds, max RSS %M KiB, exit %x' \
+            nice -n 10 "$(command -v python)" scripts/seed.py --manifest "$manifest" --manifest-sha256 "$pin" \
             --record-only --out "$RUNNER_TEMP/rebuilt"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
