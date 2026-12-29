@@ -81,26 +81,28 @@ impl<'session> Projection<'session, '_> {
         append_prepaid_text(meter, &mut signature, &mut capacity, "{\n")?;
         match id {
             TypeDef::Struct(id) => {
-                for (name, ty) in &world.struct_info(id).fields {
+                let info = world.struct_info(id);
+                for (name, ty) in &info.fields {
                     meter.work(1)?;
                     append_prepaid_text(meter, &mut signature, &mut capacity, "    ")?;
                     append_prepaid_text(meter, &mut signature, &mut capacity, name)?;
                     append_prepaid_text(meter, &mut signature, &mut capacity, ": ")?;
-                    let shown = self.show(ty)?;
+                    let shown = self.show_with_params(ty, &info.generic_names)?;
                     append_and_retire_text(meter, &mut signature, &mut capacity, shown)?;
                     append_prepaid_text(meter, &mut signature, &mut capacity, "\n")?;
                     self.push_referenced_types(ty, &mut nested, &mut nested_capacity)?;
                 }
             }
             TypeDef::Enum(id) => {
-                for (name, payload) in &world.enum_info(id).variants {
+                let info = world.enum_info(id);
+                for (name, payload) in &info.variants {
                     meter.work(1)?;
                     append_prepaid_text(meter, &mut signature, &mut capacity, "    ")?;
                     append_prepaid_text(meter, &mut signature, &mut capacity, name)?;
                     for (index, ty) in payload.iter().enumerate() {
                         let before = if index == 0 { "(" } else { ", " };
                         append_prepaid_text(meter, &mut signature, &mut capacity, before)?;
-                        let shown = self.show(ty)?;
+                        let shown = self.show_with_params(ty, &info.generic_names)?;
                         append_and_retire_text(meter, &mut signature, &mut capacity, shown)?;
                         self.push_referenced_types(ty, &mut nested, &mut nested_capacity)?;
                     }

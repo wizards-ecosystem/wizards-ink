@@ -483,12 +483,19 @@ impl Projection<'_, '_> {
     }
 
     pub(super) fn show_fn(&self, id: FnId, ty: &Ty) -> Result<String, CompilerError> {
-        let info = self.view.checked.world.fn_info(id);
+        self.show_with_params(ty, &self.view.checked.world.fn_info(id).generic_names)
+    }
+
+    pub(super) fn show_with_params(
+        &self,
+        ty: &Ty,
+        params: &[String],
+    ) -> Result<String, CompilerError> {
         display_owned_type(
             ty,
             &WithParams {
                 names: &self.view.checked.world,
-                params: &info.generic_names,
+                params,
             },
             self.meter(),
         )
