@@ -1,7 +1,7 @@
 // rules: G-PLACE, S-BIND, S-CALL, E-PLACE, R-CONTEXT, R-CALL
 // inout: a function that mutates its caller's variable: explicit at both ends.
 
-fn sort(list: inout List<Int>) {
+fn insertion_sort(list: inout List<Int>) {
     // Insertion sort, in place
     var i = 1
     while i < list.len() {
@@ -23,7 +23,7 @@ fn add_bonus(score: inout Int, bonus: Int) {
 fn main() uses io {
     var scores = [42, 7, 99, 13, 58]
 
-    sort(&scores) // the & says: this call mutates scores
+    insertion_sort(&scores) // the & says: this call mutates scores
     print("sorted: {scores}")
 
     var total = 90
@@ -33,6 +33,6 @@ fn main() uses io {
 
 test "sort works in place" {
     var xs = [3, 1, 2]
-    sort(&xs)
+    insertion_sort(&xs)
     assert xs == [1, 2, 3]
 }
