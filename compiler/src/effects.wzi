@@ -806,11 +806,11 @@ fn walk(r: Reading, meter: inout Meter) -> Walk {
     w
 }
 
-/// The nodes inside a function refused where it stands, which the body around it never runs.
+/// Nodes inside a discarded syntax subtree are absent from the lowered body.
 fn refused_rows(s: Syntax, low: Int, high: Int) -> Set<Int> {
     var inside = Set<Int>()
     for at in low..high {
-        if s.tree.kinds[at] == RejectedFunction {
+        if s.tree.kinds[at] == RejectedFunction || s.tree.kinds[at] == ErrorTree {
             for within in at - s.tree.size[at] + 1..at {
                 inside.add(within)
             }
@@ -827,6 +827,11 @@ fn visit(r: Reading, w: inout Walk, node: NodeId) {
     match view.kind(s, node) {
         LetStmt => bind_let(r, &w, node, frame)
         AssignStmt => assign(r, &w, node, frame)
+        RefExpr => {
+            if let Some(place) = view.children(s, node).get(0) {
+                lend(r, &w, frame, place)
+            }
+        }
         ForStmt if walks_map(r, node) => absorb(&w, frame, allocation())
         _ => {}
     }
@@ -1328,7 +1333,9 @@ fn called(r: Reading, w: inout Walk, node: NodeId, frame: Int, call: typed.Call)
     let receiver = receiver_of(s, node)
     let at = view.start(s, node)
     for lent in call.inouts {
-        lend(r, &w, frame, lent.place, lent.ty)
+        if call.sources.get(lent.param) == Some(FromReceiver) {
+            lend(r, &w, frame, lent.place)
+        }
     }
     match call.callee {
         CallsFunction(callee) => {
@@ -1485,15 +1492,13 @@ fn default_value(r: Reading, callee: Int, param: Int) -> Summary {
 
 /// A slot lent to an `inout` parameter may hold whatever its row admits when the call writes it
 /// back.
-fn lend(r: Reading, w: inout Walk, frame: Int, arg: NodeId, ty: TypeId) {
+fn lend(r: Reading, w: inout Walk, frame: Int, arg: NodeId) {
     let place = view.unwrapped(r.site.s, arg)
     let row = place.index - r.site.body.first
     let target = place_of(r.site, frame, r.site.body.names[row]) ?? return
-    if let Some(found) = structural(r.p.found, Some(ty), w.rows) {
-        let (into, slot) = target
-        bind(&w, target, found)
-        for from in row_leads(r, Some(ty)) {
-            lead(&w, InSlot(into, slot), from)
+    if let Some(ty) = slot_type(r.site, target) {
+        if let Callable(_, _, _) = r.p.found.types.kind(ty) {
+            bind_row(r, &w, target)
         }
     }
 }

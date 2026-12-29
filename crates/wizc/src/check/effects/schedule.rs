@@ -29,6 +29,7 @@ enum Step<'statement> {
     /// A default left out of a call, whose value reaches what it holds whatever its parameter does with it.
     Held(FnId, ExprId),
     CallTarget(ExprId, Option<ExprId>, Option<CallTarget>),
+    Supervise(ExprId, u32),
     /// The end of a `scope`, back in the one around it.
     LeaveScope(Option<ExprId>),
     Closure {
@@ -149,6 +150,9 @@ impl<'budget> Walk<'budget> {
                 Step::CallTarget(expr, callee, target) => {
                     self.call_target(expr, callee, target, &mut pending)?;
                 }
+                Step::Supervise(thunk, at) => {
+                    self.schedule_spawn(thunk, SourceKind::Supervise, Some(at), &mut pending)?;
+                }
                 Step::LeaveScope(outer) => self.waiting = outer,
                 Step::Closure {
                     expr,
@@ -262,8 +266,8 @@ impl<'budget> Walk<'budget> {
                 self.schedule_spawn(*thunk, SourceKind::Scope, self.scope_end(), pending)?;
             }
             ExprKind::Supervise { policy, thunk } => {
-                let at = Some(self.start(expr));
-                self.schedule_spawn(*thunk, SourceKind::Supervise, at, pending)?;
+                let at = self.start(expr);
+                pending.push(|| Step::Supervise(*thunk, at))?;
                 if let Some(policy) = policy {
                     pending.push_value(*policy)?;
                 }
