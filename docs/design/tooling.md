@@ -1,6 +1,6 @@
 # Tooling and the wzi CLI
 
-`wzi` is the one toolchain binary: the formatter, test runner, documentation generator,
+`wzi` is the toolchain's command: the formatter, test runner, documentation generator,
 and query servers ship with the compiler and read its model directly.
 
 They are part of the language rather than separate projects. This page records what each

@@ -141,19 +141,19 @@ it ran. Raw samples from one machine do not establish a general latency distribu
 met Tier A on the desktop. On the laptop, [`80cf76c`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/benchmarks/scale/RESULTS.md#candidate-80cf76c-on-the-laptop-reference-machine)
 opened in 7.246 s, inside the original laptop allowance of 7.41 s and above the 5 s reference value.
 
-The [December 29 record](RESULTS.md#stage-0-editor-operations) measures three projects of
+The [December 30 record](RESULTS.md#stage-0-editor-operations) measures three projects of
 1,002,500 to 1,053,377 lines on the Intel Core i7-10510U machine named in the
-[companion linked run](../LINKED_RESULTS.md). One cold open per shape at `6de30fe9f` took 37.813 to
-41.071 seconds, within Tier B's 60-second reference. Single no-op edits took 12.202 to
-14.997 ms, one-token edits took 3.826 to 14.368 seconds, completions took 14.790 to
-16.776 seconds, and renames took 18.418 to 27.633 seconds. Those four operations exceed
-Tier B's reference values. Hover took 7.038 to 10.693 ms, crossing the 10 ms reference in
-one shape. The benchmark process peaked at 7.276 to 8.719 GiB. All eight repeated edits
+[companion linked run](../LINKED_RESULTS.md). One cold open per shape at `7102d0da1` took 37.512 to
+38.400 seconds, within Tier B's 60-second reference. Single no-op edits took 12.643 to
+15.786 ms, one-token edits took 3.789 to 13.851 seconds, completions took 14.674 to
+22.114 seconds, and renames took 18.298 to 25.648 seconds. Those four operations exceed
+Tier B's reference values. Hover took 10.151 to 12.481 ms, exceeding the 10 ms reference
+in all three shapes. The benchmark process peaked at 7.244 to 8.765 GiB. All eight repeated edits
 and all 32 replies from four clients completed for each shape. Each cold open and named
 editor operation is one sample. The repeated-edit and client percentiles use their
 recorded samples. Timing began after the one-minute host load fell below 0.3. The
 retained raw record has SHA-256
-`43fc7baa09f38eb3343aa9c8e559b81a0d8acb7fc3e1235c6a70f97b4625846d`;
+`72f596ec7941a35ca54e8026c530ca19f07960d10241d186420b51fa14b94ff3`;
 the generated table names the derived formatter record's digest. These measurements run
 the three editor shapes directly; they do not rerun the VM instruction-counter suite.
 Semantic reuse counts and opaque identities come from the integrated checker API. The compiler's independent semantic and rollback controls are separate

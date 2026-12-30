@@ -156,10 +156,10 @@ from 0.201 times Go for shared copy-on-write to 15.988 times Go for task fanout.
 on six of seven workloads. The [full results](benchmarks/memory/RESULTS.md) include every row,
 ranges, counters and the raw record's hash. `wzi run` executes on the VM.
 
-The [December 29 benchmarks](benchmarks/README.md#measured-results) cover 19 linked native
+The [December 29 and 30 benchmarks](benchmarks/README.md#measured-results) cover 19 linked native
 programs, the VM and three projects of over a million lines each. On the Core i7-10510U,
-stage 0 at `6de30fe9f` opened the projects in 37.813 to 41.071 seconds. One-token edits
-took 3.826 to 14.368 seconds. Each operation has one sample per shape
+stage 0 at `7102d0da1` opened the projects in 37.512 to 38.400 seconds. One-token edits
+took 3.789 to 13.851 seconds. Each operation has one sample per shape
 ([scale results](benchmarks/scale/RESULTS.md#stage-0-editor-operations)).
 The [M1 measurements](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/benchmarks/scale/RESULTS.md)
 used smaller projects. [ADR-0176](docs/decisions/0176-performance-numbers-are-information-not-doors.md)

@@ -23,7 +23,8 @@ python3 benchmarks/run.py results RUN.json   # rewrites that suite's RESULTS.md
 
 ## Measured results
 
-All three December 29 runs used the same Intel Core i7-10510U machine.
+The December 29 linked and runtime runs and the December 30 compiler run used the same
+Intel Core i7-10510U machine.
 
 - The [linked native results](LINKED_RESULTS.md) cover 19 standalone executables built by
   the self-hosted compiler from `dc80a5f35`. The workloads and harness came from
