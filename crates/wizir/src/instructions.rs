@@ -53,7 +53,7 @@ macro_rules! instructions {
             43 JumpIfTrue(reg: Reg, target: u32),
             #[doc = "Branches when an exclusive integer range has reached its limit."]
             44 JumpIfIntGe(left: Reg, right: Reg, target: u32),
-            #[doc = "Increments a proven-exclusive integer range index and takes its loop's back-edge."]
+            #[doc = "Increments an integer range index with overflow checking and takes its loop's back-edge."]
             45 IncrementInt(reg: Reg, target: u32),
             46 Return(reg: Reg),
             #[doc = "Scratch register, plan: structurally closes one reverse-lexical scope plan."]
