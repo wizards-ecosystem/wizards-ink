@@ -1,5 +1,5 @@
 lock = "wizzy.lock-v1"
-toolchain = { version = "0.3.0" }
+toolchain = { version = "0.5.0" }
 root = { name = "inventory" }
 
 [[package]]
