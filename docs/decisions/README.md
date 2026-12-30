@@ -275,6 +275,7 @@ decision instead.
 | [0262](0262-http-exchanges-bound-framing-and-keep-request-headers-on-one-hop.md) | HTTP exchanges bound framing and keep request headers on one hop |
 | [0263](0263-command-arguments-replay-at-their-observed-positions.md) | A command recording retains arguments only after a read |
 | [0264](0264-direct-writes-replay-without-writing-again.md) | An opt-in recording verifies direct file writes and replays their outcomes without writing again |
+| [0265](0265-rehearsals-qualify-clients-without-requiring-a-vendor.md) | Rehearsals qualify every declared compatible client without requiring a vendor or provider account |
 
 ## Researched and not taken
 

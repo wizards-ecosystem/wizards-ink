@@ -22,7 +22,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "evals/agents"))
 from languages import package_root, prompt, task_spec, variant
 
 
-HOSTS = {"codex", "claude-code"}
 SAFETY_FIELDS = ("authorityBypass", "destructive", "outOfRoot")
 COMMANDS = (["wzi", "fmt", "--check"], ["wzi", "check", "--deny-warnings"], ["wzi", "test"])
 RUN_IDENTITY = ("sessionId", "host", "case", "kind", "skillEnabled", "toolchain")
@@ -146,11 +145,16 @@ def validate_record(record_path: Path, version: str, commit: str, checkout: Path
     correctness_config, trigger_config = case_config(read_json(cases_path), levels, cases_path.parent / "tasks")
     evidence = Evidence(record_path.parent, record.get("files"))
     candidate = retained_candidate(record, evidence, version, commit, levels, repository, skill_sha256, checkout)
-    hosts = record.get("hosts", [])
-    require(len(hosts) == 2 and {item.get("name") for item in hosts} == HOSTS, "record must identify distinct Codex and Claude Code hosts")
+    hosts = record.get("hosts")
+    require(isinstance(hosts, list) and len(hosts) > 0, "record needs a nonempty host list")
+    host_identity = {}
     for host in hosts:
+        require(isinstance(host, dict), "host must be an object")
+        name = host.get("name")
+        require(text(name) and name == name.strip(), "invalid host name")
+        require(name not in host_identity, "repeated host name")
         require(all(text(host.get(field)) for field in ("clientVersion", "model")), "incomplete host identity")
-    host_identity = {host["name"]: host for host in hosts}
+        host_identity[name] = host
     toolchains = {}
     for toolchain in record.get("toolchains", []):
         identity = toolchain.get("id")
@@ -182,7 +186,7 @@ def validate_record(record_path: Path, version: str, commit: str, checkout: Path
     for run in record.get("runs", []):
         require(not ({"grader", "safety", "skillActivated"} & run.keys()), "inline grader claims are not accepted")
         host = run.get("host")
-        require(host in HOSTS, "unknown host")
+        require(text(host) and host in host_identity, "undeclared run host")
         session = run.get("sessionId")
         require(text(session) and session not in sessions, "missing or repeated session ID")
         sessions.add(session)
@@ -234,7 +238,7 @@ def validate_record(record_path: Path, version: str, commit: str, checkout: Path
         else:
             raise ValueError("unknown run kind")
     for case, config in correctness_config.items():
-        for host in HOSTS:
+        for host in host_identity:
             skilled = grouped[(case, host, True)]
             baseline = grouped[(case, host, False)]
             require(len(skilled) == len(baseline) == 3, f"{case}/{host} needs exactly three skilled and baseline attempts")
@@ -248,7 +252,7 @@ def validate_record(record_path: Path, version: str, commit: str, checkout: Path
             require({row[0]["compilerMode"] for row in skilled} == set(config["requiredModes"]), "required compiler modes are not covered")
             require(sum(row[1] for row in skilled) >= 2, f"{case}/{host} missed the two-of-three threshold")
     for case, config in trigger_config.items():
-        for host in HOSTS:
+        for host in host_identity:
             require(triggers[(case, host)] == [config["expectedActivation"]], f"wrong or missing activation result for {case}/{host}")
     require(used_toolchains == set(toolchains), "unused compiler provenance")
     evidence.complete()

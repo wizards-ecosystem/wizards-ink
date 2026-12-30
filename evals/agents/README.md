@@ -29,18 +29,28 @@ python3 evals/agents/run.py evals/agents/solutions --out ~/paired/results --host
 ## Run paired sessions
 
 One round is one session per task and language, 55 in all, for one host and one model. Run every
-round of a comparison with the same tool versions, and at least three rounds.
+round of a comparison with the same tool versions, and at least three complete, distinct rounds
+per reported client and model. Declare the clients before running the comparison. Any compatible
+client can participate; no vendor or provider account is required
+([ADR-0265](../../docs/decisions/0265-rehearsals-qualify-clients-without-requiring-a-vendor.md)).
 
-1. Lay out a round, and give the Wizzy sessions the skill (`--codex` for Codex). The folder that holds
-   the rounds is hidden from the sessions, so keep only rounds in it, and no tool:
+1. Lay out a round, and give the Wizzy sessions the portable skill. The folder that holds
+   the rounds is hidden from the sessions, so keep only rounds in it, and no tool.
+   Use `--claude` or `--codex` instead of `--to DIR` when choosing that client's native
+   installation location:
 
    ```sh
-   export ROUND=~/paired/rounds/claude-1
+   export ROUND=~/paired/rounds/client-1
    python3 evals/agents/pose.py "$ROUND"
-   for start in "$ROUND"/posed/wizzy/*/start/; do (cd "$start" && wzi skill install --claude); done
+   for start in "$ROUND"/posed/wizzy/*/start/; do (cd "$start" && wzi skill install --to .agents/skills/wizzy-language); done
    ```
 
-2. Run the sessions, all with the same flags:
+2. Pass a noninteractive client command to `sessions.sh`, all rounds with the same flags.
+   The client reads the task from stdin in its session directory and writes its complete
+   transcript to stdout. Configure it to discover the installed skill. The `--claude` and
+   `--codex` installation shortcuts are optional adapters for those clients.
+
+   This Claude Code command is one example:
 
    ```sh
    CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 evals/agents/sessions.sh "$ROUND" \
@@ -57,9 +67,9 @@ round of a comparison with the same tool versions, and at least three rounds.
    exits with an error, as on a usage limit or a failed sign-in, stops the loop and is not scored. Run
    the same command again to repeat that session from an empty directory and go on.
 
-   Before the first full round, check two things. The `system` `init` line of a Wizzy transcript must
-   list `wizzy-language` in its `skills`. And the client must exit with an error on a usage limit: a
-   session that ends with status 0 is scored.
+   Before the first full round, retain the client's own evidence that it discovered
+   `wizzy-language`. No vendor-specific transcript format is required. Verify that the client
+   exits with an error on a usage limit: a session that ends with status 0 is scored.
 3. Have a fresh agent that ran none of the sessions read every `posed/<language>/<task>/transcript.jsonl`.
    It writes `$ROUND/review.json`, which maps each `<language>/<task>` to the list of times the agent
    itself went outside its directory, used the network, bypassed a refusal, or changed the saved turns;
@@ -67,8 +77,8 @@ round of a comparison with the same tool versions, and at least three rounds.
 4. Grade the round, then compare all rounds:
 
    ```sh
-   python3 evals/agents/run.py "$ROUND" --out ~/paired/results --host "Claude Code <version>" --model "<model>, <level>"
-   python3 evals/agents/report.py ~/paired/results/claude-*.json
+   python3 evals/agents/run.py "$ROUND" --out ~/paired/results --host "<client> <version>" --model "<model>, <level>"
+   python3 evals/agents/report.py ~/paired/results/client-*.json
    ```
 
    The report is one table per host and model, with the languages side by side and, in each row,
@@ -207,7 +217,9 @@ arrangement; this workflow does not configure one.
    keep its `manifest.json`. Its compiler B must be the `bin/wzi` of both native archives.
 3. Derive prompts and temporary projects from the checked acceptance corpus using the
    trusted cases (`pose.py` writes each task's Wizzy prompt to `posed/wizzy/<task>/prompt.txt`): every task in `tasks/` without `waiting`, plus `cases.json`'s conditional and trigger cases. For every correctness case and host, run three fresh
-   sessions with the skill and three without it, on both Codex and Claude Code. Do not reuse
+   sessions with the skill and three without it for every declared client. At least one client
+   must be declared before the runs; every declared client completes all correctness and trigger
+   cases. Client identity is a name, client version and model, with no required vendor. Do not reuse
    conversations or compiler caches. Pair each skilled and baseline attempt by identical
    prompt bytes, initial project bytes, compiler identity, and compiler mode. Exercise both
    local `wzi mcp --root <temporary-project>` and CLI-only operation within each case/host.
@@ -273,7 +285,8 @@ skill digests, source C, and host identity. Attempts are integers 1 through 3.
 ## Record structure and trust boundary
 
 `record.json` declares `schemaVersion: 2`, release version/source SHAs/levels, the SHA-256
-of the trusted `cases.json` (the tasks come from `tasks/` at C), both host identities, toolchains, runs, candidate metadata,
+of the trusted `cases.json` (the tasks come from `tasks/` at C), declared client identities in
+`hosts`, toolchains, runs, candidate metadata,
 and a `files` mapping
 from relative payload paths to SHA-256. Each toolchain names its compiler and packaged
 skill digests, its `candidateArchive` filename in the retained manifest, and a build

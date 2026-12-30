@@ -142,7 +142,6 @@ export async function checkMachineDocs(root = dist) {
       "full export differs from public documentation",
     );
     assert.match(full, /"make a project in Wizzy"/);
-    assert.match(full, /wzi skill install --claude.*wzi skill install --codex/);
     assert.match(full, /wzi new hello_wizzy[\s\S]+wzi run --allow io/);
     assert.match(full, /skills\/wizzy-language\.zip/);
     assert.ok(

@@ -310,8 +310,10 @@ since been removed.
   all rows including regressions, and a reproducibility script.
 - [ ] Typed-hole, query, LSP, and MCP demos name exact support and have captured protocol
   transcripts tested against the candidate.
-- [ ] The [Codex and Claude Code rehearsal](../../evals/agents/README.md) passes for the
-  candidate source and advertised levels. Its full evidence commit SHA is pinned for the
+- [ ] The [client rehearsal](../../evals/agents/README.md) passes for the
+  candidate source and advertised levels with at least one declared compatible client
+  ([ADR-0265](../decisions/0265-rehearsals-qualify-clients-without-requiring-a-vendor.md)).
+  Every declared client completes the full matrix. Its full evidence commit SHA is pinned for the
   tag workflow, and its archive digest and transcript review are retained. A reviewing fresh
   agent makes that review, which shares its model's blind spots.
 - [ ] The [press and evidence page](press.md) and the [claims matrix](claims.md) are complete and link to evidence, not screenshots

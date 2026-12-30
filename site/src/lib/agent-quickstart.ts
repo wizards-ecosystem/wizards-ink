@@ -19,7 +19,7 @@ export function agentQuickstart(url: (path: string) => string): string {
     "",
     `2. [Installation](${url("learn/installation.md")}) covers other systems. Use a new installation directory and keep bin and lib together. Install from this checkout, not from a registry package.`,
     `3. When you use a [release archive](${url("learn/release-archive.md")}) instead, take the archive and SHA256SUMS from the same GitHub release, verify the archive against its own row before extracting, and keep bin and lib together. If a step fails, report that exact blocker, and report only commands that ran.`,
-    `4. Ask: "make a project in Wizzy". Create the project, enter it, then install the matching skill with wzi skill install --claude for Claude Code or wzi skill install --codex for Codex. Use the [standalone skill ZIP](${url(skillArchive)}) for a manual setup.`,
+    `4. Ask: "make a project in Wizzy". Create the project, enter it, then install the portable skill with wzi skill install --to .agents/skills/wizzy-language. Configure any compatible client to discover that directory. The --claude and --codex shortcuts select those clients' installation locations. Use the [standalone skill ZIP](${url(skillArchive)}) for a manual setup.`,
     "5. Format, check, test, and run the project with the actual compiler:",
     "",
     "```sh",

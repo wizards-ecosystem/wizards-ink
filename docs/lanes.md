@@ -31,8 +31,9 @@ The owner may overturn any holding by a record.
   [agent reader rules](../evals/predictability/protocol.md#agent-readers).
   The repairs require [follow-up](../evals/predictability/protocol.md#follow-up-in-three-steps)
   before sign-off ([ADR-0166](decisions/0166-the-reader-study-gates-the-public-preview.md), ADR-0218).
-- G-137: the agent comparison runs on the rehearsal's hosts and models, which the owner
-  operates.
+- G-137: the comparison uses at least three complete rounds per declared client and model,
+  with identical tool versions. Any compatible client can supply the rehearsal's evidence
+  ([ADR-0265](decisions/0265-rehearsals-qualify-clients-without-requiring-a-vendor.md)).
 - G-111: the baseline is a gate record the integrator holds under ADR-0218.
 - G-139: the Windows and macOS runs of `platforms.yml` need GitHub's runners, which are free for a public repository
   ([ADR-0200](decisions/0200-the-integrator-declares-m2-on-what-a-tier-runs.md)).
