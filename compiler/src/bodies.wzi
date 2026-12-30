@@ -8115,7 +8115,7 @@ fn bind_pattern(c: inout Checker, node: NodeId, ty: TypeId) {
                             ?? Map<String, NodeId>()
                     let _ = c.world.types.meter.charge(first_bound.len() + bound.len(), 0)
                     for (name, bound_node) in bound {
-                        if !first_bound.contains(name) {
+                        if !first_bound.contains_key(name) {
                             error_at(
                                 &c,
                                 "or-pattern-bindings",
@@ -8125,7 +8125,7 @@ fn bind_pattern(c: inout Checker, node: NodeId, ty: TypeId) {
                         }
                     }
                     for (name, _) in first_bound {
-                        if !bound.contains(name) {
+                        if !bound.contains_key(name) {
                             error_at(
                                 &c,
                                 "or-pattern-bindings",
@@ -8138,7 +8138,7 @@ fn bind_pattern(c: inout Checker, node: NodeId, ty: TypeId) {
                 var merged = outer.seen
                 let _ = c.world.types.meter.charge(first_bound.len(), 0)
                 for (name, bound_node) in first_bound {
-                    if merged.contains(name) {
+                    if merged.contains_key(name) {
                         error_at(
                             &c,
                             "duplicate-binding",
@@ -8173,7 +8173,7 @@ fn bind_pattern(c: inout Checker, node: NodeId, ty: TypeId) {
                     c.sharing.map(fn(sharing) { sharing.seen }) ?? Map<String, NodeId>()
                 let _ = c.world.types.meter.charge(seen.len(), 0)
                 for (name, bound_node) in seen {
-                    if !first_names.contains(name) {
+                    if !first_names.contains_key(name) {
                         error_at(
                             &c,
                             "or-pattern-bindings",
@@ -8183,7 +8183,7 @@ fn bind_pattern(c: inout Checker, node: NodeId, ty: TypeId) {
                     }
                 }
                 for (name, _) in first_names {
-                    if !seen.contains(name) {
+                    if !seen.contains_key(name) {
                         error_at(
                             &c,
                             "or-pattern-bindings",
@@ -8282,7 +8282,7 @@ fn refutable(c: inout Checker, node: NodeId) {
 fn bind_name(c: inout Checker, node: NodeId, written: String, ty: TypeId) {
     let slot = match c.sharing {
         Some(sharing) => {
-            let first_time = !sharing.seen.contains(written)
+            let first_time = !sharing.seen.contains_key(written)
             if first_time {
                 var seen = sharing.seen
                 seen[written] = node

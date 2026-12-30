@@ -170,11 +170,11 @@ fn contains(budget: &dyn Budget, bindings: &[NamedBinding], name: &str) -> Check
     Ok(find(budget, bindings, name)?.is_some())
 }
 
-fn find<'a>(
+fn find<'bindings>(
     budget: &dyn Budget,
-    bindings: &'a [NamedBinding],
+    bindings: &'bindings [NamedBinding],
     name: &str,
-) -> CheckResult<Option<&'a NamedBinding>> {
+) -> CheckResult<Option<&'bindings NamedBinding>> {
     for binding in bindings {
         budget.work(1)?;
         if text_eq(budget, &binding.name, name)? {
