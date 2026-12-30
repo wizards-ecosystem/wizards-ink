@@ -116,11 +116,13 @@ turn takes, so the assertion is not vacuous.
 **Check.**
 
 ```sh
-cargo test --locked -p wizc --test corpus every_program_behaves_as_recorded
+WIZZY_CASES=a_scope_retires_results_between_its_owners cargo test --locked -p wizc --test corpus every_program_behaves_as_recorded
 ```
 
-Then, once and locally, lower the asserted bound below the largest batch a program reaches,
-see the runner fail naming that program, and restore it.
+Use the new multi-turn program's name instead if you add one. Then, once and locally,
+lower the asserted bound below the largest batch that program reaches, see the runner
+fail naming it, and restore the bound. At batch landing, the integrator runs the same
+command without `WIZZY_CASES` over the whole corpus.
 
 **Done when.** Every run on the VM engines fails if `max_deferred_batch` exceeds the budget;
 at least one program records more than one deferred turn; the check passes; and the pull
@@ -280,8 +282,8 @@ reaches `component-world-form` or `component-primitive`. Add one `check-fail` pr
 does, as `a_program_does_not_call_the_native_primitive.wzi` does for bindings.
 
 **Read.** The component sections of spec chapter 15; `component` in
-`crates/wizc/src/foreign/contract.rs`; `reserved` in
-`crates/wizc/src/check/effects/verify.rs`; the `component_call` entry in
+`crates/wizc/src/foreign/contract.rs`; `refuse_builtin_use` in
+`crates/wizc/src/check/infer/walk/calls.rs`; the `component_call` entry in
 `crates/wizir/src/language.toml`; and
 `crates/wizc/tests/programs/refusals/a_program_does_not_call_the_native_primitive.wzi` and
 `crates/wizc/tests/programs/core/a_component_with_no_lock_is_refused_at_instantiate.wzi`.

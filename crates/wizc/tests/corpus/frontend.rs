@@ -1958,11 +1958,12 @@ fn compare_image_on(
         Ok(program) => program,
         Err(error) => return (image, vec![format!("stage 0 mono: {error}")]),
     };
-    let reference = observe(built, case, Engine::Compiled(&mono));
+    let (reference, reference_counters) = observe_counted(built, case, Engine::Compiled(&mono));
     let alike = image.stdout == reference.stdout
         && image.stderr == reference.stderr
         && image.exit == reference.exit
-        && image.counted.allocations == image.counted.logical_frees
+        && vm_counters_balance(&counters)
+        && vm_counters_balance(&reference_counters)
         && image.counted.unpaired_releases == reference.counted.unpaired_releases
         && image.counted.cow_clones == reference.counted.cow_clones
         && image.counted.crossing_moves == reference.counted.crossing_moves

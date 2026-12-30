@@ -181,8 +181,6 @@ struct Observed {
     counted: Counted,
 }
 
-/// The guest counters both engines must agree on ([ADR-0216]); each engine may add or remove
-/// retain and release pairs, so only the releases beyond retains are compared.
 #[derive(PartialEq, Eq, Default, Debug)]
 struct Counted {
     allocations: u64,
@@ -1010,6 +1008,11 @@ fn run_on(
     (observed, counters)
 }
 
+fn vm_counters_balance(counters: &RuntimeCounters) -> bool {
+    counters.allocations == counters.logical_frees
+        && counters.retains.checked_add(counters.logical_frees) == Some(counters.releases)
+}
+
 static NATIVE_COMPARED: AtomicUsize = AtomicUsize::new(0);
 
 /// `program`, a mono image of the case, run as its executable's code loaded in process on the case's host.
@@ -1183,7 +1186,7 @@ fn execute(
     peaks.record("vm", &case.label, &counters);
     failures.extend(looked_inside("VM", resources, &counters));
     failures.extend(compare(case, &vm, bless));
-    if vm.counted.allocations != vm.counted.logical_frees {
+    if !vm_counters_balance(&counters) {
         failures.push(format!("counters do not balance: {:?}", vm.counted));
     }
     if oracle_sampled(case) {
@@ -1205,7 +1208,7 @@ fn execute(
                     "mono image diverged\n  vm:   {vm:?}\n  mono: {observed:?}"
                 ));
             }
-            if observed.counted.allocations != observed.counted.logical_frees {
+            if !vm_counters_balance(&counters) {
                 failures.push(format!(
                     "the mono image's counters do not balance: {:?}",
                     observed.counted

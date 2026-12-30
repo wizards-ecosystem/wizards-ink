@@ -28,8 +28,8 @@ arguments and check the full result against `.full.stdout`, the checksum from th
 `python3 benchmarks/run.py memory --time --go <go>` runs them ([benchmarks/README.md](../README.md)):
 it counts each workload on native code and checks the full output. On a quiet host it also
 times both implementations and checks every sample against that same output. Use
-`--only cow_unique` to select one workload. The [M1 results](RESULTS.md) predate
-the native engine in [ADR-0236](../../docs/decisions/0236-native-code-holds-machine-values-and-runs-each-task-on-its-own-stack.md).
+`--only cow_unique` to select one workload. The [results](RESULTS.md) record the native
+engine's allocation counts and its timings beside Go.
 
 Nim ARC/ORC, Swift ARC, shared-atomic stress, and the executable Wasm smoke remain separate
 rows because this Windows host has none of those toolchains and `Shared` is not in the

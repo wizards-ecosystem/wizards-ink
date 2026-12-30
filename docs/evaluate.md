@@ -176,11 +176,11 @@ The registry is a directory, so every step runs offline. Return to the checkout 
 A version that widened the public `uses` clause itself would need a new major version: `wzi publish`
 refuses a smaller one with `mislabelled-version`.
 
-**Fail.** The test runner can fail one host operation at a time and check what is left behind. In
-`evals/package-interop/narrowed`:
+**Fail.** The test runner can fail one host operation at a time and check what is left behind.
+From the checkout root:
 
 ```sh
-wzi test --fault-matrix --simulation world.json
+(cd evals/package-interop/narrowed && wzi test --fault-matrix --simulation world.json)
 ```
 
 It runs the program's test once as usual, then in a simulated world once for each operation that can
