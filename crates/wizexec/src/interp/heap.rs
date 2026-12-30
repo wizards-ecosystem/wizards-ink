@@ -23,7 +23,7 @@ use wizir::run_world::RunWorld;
 use crate::execution::{BlockOwner, GuestMemory, MemoryCharge, MemoryLimit, TaskKey};
 use crate::runtime::observations::Crossing;
 
-use super::value::Value;
+use super::value::{RetirementWork, Value};
 
 const MT_BIT: usize = 1 << (usize::BITS - 1);
 /// The cached answer to whether a node's payload reaches a channel ([ADR-0209]): 0 not yet
@@ -295,7 +295,7 @@ fn sanitized(block: FreeBlock, pooled: bool) {
 
 #[derive(Default)]
 struct DeferredQueue {
-    chunks: Vec<Vec<Value>>,
+    chunks: Vec<RetirementWork>,
     len: usize,
 }
 
@@ -1733,7 +1733,8 @@ pub fn deactivate_task() {
     let _ = engine(|engine| engine.active_task = None);
 }
 
-pub fn defer_values(values: Vec<Value>) -> Result<(), Vec<Value>> {
+pub(crate) fn defer_values(mut values: RetirementWork) -> Result<(), RetirementWork> {
+    values.compact();
     if values.is_empty() {
         return Ok(());
     }
@@ -1768,7 +1769,7 @@ pub fn defer_values(values: Vec<Value>) -> Result<(), Vec<Value>> {
 
 /// A chunk to retire this turn, and whether it outlived its task. Orphans go first: nothing else
 /// will ask for them.
-pub fn take_deferred_chunk() -> Option<(Vec<Value>, bool)> {
+pub(crate) fn take_deferred_chunk() -> Option<(RetirementWork, bool)> {
     let measured = tracking();
     engine(|engine| {
         let (queue, orphaned) = if engine.orphaned.chunks.is_empty() {
@@ -1791,7 +1792,8 @@ pub fn take_deferred_chunk() -> Option<(Vec<Value>, bool)> {
     .flatten()
 }
 
-pub fn return_deferred_chunk(values: Vec<Value>, orphaned: bool) {
+pub(crate) fn return_deferred_chunk(mut values: RetirementWork, orphaned: bool) {
+    values.compact();
     if values.is_empty() {
         return;
     }
@@ -2210,6 +2212,39 @@ fn offer_to_frame(key: ReuseKey, block: FreeBlock) -> bool {
 mod tests {
     use super::*;
     use crate::interp::value::WzList;
+
+    #[test]
+    fn deferred_drop_releases_aliases_before_retiring_remaining_nodes() {
+        let _machine = RunningMachine::new(None);
+        let _task = TaskContext::new(TaskActivation::Active);
+        reset_counters();
+        let survivor = WzList::new(vec![Value::Int(7)]);
+        let mut fields = (0..1500)
+            .map(|_| Value::List(survivor.clone()))
+            .collect::<Vec<_>>();
+        fields.extend((0..1100).map(|index| Value::List(WzList::new(vec![Value::Int(index)]))));
+        drop(Value::Tuple(Block::new(
+            BLOCK_TUPLE,
+            0,
+            0,
+            fields.into_iter(),
+        )));
+        assert!(survivor.is_unique());
+        assert!(deferred_pending());
+        crate::interp::value::drain_deferred(0);
+        assert!(deferred_pending());
+        crate::interp::value::drain_deferred(1);
+        assert!(deferred_pending());
+        while deferred_pending() {
+            crate::interp::value::drain_deferred(256);
+        }
+        drop(survivor);
+        let after = counters();
+        stop_counters();
+        assert_eq!(after.deferred, 0);
+        assert!(after.max_deferred_batch <= 256);
+        assert_eq!(after.unbudgeted_drained, 0);
+    }
 
     #[test]
     fn arena_slots_are_reclaimed_as_the_deferred_cursor_advances() {

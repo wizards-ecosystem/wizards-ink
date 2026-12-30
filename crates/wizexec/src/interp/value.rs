@@ -483,36 +483,46 @@ impl Value {
     /// How a value crossing to another task travels when `holders` of its root's references are
     /// the crossing's own: it moves when nothing else shares the root.
     pub fn crossing(&self, holders: usize) -> Crossing {
-        let count = match self {
+        #[cfg(not(target_family = "wasm"))]
+        if let Self::Callback(callback) = self {
+            return if callback.retained() {
+                Crossing::Copy
+            } else {
+                Crossing::Move
+            };
+        }
+        let Some(count) = self.root_count() else {
+            return Crossing::Copy;
+        };
+        if count <= holders {
+            Crossing::Move
+        } else {
+            Crossing::Copy
+        }
+    }
+
+    fn root_count(&self) -> Option<usize> {
+        match self {
             Self::Str(text) => match &text.repr {
-                StringRepr::Heap(text) => text.strong_count(),
-                StringRepr::Inline(_) => return Crossing::Copy,
+                StringRepr::Heap(text) => Some(text.strong_count()),
+                StringRepr::Inline(_) => None,
             },
-            Self::Bytes(bytes) => bytes.storage_count(),
-            Self::List(list) => list.storage_count(),
+            Self::Bytes(bytes) => Some(bytes.storage_count()),
+            Self::List(list) => Some(list.storage_count()),
             Self::Tuple(fields) | Self::Struct(fields) | Self::Enum(fields) => {
-                fields.strong_count()
+                Some(fields.strong_count())
             }
-            Self::Heap(values) => values.strong_count(),
-            Self::Map(map) => map.strong_count(),
-            Self::Set(set) => set.strong_count(),
-            Self::Deque(values) => values.strong_count(),
-            Self::Closure(closure) => closure.strong_count(),
-            Self::Task(task) => task.strong_count(),
-            Self::Chan(channel) => channel.strong_count(),
-            Self::Fault(fault) => fault.strong_count(),
-            Self::Host(handle) => handle.strong_count(),
-            Self::Secret(secret) => secret.strong_count(),
-            #[cfg(not(target_family = "wasm"))]
-            Self::Callback(callback) => {
-                return if callback.retained() {
-                    Crossing::Copy
-                } else {
-                    Crossing::Move
-                };
-            }
-            #[cfg(target_family = "wasm")]
-            Self::Callback(_) => return Crossing::Copy,
+            Self::Heap(values) => Some(values.strong_count()),
+            Self::Map(map) => Some(map.strong_count()),
+            Self::Set(set) => Some(set.strong_count()),
+            Self::Deque(values) => Some(values.strong_count()),
+            Self::Closure(closure) => Some(closure.strong_count()),
+            Self::Task(task) => Some(task.strong_count()),
+            Self::Chan(channel) => Some(channel.strong_count()),
+            Self::Fault(fault) => Some(fault.strong_count()),
+            Self::Host(handle) => Some(handle.strong_count()),
+            Self::Secret(secret) => Some(secret.strong_count()),
+            Self::Callback(_) => None,
             Self::Int(_)
             | Self::Float(_)
             | Self::Fixed(_)
@@ -522,13 +532,12 @@ impl Value {
             | Self::Fn(_)
             | Self::Builtin(_)
             | Self::StructCtor(_)
-            | Self::VariantCtor(_, _) => return Crossing::Copy,
-        };
-        if count <= holders {
-            Crossing::Move
-        } else {
-            Crossing::Copy
+            | Self::VariantCtor(_, _) => None,
         }
+    }
+
+    fn retires_node(&self) -> bool {
+        self.root_count() == Some(1)
     }
 
     pub fn has_selected(&self, path: &[ValueProjection]) -> bool {
@@ -1184,7 +1193,59 @@ pub fn reset_payload<T: HeapPayload>(payload: &mut T, value: T) {
     payload.reset(value);
 }
 
-pub fn drain_values(mut work: Vec<Value>) {
+pub(crate) struct RetirementWork {
+    values: Vec<Value>,
+    checked: usize,
+}
+
+impl RetirementWork {
+    fn new(values: Vec<Value>) -> Self {
+        let mut work = Self { values, checked: 0 };
+        work.compact();
+        work
+    }
+
+    pub(crate) fn compact(&mut self) {
+        let end = self.values.len();
+        let mut write = end;
+        let channels = channels_live();
+        for read in (self.checked..end).rev() {
+            let value = std::mem::replace(&mut self.values[read], Value::Unit);
+            if value.retires_node() || channels && value.reaches_channel() {
+                write -= 1;
+                self.values[write] = value;
+            }
+        }
+        let kept = end - write;
+        for offset in 0..kept {
+            let value = std::mem::replace(&mut self.values[write + offset], Value::Unit);
+            self.values[self.checked + offset] = value;
+        }
+        self.checked += kept;
+        self.values.truncate(self.checked);
+    }
+
+    fn pop(&mut self) -> Option<Value> {
+        let value = self.values.pop()?;
+        self.checked = self.checked.min(self.values.len());
+        Some(value)
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.values.len()
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.values.is_empty()
+    }
+
+    fn into_values(self) -> Vec<Value> {
+        self.values
+    }
+}
+
+pub fn drain_values(work: Vec<Value>) {
+    let mut work = RetirementWork::new(work);
     drain_values_for(&mut work, 1024);
     if work.is_empty() {
         return;
@@ -1193,19 +1254,21 @@ pub fn drain_values(mut work: Vec<Value>) {
         // A channel's queue closes where its last handle goes, never on the deferred queue.
         let (mut pending, mut visited) = (Vec::new(), Vec::new());
         let reaches: Vec<bool> = work
+            .values
             .iter()
             .map(|value| value.reaches_channel_using(&mut pending, &mut visited))
             .collect();
         drop((pending, visited));
         let (mut reaching, mut kept) = (Vec::new(), Vec::new());
-        for (value, reaches) in work.into_iter().zip(reaches) {
+        for (value, reaches) in work.into_values().into_iter().zip(reaches) {
             if reaches {
                 reaching.push(value);
             } else {
                 kept.push(value);
             }
         }
-        work = kept;
+        work = RetirementWork::new(kept);
+        let mut reaching = RetirementWork::new(reaching);
         let drained = drain_values_for(&mut reaching, usize::MAX);
         super::heap::record_unbudgeted_drained(drained);
         if work.is_empty() {
@@ -1397,10 +1460,34 @@ fn narrowed_window(
     Some((offset + start, offset + end))
 }
 
-fn drain_values_for(work: &mut Vec<Value>, budget: usize) -> usize {
+fn drain_values_for(work: &mut RetirementWork, budget: usize) -> usize {
     let mut drained = 0;
     while let Some(value) = work.pop() {
+        if !value.retires_node() {
+            continue;
+        }
+        if drained == budget {
+            work.values.push(value);
+            work.compact();
+            break;
+        }
+        drained += 1;
         match value {
+            Value::Str(_) | Value::Bytes(_) => {}
+            Value::Host(handle) => handle.drain_into(&mut work.values),
+            Value::Tuple(fields) | Value::Struct(fields) | Value::Enum(fields) => {
+                fields.drain_into(&mut work.values);
+            }
+            Value::Heap(values) => values.drain_into(&mut work.values),
+            Value::List(list) => list.drain_into(&mut work.values),
+            Value::Map(map) => map.drain_into(&mut work.values),
+            Value::Set(set) => set.drain_into(&mut work.values),
+            Value::Deque(values) => values.drain_into(&mut work.values),
+            Value::Closure(closure) => closure.drain_into(&mut work.values),
+            Value::Task(task) => task.drain_into(&mut work.values),
+            Value::Chan(channel) => channel.drain_into(&mut work.values),
+            Value::Fault(fault) => fault.drain_into(&mut work.values),
+            Value::Secret(secret) => secret.drain_into(&mut work.values),
             Value::Int(_)
             | Value::Float(_)
             | Value::Fixed(_)
@@ -1411,43 +1498,9 @@ fn drain_values_for(work: &mut Vec<Value>, budget: usize) -> usize {
             | Value::Callback(_)
             | Value::Builtin(_)
             | Value::StructCtor(_)
-            | Value::VariantCtor(_, _) => {}
-            value => {
-                if drained == budget {
-                    work.push(value);
-                    break;
-                }
-                drained += 1;
-                match value {
-                    Value::Str(_) | Value::Bytes(_) => {}
-                    Value::Host(handle) => handle.drain_into(work),
-                    Value::Tuple(fields) | Value::Struct(fields) | Value::Enum(fields) => {
-                        fields.drain_into(work);
-                    }
-                    Value::Heap(values) => values.drain_into(work),
-                    Value::List(list) => list.drain_into(work),
-                    Value::Map(map) => map.drain_into(work),
-                    Value::Set(set) => set.drain_into(work),
-                    Value::Deque(values) => values.drain_into(work),
-                    Value::Closure(closure) => closure.drain_into(work),
-                    Value::Task(task) => task.drain_into(work),
-                    Value::Chan(channel) => channel.drain_into(work),
-                    Value::Fault(fault) => fault.drain_into(work),
-                    Value::Secret(secret) => secret.drain_into(work),
-                    Value::Int(_)
-                    | Value::Float(_)
-                    | Value::Fixed(_)
-                    | Value::Raw(_)
-                    | Value::Bool(_)
-                    | Value::Unit
-                    | Value::Fn(_)
-                    | Value::Callback(_)
-                    | Value::Builtin(_)
-                    | Value::StructCtor(_)
-                    | Value::VariantCtor(_, _) => unreachable!("a scalar left the outer match"),
-                }
-            }
+            | Value::VariantCtor(_, _) => unreachable!("a scalar has no node to retire"),
         }
+        work.compact();
     }
     drained
 }

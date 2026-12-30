@@ -46,10 +46,12 @@ roadmap. It says which completed engineering state is eligible for public attent
 ## Gate 1: Foundation and Bootstrap Baseline
 
 Gate 1 is internal. It closes milestone M3 and creates the first compatibility baseline
-([ADR-0126](../decisions/0126-stability-is-earned-in-stages.md)): serious first-party
-Wizzy code, the production self-hosted compiler, and durable libraries begin only after
-its record lands. The integrator holds the baseline, and with it the first supported internal
-language level, only when every box below is held at one immutable commit
+([ADR-0126](../decisions/0126-stability-is-earned-in-stages.md)). From its record on,
+first-party Wizzy code, including the production self-hosted compiler and durable libraries,
+is owed supported migration
+([ADR-0239](../decisions/0239-seven-corrections-close-the-gate-1-audit.md)). The integrator
+holds the baseline, and with it the first supported internal language level, only when every
+box below is held at one immutable commit
 ([ADR-0218](../decisions/0218-the-integrator-holds-a-milestone-on-retained-evidence-and-fresh-agents-stand-in-for-outside-readers.md)).
 Nothing about Gate 1 is a public action.
 

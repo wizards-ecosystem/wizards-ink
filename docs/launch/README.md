@@ -30,7 +30,7 @@ and funding recommendations. The owner acts on them.
 | Milestone | Attention work | Public action |
 | --- | --- | --- |
 | Pre-baseline (M0 to M2) | Build the site, docs, evaluation kit, demo script, release process, and genuine community familiarity. Recheck claims after every gate. | None. No teaser campaign. |
-| Gate 1 held (M3) | Retain the baseline gate record and the completed private-review evidence. Durable first-party development is eligible to begin; the owner sequences the production compiler afterward. | None. The baseline is internal. |
+| Gate 1 held (M3) | Retain the baseline gate record and the completed private-review evidence. First-party code, including the production compiler, is owed supported migration from this record on. | None. The baseline is internal. |
 | Fixed point held (M4) | Retain the A, B, C artifacts and logs. Rehearse the language-level machinery on the self-hosted compiler. | None. Do not relabel the rehearsal and do not pre-announce the compiler. |
 | Gate 2 candidate (M5) | Run the readiness gate at one immutable release SHA. Publish artifacts, docs, website, security model, runnable authority demo, and the self-hosted compiler together. | Beat 1: personal launch post, appropriate community submissions, Changelog submission. Conditional Show HN. |
 | Stabilization | Fix onboarding friction, publish measured build notes, answer technical questions, and collect only real usage evidence. | Follow up where discussion already exists. No repetitive reposting. |
