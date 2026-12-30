@@ -1,0 +1,44 @@
+// check-fail
+import std.fs
+
+fn allowed() uses io {
+    print("hello")
+}
+
+fn reserved() uses io {
+    let _: Int = ??? //~ WARNING hole
+}
+
+fn missing() {
+    //~^ ERROR missing-effect
+    print("hello")
+    let _: Int = ??? //~ WARNING hole
+}
+
+fn covered() uses fs {
+    let _ = fs.exists("config.txt")
+    let _: Int = ??? //~ WARNING hole
+}
+
+fn mixed() uses fs {
+    //~^ ERROR missing-effect
+    let _ = fs.exists("config.txt")
+    print("hello")
+    let _: Int = ??? //~ WARNING hole
+}
+
+interface Greet {
+    fn greet(value: Self)
+}
+
+struct Person {
+    name: String
+}
+
+conform Person to Greet {
+    fn greet(person: Person) uses io {
+        //~^ ERROR ceiling-exceeded
+        print("hello {person.name}")
+        let _: Int = ??? //~ WARNING hole
+    }
+}

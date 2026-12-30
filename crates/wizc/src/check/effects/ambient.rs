@@ -10,8 +10,8 @@ use crate::compiler_control::materialize::{format_text, reserve_next};
 use crate::diagnostics::{Applicability, Severity};
 
 use super::report::{join_names, retire_names, retire_text};
-use super::verify::{add_fixit, discard_set, has_hole, outside_ceiling};
-use super::{EffectAnalysis, EffectId, tables_of};
+use super::verify::{add_fixit, discard_set, outside_ceiling};
+use super::{EffectAnalysis, EffectId};
 
 pub(super) fn marker(budget: &dyn Budget, world: &World) -> Result<EffectId, CompilerError> {
     Ok(world
@@ -38,7 +38,6 @@ pub(super) fn crossings(
         )) || found.ambient.is_empty()
             || wizir::run_world::owner_of(&world.module(info.module).name).is_empty()
             || info.declared_effects.contains_in(budget, marker)?
-            || has_hole(budget, tables_of(tables, info.module), info)?
             || !ceiling_holds(budget, world, info, &found.ground)?
         {
             continue;

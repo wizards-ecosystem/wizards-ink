@@ -55,9 +55,6 @@ pub(super) fn clauses(
     for index in 0..world.fns.len() {
         budget.work(1)?;
         let info = &world.fns[index];
-        if has_hole(budget, tables_of(tables, info.module), info)? {
-            continue;
-        }
         let wrapper = modules
             .get((info.module.0 as usize).wrapping_sub(wizir::language::std_modules()))
             .is_some_and(|(_, ast)| ast.is_wrapper_expr(info.body));
@@ -121,9 +118,6 @@ pub(super) fn ceilings(
                 continue;
             };
             let info = world.fn_info(implementation);
-            if has_hole(budget, tables_of(tables, info.module), info)? {
-                continue;
-            }
             let ground = &analysis.fns[implementation.0 as usize].ground;
             let missing = outside_ceiling(budget, world, &requirement.declared_effects, ground)?;
             budget.work(1)?;
@@ -142,25 +136,6 @@ pub(super) fn ceilings(
         }
     }
     budget.poll()
-}
-
-pub(super) fn has_hole(
-    budget: &dyn Budget,
-    tables: &ModuleTables,
-    info: &world::FnInfo,
-) -> Result<bool, CompilerError> {
-    budget.work(1)?;
-    for hole in &tables.holes {
-        budget.work(2)?;
-        if info.span.start <= hole.span.start {
-            budget.work(1)?;
-            if hole.span.end <= info.span.end {
-                return Ok(true);
-            }
-        }
-    }
-    budget.poll()?;
-    Ok(false)
 }
 
 fn verify_function(
@@ -389,10 +364,20 @@ fn private_clause(
         canonical_declared: declared,
         ..
     } = clause;
-    let missing = difference(budget, world, actual, declared)?;
-    let dead = difference(budget, world, declared, actual)?;
+    let missing = difference(budget, world, actual, declared, erased)?;
+    let dead = difference(budget, world, declared, actual, false)?;
     budget.work(1)?;
-    let kind = if missing.is_empty() {
+    let kind = if erased {
+        if !missing.is_empty() {
+            Mismatch::Missing
+        } else if clause.info.declared_effects.equal_in(budget, declared)? {
+            retire_names(budget, missing)?;
+            retire_names(budget, dead)?;
+            return Ok(None);
+        } else {
+            Mismatch::Canonical
+        }
+    } else if missing.is_empty() {
         budget.work(1)?;
         if dead.is_empty() {
             Mismatch::Canonical
@@ -408,15 +393,7 @@ fn private_clause(
         }
     };
     budget.work(1)?;
-    // Erasure under-estimates the body: `dead-effect` cannot be trusted, while a found effect is real.
-    if kind == Mismatch::Dead && erased {
-        budget.poll()?;
-        retire_names(budget, missing)?;
-        retire_names(budget, dead)?;
-        budget.poll()?;
-        return Ok(None);
-    }
-    let diagnostic = private_diagnostic(clause, &missing, &dead, kind)?;
+    let diagnostic = private_diagnostic(clause, &missing, &dead, kind, erased)?;
     diagnostic
         .try_continue(budget, |_| {
             budget.poll()?;
@@ -465,6 +442,7 @@ fn difference<'world>(
     world: &'world World,
     left: &EffectSet,
     right: &EffectSet,
+    coverage: bool,
 ) -> Result<Vec<&'world str>, CompilerError> {
     budget.work(1)?;
     budget.nodes(1)?;
@@ -475,7 +453,12 @@ fn difference<'world>(
     loop {
         budget.work(1)?;
         let Some(id) = ids.next() else { break };
-        if !right.contains_in(budget, id)? {
+        let present = if coverage {
+            covered_by(budget, world, right, id)?
+        } else {
+            right.contains_in(budget, id)?
+        };
+        if !present {
             budget.work(2)?;
             reserve_next(budget, &mut names, &mut capacity)?;
             Controlled(budget).prepay_retirement(1)?;
@@ -529,6 +512,7 @@ fn private_diagnostic(
     missing: &[&str],
     dead: &[&str],
     kind: Mismatch,
+    erased: bool,
 ) -> Result<Transferred<Diagnostic>, CompilerError> {
     let Clause { budget, info, .. } = clause;
     budget.work(1)?;
@@ -545,8 +529,10 @@ fn private_diagnostic(
         code,
         info.uses_span.unwrap_or(info.span),
     )?
-    .try_create(|| private_message(clause, missing, dead, kind))?;
-    diagnostic.try_continue(budget, |diagnostic| private_fixit(clause, diagnostic, kind))
+    .try_create(|| private_message(clause, missing, dead, kind, erased))?;
+    diagnostic.try_continue(budget, |diagnostic| {
+        private_fixit(clause, diagnostic, kind, erased)
+    })
 }
 
 fn edit_span(info: &world::FnInfo) -> Span {
@@ -682,18 +668,22 @@ fn private_message(
     missing: &[&str],
     dead: &[&str],
     kind: Mismatch,
+    erased: bool,
 ) -> Result<String, CompilerError> {
     let Clause {
         budget,
         world,
         info,
         actual,
+        canonical_declared,
         ..
     } = clause;
     budget.work(1)?;
     match kind {
         Mismatch::Canonical => {
-            let rendered = world.effects.render_in(budget, actual)?;
+            let rendered = world
+                .effects
+                .render_in(budget, if erased { canonical_declared } else { actual })?;
             let message = format_text(
                 budget,
                 format_args!(
@@ -749,15 +739,32 @@ fn private_fixit(
     clause: Clause<'_>,
     diagnostic: &mut Diagnostic,
     kind: Mismatch,
+    erased: bool,
 ) -> Result<(), CompilerError> {
     let Clause {
         budget,
         world,
         info,
         actual,
+        canonical_declared,
         ..
     } = clause;
-    let wanted = world.effects.clause_in(budget, actual)?;
+    let widened = if erased && kind == Mismatch::Missing {
+        let mut widened = actual.copy_in(budget)?;
+        widened.extend_in(budget, &info.declared_effects)?;
+        Some(widened)
+    } else {
+        None
+    };
+    let wanted = world.effects.clause_in(
+        budget,
+        widened
+            .as_ref()
+            .unwrap_or(if erased { canonical_declared } else { actual }),
+    )?;
+    if let Some(widened) = widened {
+        discard_set(budget, widened)?;
+    }
     budget.work(1)?;
     if kind == Mismatch::Unperformable {
         add_fixit(

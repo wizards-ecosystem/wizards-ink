@@ -2044,11 +2044,6 @@ fn emit(
     }
 }
 
-fn has_hole(p: Program, function: Int) -> Bool {
-    let at = p.functions[function] ?? return false
-    p.bodies[at].holes.len() > 0
-}
-
 /// Each written function's clause against its ground set: a private one names exactly the
 /// canonical set, a public one is a canonical ceiling that may reserve more.
 fn clauses(
@@ -2064,9 +2059,6 @@ fn clauses(
     }
     for function in 0..p.found.fns.len() {
         let found = analysis.functions[function]
-        if has_hole(p, function) {
-            continue
-        }
         let at = written(p, function) ?? continue
         let declared = p.found.fns[function]
         let compared = found.ground.len() * declared.signature.effects.len()
@@ -2239,14 +2231,29 @@ fn private_clause(
         return None
     }
     let claimed = effect_rows.canonical(found, declared.signature.effects)
-    let missing = actual.filter(fn(id) { !claimed.contains(id) })
+    let missing = if erased {
+        effect_rows.outside(found.effect_forest, claimed, actual)
+    } else {
+        actual.filter(fn(id) { !claimed.contains(id) })
+    }
     let dead = claimed.filter(fn(id) { !actual.contains(id) })
+    if erased && missing.len() == 0 && claimed == declared.signature.effects {
+        return None
+    }
     let named =
         fn(ids: List<Int>) { ids.map(fn(id) { found.effects[id].path }).join(", ") }
     let name = declared.name
-    let wanted = effect_rows.clause(found, actual)
+    let wanted = effect_rows.clause(
+        found,
+        if erased { union(actual, claimed) } else { actual },
+    )
     let pronoun = if dead.len() == 1 { "it" } else { "them" }
-    let (code, message) = if missing.len() == 0 && dead.len() == 0 {
+    let (code, message) = if erased && missing.len() == 0 {
+        (
+            "uncanonical-effects",
+            "`{name}` spells its effects the long way: every effect under `{effect_rows.render(found, claimed)}` applies",
+        )
+    } else if missing.len() == 0 && dead.len() == 0 {
         (
             "uncanonical-effects",
             "`{name}` spells its effects the long way: every effect under `{effect_rows.render(found, actual)}` applies",
@@ -2258,16 +2265,13 @@ fn private_clause(
         )
     } else if missing.len() == 0 {
         ("dead-effect", "`{name}` claims {named(dead)} but never uses {pronoun}")
-    } else if dead.len() == 0 {
+    } else if dead.len() == 0 || erased {
         (
             "missing-effect",
             "`{name}` uses {named(missing)} but its signature does not say so",
         )
     } else {
         ("wrong-effects", "`{name}` uses {named(missing)} and does not use {named(dead)}")
-    }
-    if code == "dead-effect" && erased {
-        return None
     }
     let fixed = if code == "unperformable-effect" {
         fix(
@@ -2306,7 +2310,7 @@ fn ceilings(
                 _ => continue
             }
             let found = analysis.functions[implementation]
-            if p.found.fns[implementation].body.is_none() || has_hole(p, implementation) {
+            if p.found.fns[implementation].body.is_none() {
                 continue
             }
             let requirement = contract_info.requirements[index]
