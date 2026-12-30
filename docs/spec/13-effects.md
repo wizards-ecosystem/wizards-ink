@@ -63,10 +63,17 @@ The same analysis retains facts that do not belong in source syntax: nominal ori
 whether authority was ambient, captured, or supplied through a parameter; higher-order
 capture variables; `state`, `suspend`, `nondeterministic`, `terminate`, and `nonportable`
 facets; an internal allocation facet whose complement is the displayed `fip` clause; and an unknown/top bit for
-unresolved marks and calls. Hover, `wzi effects`, `wzi
-capabilities`, function-value checking, query eligibility, and
-narrowing at launch with `--allow` and `--deny-all` consume that summary, and package
-manifests are designed to ([design/authority.md](../design/authority.md)).
+unresolved marks and calls. Hover, `wzi effects`, `wzi capabilities`, function-value checking
+and query eligibility consume that summary. The package manifest design also draws on this
+analysis
+([design/authority.md](../design/authority.md)).
+
+Launch admission with `--allow` and `--deny-all` checks the host operations and native
+bindings reachable from the entry in the verified image. The reached operations determine
+the root's effects, so a reserved source effect requires a grant only if the image reaches
+an operation carrying it. A reached ambient operation requires an unscoped grant for its
+effect in a restricted launch
+([ADR-0237](../decisions/0237-a-launch-is-derived-from-the-verified-image-it-runs.md)).
 
 `uses` projects only nominal authority kinds, including authority exercised through a
 handed capability. A channel operation adds behavior facets but no authority kind. A

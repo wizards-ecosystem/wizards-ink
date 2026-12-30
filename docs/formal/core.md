@@ -142,7 +142,9 @@ is one with an `inout` parameter (`inout-fn-value`): `Fn` has only by-value para
 every call that lends or passes a place resolves to a declaration or a primitive. A closure may call such a
 declaration directly, but the closure's own parameters remain by-value. The `read` half of
 this distinction is [ADR-0164](../decisions/0164-a-query-reads-its-receiver.md), and the
-`inout` half is [spec/05](../spec/05-functions.md).
+`inout` half is [spec/05](../spec/05-functions.md). A declared by-value parameter can also
+carry the `transfer fn` contract checked at `[S-CALL]`. The contract belongs to the
+declaration's parameter and leaves the function type's row unchanged.
 
 ### 1.2 Capture summaries
 
@@ -521,6 +523,18 @@ move. A place whose type is not `Copy` is taken for the call and a `Copy` one is
 in (`[R-CALL]`); for ownership checking neither is moved, and the place is live after the call.
 The result summary is the call-substitution operation from `[G-SUMMARY]`.
 
+A resolved call to a declaration with a `transfer fn` parameter requires an explicit argument
+with proof that it can be copied into a task
+([ADR-0247](../decisions/0247-a-transferable-callback-keeps-its-effects.md)). The proof admits
+a named function or builtin with no environment, an already proved callback parameter, or a
+closure literal whose captures are copied values. Each capture must satisfy both `Copy`
+and `Transfer` or be a callback with the same proof. The proof follows immutable aliases to
+those values and rejects unknown provenance (`transfer-capture`). The by-value parameter
+has no default (`transfer-default`), and a declaration with such a parameter cannot be used
+as an ordinary first-class function value (`transfer-fn-value`). The declaration supplies
+the proof to its body. Summary substitution forwards the argument's row as for any bare
+by-value `fn` parameter.
+
 `[S-PRIMITIVE]` A primitive call uses its inventory signature and bounds. Its summary is
 the descriptor's authority origins and behavior facets. Collection mutations with an
 inout first parameter obey `[S-CALL]`. `panic` has `Never` but no authority facet. `exit`
@@ -553,6 +567,7 @@ no capture.
   one deeper;
 - (function) when `x`'s type holds a function type whose row is not written empty, or one
   whose parameter or result types hold a capability or such a type parameter, `x` is admitted
+  when it is a `transfer fn` parameter with proof from `[S-CALL]`. Otherwise it is admitted
   only when its type is that function type, it is a local of the body enclosing `e` bound
   once by `bind(immutable, ...)` to a closure literal none of whose own captures meets any of
   these three clauses, and no occurrence of `x` lies inside a closure written within `e`;
@@ -724,7 +739,8 @@ ceiling (`[G-SUMMARY]`); a public function that flows as a value is held to its 
 ([ADR-0194](../decisions/0194-ambient-is-checked-where-a-package-boundary-is.md)). `ambient` is
 a nominal authority id that no primitive carries. A public function whose ceiling holds
 `ambient` has `ambient` in its own `A`, so every call of it carries `ambient` into the caller's
-summary and, through `[E-ROOT]`, into what a launch must grant.
+summary. At launch, `[E-ROOT]` checks the effects of reached ambient operations for unscoped
+coverage.
 A public function of a dependency's module whose summary has a nonempty `amb` (`[G-SUMMARY]`),
 whether through its own body, a private callee, a cleanup, or a function value it creates,
 stores, returns or passes, must have `ambient` in its declared ceiling. Without it, once the
@@ -770,13 +786,15 @@ are evaluated before this relation is asked.
 
 Plans contain values, not places. Taking a plan from a place marks those leaves moved, so
 the plan cannot run twice. A term that owns, abandons or may unwind a linear value of type `tau`
-joins into its summary the summary of every `Close[d]` that `cleanup(-, tau)` can reach, and a
-primitive that forwards cleanup of a type parameter (`send`, `receive`, `join`) contributes it
-through `Q` at its call. A term that owns, abandons or may unwind a value whose type holds
+joins the summaries of the possible closes for that type. This static traversal also visits
+the result type of each `Task` it encounters, accounting for the scope's possible result
+cleanup even though the handle's runtime plan is empty. A primitive that forwards cleanup
+of a type parameter (`send`, `receive`, `join`) contributes it through `Q` at its call.
+A term that owns, abandons or may unwind a value whose type holds
 `Actor(a)` also joins the summary of every `Close[d]` that `cleanup(-, s(a))` can reach, through
 the actor types `s(a)` holds in turn: the least fixed point over the program's actors.
-A generic function's `Q` positions are exactly the type
-parameters for which this function may instantiate a nonempty plan.
+A generic function's `Q` positions are exactly the type parameters whose instantiated
+cleanup this traversal can include.
 
 ---
 
@@ -1207,25 +1225,34 @@ executable.
 
 `[E-ROOT]` A launch is open when its flags hold no `--allow` and no `--deny-all`, and
 restricted otherwise ([ADR-0187](../decisions/0187-host-modes-are-launch-flags-and-an-audit-is-a-run-report.md)).
+The host derives `Reach` from the verified image's entry
+([ADR-0237](../decisions/0237-a-launch-is-derived-from-the-verified-image-it-runs.md)).
+`wizir::reach` follows references to code from reached bodies, including stored callables,
+closures, constants, defaults and the closes of resources the reached code can produce.
+It collects the effects of reached host operations, which ones are ambient, and the reached
+native bindings. A source row alone, including the `ambient` marker of `[S-AMBIENT]`,
+contributes no launch grant.
+
 An open launch permits every effect. A restricted launch permits an effect when an unscoped
 grant, or the effect of a scoped grant, covers it in the effect tree (`fs` covers
-`fs.read`), so `--deny-all` with no `--allow` permits none. Before the entry runs, a
-restricted launch is refused, naming each effect, when the entry's ground effects hold one it
-does not permit, or when the entry reaches an effect through an ambient primitive that only a
-scoped grant covers (an id of `amb`, `[G-SUMMARY]`): the scoped bound limits a capability, and
-an ambient form carries none. It is also refused, naming each binding and its class, when the
-entry's `E` holds a `trusted-native` or `opaque-native` entry whose binding no
-`--allow native:<module>.<binding>` grant names, and when a `native:` grant names no binding in
-the entry's `E`; an admitted launch announces each granted binding with its class
-(`unconfined-native`). `native` is no effect and adds nothing to the root
+`fs.read`), so `--deny-all` with no `--allow` permits none. A reached effect without
+coverage, or a reached ambient effect covered only by a scoped grant, refuses the launch
+before the entry runs. The host names each such effect. A scoped bound limits a capability,
+and an ambient operation carries none. The host also refuses the launch if a reached
+binding has no `--allow native:<module>.<binding>` grant or a `native:` grant names no reached
+binding. It names each unmatched grant and each ungranted binding with its class. An open
+launch opens every reached binding. A restricted launch opens and announces the granted
+bindings with their declared classes (`unconfined-native`). A `native:` grant admits a binding
+and adds no effect to the root
 ([ADR-0212](../decisions/0212-a-restricted-launch-names-every-native-binding-it-runs.md)).
-A `wzi test` launch judges the union of its selected blocks: one refused block refuses the
-whole run before any block runs.
-`fn main(caps: Caps)` receives the root an admitted launch makes: the entry's ground effects
-as a sorted set, and one `(effect, target)` bound per scoped grant covering an effect that no
-unscoped grant covers; an open launch has no bounds. A `test "name" (caps: Caps)` block
+A `wzi test` launch checks the union of the selected blocks' reach and must be admitted
+before any block runs.
+
+`fn main(caps: Caps)` receives the root an admitted launch makes. It holds the reached
+effects as a sorted set, with bounds derived from any scoped grants that cover those effects
+([spec/09](../spec/09-modules.md)). An open launch has no bounds. A `test "name" (caps: Caps)` block
 elaborates to `let caps: Caps = <root of this block>` before its body, where the root is
-made the same way from the block's own ground effects; the form with no parameter is
+made the same way from the block's own reach. The form with no parameter is
 unchanged and no other expression makes a `Caps`. `--audit` decorates the driver to record
 admissions; it changes what is observed, never what is permitted, and is outside this
 relation.

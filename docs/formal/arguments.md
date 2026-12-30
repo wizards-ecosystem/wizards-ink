@@ -103,15 +103,16 @@ it over-approximates what a call can do through Core.
 | --- | --- | --- |
 | P1, honest driver | The driver answers each request with a reply of its declared type, performs a request only when one is issued, and resolves a directory path beneath its handle without following a link out of it, or answers `Escape` or `Unsupported` (`[P-DRIVER]`, `[P-CAP]`) | `assumed` |
 | P2, host isolation | The host operating system keeps the Wizzy process's memory its own and gives a child process, a native library and a Wasm runtime no channel into the machine state of Core other than the driver and the foreign-call returns `[P-NATIVE]` and `[P-COMPONENT]` define | `assumed` |
-| P3, native reach named | A summary whose evidence set holds `opaque-native` is full-authority-equivalent (`[G-EVIDENCE]`), and a restricted launch refuses, before the entry runs, an entry whose `E` holds a `trusted-native` or `opaque-native` entry that no `native:` grant names, whatever its rows say; `E` joins through calls, stored callables, constants and default arguments | `specified` by `[E-ROOT]` and `[G-EVIDENCE]` ([ADR-0212](../decisions/0212-a-restricted-launch-names-every-native-binding-it-runs.md)); `tested` by `capability_threats.rs` `callbacks_cannot_launder_authority_past_the_launch_filter` and `package_interop.rs` `run_and_test_load_the_locked_libraries_and_the_locked_plugin` |
+| P3, native reach named | A summary whose evidence set holds `opaque-native` is full-authority-equivalent (`[G-EVIDENCE]`). A restricted launch requires a `native:` grant naming each binding in the verified image's `Reach`, regardless of the binding's class or row | `specified` by `[E-ROOT]` and `[G-EVIDENCE]` ([ADR-0212](../decisions/0212-a-restricted-launch-names-every-native-binding-it-runs.md), [ADR-0237](../decisions/0237-a-launch-is-derived-from-the-verified-image-it-runs.md)). `tested` by `capability_threats.rs` `callbacks_cannot_launder_authority_past_the_launch_filter` and `package_interop.rs` `run_and_test_load_the_locked_libraries_and_the_locked_plugin` |
 | P4, trusted contract | A `trusted-native` binding function performs on the host only what its contract's row names, and a component guest reaches the host only through the callables handed to `instantiate` (`[S-BINDING]`, `[S-COMPONENT]`) | `assumed`; the component half rests on wasmtime's isolation, `cited` by ADR-0196 |
 | P5, one step at a time | The machine performs one task step per transition (`[R-SCHEDULE]`), so a primitive step is atomic with respect to every other task | `specified` by `[G-MACHINE]` and `[R-SCHEDULE]` |
 | P6, a child is outside | A child process runs with the host's authority, not its runner's (`[P-PROCESS]`) | `assumed`; nothing below claims anything about what a child does |
+| P7, image reach covers Core | For the launch corollary, the verified image's `Reach` includes the effects of the host operations used by the corresponding Core execution, the subset used ambiently, and each native binding it calls | `assumed`. The correspondence between Core and the verified image is outside this argument |
 
-P3 matters to T2 only through what native code does beneath the Core step; T2's own statement
-is about Core steps and holds without it. P3 matters to the launch corollary of T2 and to T9's
-report: without it, a restricted launch could admit an entry whose native code acts with the
-host's authority. P4 is then needed only for a binding a `native:` grant names.
+T2 bounds authority at Core steps using the source summary. The launch corollary uses P7
+to relate those steps to admission, and P3 supplies the native admission rule and the
+interpretation of T9's native evidence. P4 supplies the host behavior contract for a
+granted `trusted-native` binding.
 
 ### 1.3 Definitions
 
@@ -131,7 +132,8 @@ than the entry's has an **absorber** `abs(φ)`, the frame whose static summary a
 **Content order.** For the root, `(E', B') ⊑ (E, B)` when `E' ⊆ E` and every bound of `B'`
 narrows one of `B`. For a directory, `(R', T', K') ⊑ (R, T, K)` when `R' ⊆ R`, the subtree `T'`
 lies within `T` and `K` is a prefix of `K'`. For `env.Vars`, a visible-name set shrinks or stays,
-restriction never lifting. For a host, rights and ports shrink and the chain extends. For a
+restriction never lifting. For a host, rights, admitted ports for each right and private-address
+ports shrink, and the chain extends. For a
 runner, the bound is the root's and the restriction is the root's. A file's rights are within
 its directory's and its chain is its directory's; a socket's or listener's chain is its host's.
 The capabilities without content compare equal to themselves.
@@ -211,9 +213,9 @@ B(φ)`. ∎
 
 **Lemma F (forwarded positions).** Let `g` declare a parameter `p` whose type is a function type
 with the row `forwarded`, and let `φ` be a frame of `g` entered with `σ_φ(p) = S_v`, the summary
-of the argument `v`. Then every frame entered by calling through `p` in `φ` has a budget
-contained in `proj(S_v) ⊆ B(φ)`, and no other use of `p` in `φ` makes `p` reachable from a
-value that outlives `φ`.
+of the argument `v`. Then a call through `p` has budget contained in `proj(S_v)`, and its
+summary is accounted for by the frame that uses `p`. Forwarding and structured captures
+carry that summary within the owner's extent, subject to the scope rules for stranded cleanup.
 
 *Proof.* By `[G-TYPE]`, `forwarded` occurs only at the top of a by-value or `read` parameter
 type, and `[S-CLOSURE]` keeps the parameter flow-sensitive while the body only calls it. The
@@ -225,17 +227,21 @@ uses of `p` a checked body can make are these.
 - Passing `p` to a forwarded position of another function `h`: `h`'s frame is entered with
   `σ(q) = σ_φ(p) = S_v`, so the composition of substitutions gives the same bound, by induction
   on the depth of forwarding.
+- Capturing `p` in `spawn` or `supervise`: `[S-SPAWN]` requires the `transfer fn` proof
+  from `[S-CALL]` for a forwarded spawn capture. A `supervise` body runs inside the owner's
+  extent (`[S-SUPERVISE]`). Both rules join the thunk's summary into the owning frame's
+  summary, so a call through the captured `p` contributes the same `S_v`. The thunk belongs
+  to the owner's scope or supervisor, with retirement and stranded cleanup governed by
+  `[R-SCOPE]`.
 - Writing `p` into any other position: a field, a payload, a result, a local of function type,
   a non-forwarded parameter or a capture of a closure that escapes. Each is a flow into a
   position whose type is `Fn(...! row(A))` with a settled row, or into a closure whose summary
   holds `p` in `P`. `[S-CLOSURE]` requires a value flowing into a row position to have no
   forwarded position in `P`, and the flow is refused. A capture by a nonescaping closure keeps
-  `p` in that closure's `P`, so calling the closure is the first case again. A capture by `spawn`
-  is refused by the function clause of `[S-SPAWN]`, since a forwarded row counts as not written
-  empty; a capture by `supervise` joins the summary into the owner's (`[S-SUPERVISE]`), which
-  is the first case.
+  `p` in that closure's `P`, so calling the closure is the first case again.
 
-Hence `p` reaches only frames budgeted by `proj(S_v)`, and only while `φ` is live. ∎
+Hence the substituted argument summary bounds the call through `p` and is included in
+the budget that accounts for it. ∎
 
 **Lemma V (stored function values).** If a value `closure(f, env, S)` occupies a place, field,
 payload or argument whose type is `Fn(...! row(A))`, then `proj(S) ⊆ A`.
@@ -253,9 +259,9 @@ an absorber: a frame `ψ`, entered before `w` reached the owner that cleans it, 
 summary joined the summary of every `Close` that `cleanup(w, τ)` can invoke. So `B(Close) ⊆ B(ψ)`.
 
 *Proof.* `[S-CLEANUP-PLAN]` joins into the summary of a term that owns, abandons or may unwind a
-linear value of type `τ` the summary of every `Close[d']` that `cleanup(-, τ)` can reach, and
-`[G-SUMMARY]` adds the cleanup summaries a callee's `Q` positions select at each call. By cases
-on the rule that runs the plan:
+linear value of type `τ` the summaries of its possible closes, including the closes for task
+result types. `[G-SUMMARY]` adds the cleanup summaries a callee's `Q` positions select at
+each call. By cases on the rule that runs the plan:
 
 - `[R-CLEAN]` and `[R-UNWIND]`: the owner is a binding or a context owner of `φ`; the term that
   owns it is part of `φ`'s body, so `ψ = φ`.
@@ -267,10 +273,12 @@ on the rule that runs the plan:
   channel, or handed back to a failing sender or receiver by `[R-CLOSE-CHANNEL]`: `send` and
   `receive` forward cleanup of their payload type (inventory: `forwards cleanup T`), so `ψ` is the
   sender's frame for queued values and the receiver's for delivered ones.
-- A task result closed by `[R-SCOPE]` or by a failing joiner under `[R-JOIN]`: the result is
-  reachable only through a `Task(τ)` handle, which is linear when `τ` is (`[S-TRAITS]`); the
-  frame that last owned the handle absorbed `cleanup(Task(τ))`, which reaches `τ`'s closes, and
-  `join` forwards cleanup of `τ`. That frame is `ψ`.
+- A task result closed by `[R-SCOPE]`: the spawning frame acquired the `Task(τ)` handle,
+  linear when `τ` is (`[S-TRAITS]`). The static cleanup check of that type includes `τ`'s
+  closes, so the spawning frame is `ψ`. The handle's own runtime plan is empty. The scope
+  owns the untaken result and runs its plan.
+- A task result delivered to a failing joiner under `[R-JOIN]`: `join` forwards cleanup of
+  `τ`, so the joiner's frame is `ψ`.
 - A capture moved into a child that never runs (cancelled before start, or refused admission
   under `[R-SPAWN]`): the thunk's body owns the capture, and its summary joins the spawning
   frame's (`[S-SPAWN]`), so `ψ` is the spawning frame.
@@ -315,12 +323,13 @@ contained in that row, which the wrapper call in `φ` contributes. ∎
 **Conclusion.** By induction on the length of an execution, J holds in every reachable
 configuration, and every authority step performs `auth(b) ⊆ B(φ) ⊆ proj(S_e)`. That is T2. ∎
 
-**Launch corollary.** Under `[E-ROOT]`, a restricted launch admits `e` only when every effect of
-`proj(S_e)` is permitted, so every authority step of an admitted execution performs a permitted
-effect. With P3, an entry that can reach native code is also refused unless a grant names each
-binding it reaches, so no native code acts beneath an admitted restricted launch except a
-binding a `native:` grant names, which the launch announces (`unconfined-native`); P4 bounds a
-granted `trusted-native` one, and nothing bounds a granted `opaque-native` one.
+**Launch corollary.** Under `[E-ROOT]` and P7, an admitted restricted launch permits the effect
+of each host operation the entry can perform and requires unscoped coverage for each ambient
+operation. Admission checks the verified image's `Reach`. T2 uses `proj(S_e)` as a static
+bound on Core steps. With P3 and P7, each native binding the execution can call has a
+`native:` grant and is announced with its class (`unconfined-native`). P4 supplies the
+contract for a granted `trusted-native` binding. A granted `opaque-native` binding is
+full-authority-equivalent.
 
 ### 1.5 The argument for T8
 
@@ -370,13 +379,15 @@ argument and `v'` the result.
   holds `env` without a bound. *`env.only(v, names)`*: the
   result sees `names ∩ visible(v)` and is restricted.
 - *`time.clock`, `random.source`, `io.console`, `secrets.source`*: the result has no content;
-  using it still needs the effect, which T2 bounds by the root.
+  using it still needs the effect, which the launch corollary covers under P7.
 - *`process.runner(caps)`*: bound and restriction are read from the root (`[P-PROCESS]`).
-- *`net.host(caps, name)`*: rights are those the root holds that every scoped grant of the
-  right names `name` for, and ports the intersection those grants name. *`net.host(h, port)`*:
-  rights and chain are `h`'s, and ports become `{port}` only when `h`'s ports are empty or hold
-  `port`. *`net.connect`, `net.listen`, `net.accept`*: the socket or listener keeps the host's or
-  listener's chain (`[P-NET]`).
+- *`net.host(caps, name)`*: for each right, admitted ports are the union of matching grants.
+  An unscoped grant admits every name and port; a scoped grant without a port admits only
+  connections. Only matching `private@` grants add private-address ports. A right is kept
+  when it admits a port. *`net.host(h, port)`*: the chain is `h`'s; each admitted and
+  private-address port set is intersected with `{port}`, and rights whose admitted set becomes
+  empty are removed. Either form refuses when no right remains. *`net.connect`, `net.listen`,
+  `net.accept`*: the socket or listener keeps the host's or listener's chain (`[P-NET]`).
 - *`revocable(v)`*, defined only on `fs.Dir` and `net.Host`: the content is `v`'s with one fresh
   revoker identity appended to the chain.
 - *`delegate`, `receive`*: the identity on content.
@@ -415,11 +426,16 @@ come from four sources: the captures of `e`, a channel receive, a join, and the 
   usable there only through the `Delegated<C>` that `t` itself builds. A capture whose type is a
   type parameter without `Transfer` is refused.
 - *Captures of a function type.* A capture whose type holds a function type with a row not
-  written empty, or a signature that mentions a capability, crosses only when it is a closure
-  literal bound once immutably whose own captures meet no crossing clause, so its environment
-  holds no capability and no such function. What remains is a capture of a function type whose
-  row is written empty, such as a field `work: fn() -> Int`. By `[S-CLOSURE]`'s last paragraph
-  ([ADR-0211](../decisions/0211-a-function-type-with-no-uses-holds-no-capability.md)) such a value
+  written empty, or a signature that mentions a capability, can cross through a `transfer fn`
+  parameter. By `[S-CALL]`, its proof follows immutable aliases and callback captures to
+  environment-free functions or closures that copy only `Copy + Transfer` values and already
+  proved callbacks. This accounts for every capture without admitting a bare capability.
+  The callback's calls contribute their original summary in the owner's extent by Lemma F.
+  The other admission for a function of such a type is an immutably bound closure literal
+  whose own captures meet no crossing clause, so its environment holds no capability and
+  no such function. A capture of a function type whose row is written empty, such as a field
+  `work: fn() -> Int`, is held to `[S-CLOSURE]`'s last paragraph
+  ([ADR-0211](../decisions/0211-a-function-type-with-no-uses-holds-no-capability.md)). Such a value
   holds no capability: a closure literal is judged where it meets the position, without the
   `delegate` exemption, and a value read from the position was judged when it was placed. Its
   environment therefore holds no capability, and its parameter and result types hold none
@@ -470,8 +486,9 @@ in its `A`, is joined into `S_f` and so into `C(f)` by `[S-USES]`.
 The manifest reports `C(f)` and `f`'s evidence set. By `[G-EVIDENCE]`, a call joins the callee's
 evidence and no operation removes an entry, so if any attributed step can reach native or
 component code, `f`'s evidence holds that class, including through a constant or a default
-(`[G-EVIDENCE]`), and with P3 an `opaque-native` entry is reported full-authority-equivalent and
-any native entry needs a `native:` grant under a restricted launch. ∎
+(`[G-EVIDENCE]`). By P3 the manifest reports an `opaque-native` entry as
+full-authority-equivalent. Restricted launch admission uses the image reach as stated in the
+launch corollary. ∎
 
 What T9 does not say: it bounds authority through Core steps, not what a `trusted-native` library
 does beneath its contract (P4), and it is about public functions of dependency packages; the
@@ -895,7 +912,7 @@ belongs to its task and then its scope.
 | --- | --- |
 | (O1) The rules of `core.md` sections 1 to 6, applied to a program every `[S-*]` judgment accepts | `specified` |
 | (O2) Ownership soundness, premise V2 of law 2 | `argued` as W2 of [T1](#t1-type-soundness) |
-| (O3) Waiter withdrawal: the step that delivers `cancel` to a task blocked in a send, a receive or a join, or that wakes the root under `[R-DEADLOCK]`, makes the task runnable and removes it from that channel's or task's waiter list in the same step, so no later step delivers a payload to it as a waiter | `implemented` (`crates/wizc/src/vm/exec/channels.rs`: a parked operation that fails removes its entry, and each queue skips a task no longer waiting) and `tested` by the matrix; `specified` by `[R-CANCEL]` |
+| (O3) Waiter withdrawal. The step that cancels a task blocked in a send, a receive or a join, or wakes a root blocked in one of those operations under `[R-DEADLOCK]`, makes the task runnable and removes it from the waiter list in the same step. Later handoffs can target it only if it waits again | `implemented` by `abandon_wait` and `leave_wait` in [VM tasks](../../crates/wizvm/src/tasks.rs) and `unlink_wait` in the [VM scheduler](../../crates/wizvm/src/scheduler.rs), `tested` by the matrix, and `specified` by `[R-CANCEL]` |
 | (O4) The VM and the native tier implement these rules | `assumed`; the matrix is `tested` evidence for the cases it reaches |
 
 ### Ghost identity and owners
@@ -1064,9 +1081,10 @@ roots.
   hold a channel handle, because a payload needs `Transfer` and `Channel` has only `Copy`, so
   reachability of `i` is well founded and the step is defined.
 
-**Termination** (`[R-TERMINATE]`). Every task, the root included, is cancelled and runs
-shielded cleanup, so each frame's owners take the plan case, and the machine finishes only
-when all tasks and scopes have retired.
+**Termination** (`[R-TERMINATE]`). The initiating task continues its active unwind while every
+other task is marked globally cancelled. Frame owners take the plan case of shielded structural
+cleanup. The machine waits for tasks and scopes to retire, subject to the `[R-SCOPE]` exception
+for cleanup stranded when nothing can run.
 
 Each case moves an occurrence between roots, retires it once, or moves it into a plan entry
 whose close retires it once, so I holds after every step, and by induction in every reachable
@@ -1075,24 +1093,19 @@ configuration. ∎ (T10, and the first half of T11.)
 ### Completion
 
 Let the machine finish, so `result` is present (`[R-MAIN]`). By T7's statement in
-`[R-SCOPE]`, the root's result is produced only after its structural children and cleanup
-plans retire, and `[R-TERMINATE]` finishes only when every task has retired. Take a tag `τ`
-not in `Ret`. By I it occurs at exactly one root. That root is not a frame of a retired task,
-since leaving a frame normally or abruptly computes a plan for every live owner (`[R-CLEAN]`,
-`[R-UNWIND]`) and a retired task has no frames; not a result slot, since scope exit empties
-every slot no join emptied; not a queue slot of a retired channel, since retirement abandons
-the queue. It is therefore held by a task that has not retired, or in a queue of a channel
-that such a task still reaches. When the machine finishes without termination, the only
-nonretired tasks are those `[R-SCOPE]` leaves in the root's scopes when "nothing can run at
-all". Which tasks can those be? `[R-DEADLOCK]` gives the root a panic, and its unwind cancels
-its open child scopes and, through `[R-CHILD-FAIL]`, their descendants (`[R-UNWIND]`). A
-cancelled task blocked in a channel or join operation is made runnable and unwinds (O3),
-closing what it holds. A task whose cancellation is not delivered is one running a cleanup
-plan, where `cleanup-shield > 0` keeps every checkpoint from delivering it (`[R-CANCEL]`).
-So a task left behind is one blocked inside a shielded cleanup plan, typically a `close`
-that waits on a channel nobody will serve, or one started in a scope that plan opened, which no
-signal cancels while the plan waits for it, and its owners, including the retiring argument
-of that `close`, are never retired. That is the exception T11 states. ∎
+`[R-SCOPE]`, ordinary completion waits for the root's children and cleanup plans. On a
+deadlock, the root unwinds under `[R-DEADLOCK]` or, if there is a termination primary,
+`[R-TERMINATE]` suppresses the deadlock on it. In both cases only the shielded cleanup
+and the tasks it waits for can remain stranded as allowed by `[R-SCOPE]` (Lemma S of law 4).
+
+Take a tag `τ` outside `Ret`. By I it occurs at exactly one root. Retiring a frame takes a
+plan for every live owner (`[R-CLEAN]`, `[R-UNWIND]`), retiring a scope abandons the results no
+join took, and retiring a channel abandons its queue. So `τ` belongs to one of the tasks left
+by the stranded-cleanup exception, including values in its scopes, or to a queue in a channel
+only such tasks still reach. Cancellation withdraws a parked send, receive or join (O3);
+checkpoints in a shielded plan defer delivery (`[R-CANCEL]`), and the task can block again in
+the plan or wait for children in a scope the plan opened. These are precisely the remaining
+owners T11 allows when the machine finishes. ∎
 
 ### What the argument does not cover
 

@@ -273,11 +273,12 @@ outcome mapping, not an implicit guest `io` or `proc` operation
 `Caps` is the **root capability**: a compiler-owned `pub opaque` prelude type whose only
 value is minted by the launch that authorized the run and passed to `main`
 ([ADR-0123](../decisions/0123-a-root-grant-is-what-was-checked-and-permitted.md)). It
-stands for exactly the ground effects `main` was checked to need and the launch flags
-covered, canonicalized, so broader or reordered flags produce the same root and a
-namespace grant leaves no namespace behind. Handing it over is launch input rather than a
-guest operation: it emits no effect-trace event, draws no entropy, and makes no scheduling
-decision, so production, simulation, and replay all see the same value.
+holds the effects of the host operations reachable from `main` in the verified image, with
+bounds derived from the launch flags. A namespace grant covers the reached effects under
+that namespace. The root records the effects and their bounds in canonical order
+([ADR-0237](../decisions/0237-a-launch-is-derived-from-the-verified-image-it-runs.md)).
+The launch passes it in without an effect-trace event, entropy draw, or scheduling decision,
+so production, simulation, and replay all see the same value.
 
 The parameter is taken by value, carries no default, and `main` is never generic. What
 identifies it is the compiler's own nominal type, not the spelling: `Caps` is a reserved
