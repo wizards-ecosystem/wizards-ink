@@ -182,7 +182,7 @@ fn compiled(modules: &[Module]) -> Program {
         std::fs::write(project.join(format!("src/{name}.wzi")), source).unwrap();
     }
     image_source::program(image_source::of_project(&project), || {
-        vm::compile(&checked, &units)
+        vm::compile_mono(&checked, &units)
     })
     .unwrap()
 }
@@ -447,9 +447,7 @@ fn main() uses io {
 }
 "#,
     );
-    let (modules, checked) = checked_modules(&modules);
-    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
-    let program = vm::compile_mono(&checked, &units).unwrap();
+    let program = compiled(&modules);
     let record = wizexec::authority::record::LaunchRecord {
         launch: Launch::unflagged_for(&program).with_components(sources(cb_lock())),
         profile: ExecutionProfile::default(),
@@ -502,9 +500,7 @@ fn main() uses io {
 }
 "#,
     );
-    let (modules, checked) = checked_modules(&modules);
-    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
-    let program = vm::compile_mono(&checked, &units).unwrap();
+    let program = compiled(&modules);
     let record = wizexec::authority::record::LaunchRecord {
         launch: Launch::unflagged_for(&program).with_components(sources(cb_lock())),
         profile: ExecutionProfile::default(),
