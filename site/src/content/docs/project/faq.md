@@ -19,8 +19,9 @@ each mechanism comes from.
 
 ## What does the toolchain include?
 
-One binary, `wzi`, holds the compiler, the bytecode VM behind `wzi run` and `wzi test`, the
-formatter, the package tools, the language server and an MCP server for coding agents.
+The `wzi` command provides the compiler, formatter, package tools, language server and an
+MCP server for coding agents. The toolchain also includes `wizhost`, which runs programs
+and tests on the bytecode VM.
 `wzi build` produces standalone native executables on x86-64 Linux. Packages resolve against a
 directory registry on your own disk, and a locked project rebuilds offline. The
 [language tour](../../learn/writing-wizzy/) shows the language through programs from the
