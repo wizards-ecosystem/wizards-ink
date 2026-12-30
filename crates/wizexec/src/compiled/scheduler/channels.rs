@@ -1,7 +1,6 @@
 use crate::execution::TaskKey;
 
 use super::super::channel::Operation;
-use super::super::fiber;
 use super::{Cause, Failure, Progress, Reply, Request, Runnable, Scheduler};
 
 impl Runnable {
@@ -33,7 +32,7 @@ impl Scheduler<'_, '_> {
     }
 
     pub(super) fn channel(&mut self, key: TaskKey, op: Operation) -> Progress {
-        let exhausted = || Progress::Resume(Reply::Failed(fiber::exhausted()));
+        let refused = |reason| Progress::Resume(Reply::Failed(Failure::new(Cause::Memory(reason))));
         let closed = || {
             Reply::Failed(Failure::new(Cause::Panic(
                 "sent on a closed channel".to_owned(),
@@ -51,13 +50,17 @@ impl Scheduler<'_, '_> {
                     if let Some(receiver) = channel.receivers.pop_front() {
                         self.complete(receiver, Reply::Received(Some(packet), None));
                     } else if channel.queue.len() < channel.capacity {
-                        if channel.queue.try_reserve(1).is_err() {
-                            return exhausted();
+                        if let Err(reason) =
+                            channel.reserve_message(self.memory.borrow().memory(), key)
+                        {
+                            return refused(reason);
                         }
                         channel.queue.push_back(packet);
                     } else {
-                        if channel.senders.try_reserve(1).is_err() {
-                            return exhausted();
+                        if let Err(reason) =
+                            channel.reserve_sender(self.memory.borrow().memory(), key)
+                        {
+                            return refused(reason);
                         }
                         channel.senders.push_back(key);
                         return Progress::Park;
@@ -86,8 +89,10 @@ impl Scheduler<'_, '_> {
                         self.complete(sender, Reply::Sent(None));
                     }
                     if received.is_none() && !queue.closed {
-                        if queue.receivers.try_reserve(1).is_err() {
-                            return exhausted();
+                        if let Err(reason) =
+                            queue.reserve_receiver(self.memory.borrow().memory(), key)
+                        {
+                            return refused(reason);
                         }
                         queue.receivers.push_back(key);
                         return Progress::Park;

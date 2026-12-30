@@ -412,7 +412,7 @@ it until the process exits. Every machine on every host thread that loads the sa
 shares that node, and a machine keeps the handle in a literal slot, so a repeated load
 neither consults the root nor writes a count. The root grows with the distinct literal
 texts the process has executed and never shrinks. Dynamic strings remain counted. Last-owner destruction walks payloads iteratively, and on the VM large
-drops move to a per-task queue drained in 256-value scheduler batches. Runtime
+drops move to a per-task queue drained in batches of 256 retirement steps. Runtime
 counters cover every allocation/free, retain/release, COW clone, reuse, immortal hit, and
 deferred-queue level.
 

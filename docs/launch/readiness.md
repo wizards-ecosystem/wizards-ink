@@ -297,8 +297,8 @@ since been removed.
   reproducibility story work together.
 - [ ] Install/update shows a stable authority diff computed from the actual dependency
   graph and does not silently broaden prior approval.
-- [ ] Approval state is scoped and reviewable; denial is the default when requested
-  authority exceeds it.
+- [ ] Package authority expansion warns by default. A configured `deny` requires an
+  acknowledgment bound to the package, version, fact and current fact digest.
 - [ ] Runtime attenuation enforces the approved boundary for the demonstrated effects.
   Unsupported scopes such as host or path narrowing are described precisely.
 - [ ] The outer-library example uses real package APIs and cannot bypass authority
