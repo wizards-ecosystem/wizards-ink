@@ -7,6 +7,10 @@ the diagnostics change. Use all five languages to measure the
 [agent bet](../../docs/vision.md#agents-as-a-consequence). Both are run by hand; no automatic
 check runs them.
 
+The [recorded comparison](RESULTS.md) reports three complete rounds at revision
+`6de30fe9f`, including first attempts, repairs, final losses and boundary observations.
+The [machine-readable summary](comparison.json) contains the same bounded outcomes.
+
 Each file in `tasks/` is one task, stated once: `prompt`, `command` (`run` or `test`), expected
 `stdout` and `exit`, `stdin`, and `files` laid over the attempt. `evidence` holds lines that show the
 grader's own tests ran. `parts` holds the few phrases that differ by language. `reads` names the

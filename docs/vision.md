@@ -5,7 +5,7 @@ design makes. The sections after the bet are the reference the design is judged 
 
 ## The thesis
 
-**Value semantics with no ownership syntax, compiler-optimized reuse, effects that follow what
+**Value semantics with no lifetime syntax, compiler-optimized reuse, effects that follow what
 code captures, capabilities as values, structured concurrency and a queryable compiler, designed
 as one system, give a language that is safe by construction, simple to read and fast enough for
 long-lived software.**
@@ -54,8 +54,8 @@ no program can construct, and the standard library narrows it into values that c
 as a read-only view of one directory. Because values cannot be forged or shared by reference, a
 narrowed capability reaches only what it carries, and a task receives one only through
 `delegate`. The standard operations also have ambient forms for a program's own code, and a
-dependency's public functions are refused ambient authority. The compiler and the runtime enforce
-all of this inside the process.
+dependency's public functions are refused undeclared ambient authority. The compiler and
+the runtime enforce all of this inside the process.
 
 **The queryable compiler shows what it inferred.** Simple source means the compiler knows more
 than the text says: types, effects, authority, where a value is copied, what is cleaned up and
@@ -72,7 +72,7 @@ for each part, and the authority, value, transfer and cleanup laws are `argued` 
 
 ## The bet
 
-Wizzy bets that value semantics with no ownership syntax is enough: a durable service can be
+Wizzy bets that value semantics with no lifetime syntax is enough: a durable service can be
 written without annotating lifetimes, run fast enough that its authors never need them, and be
 read by someone who can predict where it copies.
 
@@ -180,12 +180,12 @@ package install scripts, general operator overloading, or every abstraction mech
 from Rust. The full deferred and refused lists, with the record that refuses each item,
 are the roadmap subtraction in [ROADMAP.md](../ROADMAP.md).
 
-The dependent-types line moved once and is worth stating exactly, because
-[ADR-0036](decisions/0036-verification-dial.md) walked up to it: refinements over
-decidable, quantifier-free predicates are **in**: `where`, `requires`, `ensures`, `spec`
-functions, inferred and checked without a solver in the default build. Dependent types,
-quantifiers, and Dafny-class proof authoring are **out**. A proposal that needs a
-quantifier needs a superseding or amending ADR.
+Represent a named invariant with an ordinary type and a constructor that checks it
+([ADR-0078](decisions/0078-contracts-use-clauses-not-closed-syntax.md)). Dependent types,
+quantifiers, and Dafny-class proof authoring are **out**. The
+[roadmap subtraction](../ROADMAP.md#roadmap-subtraction) owns proposed refinement and
+function-contract work. A proposal that needs a quantifier needs a superseding or
+amending ADR.
 
 ## What's already decided
 
@@ -204,7 +204,7 @@ original draft brief. This table lists the decisions;
 | Operators | Never run user code: arithmetic is built-in numeric; comparison is derived structural Eq/Ord; constants are top-level `let`; no `++` |
 | Option sugar | `a ?? b` or-else and `?.` chaining (flattening); tuple assignment `(a, b) = (b, a)` |
 | Concurrency | Colorless (no async/await); green tasks; `spawn` + structured `scope`; ordinary concurrency is tasks, values, moved resources, and actors, with multicore and synchronization power behind that model ([ADR-0135](decisions/0135-ordinary-concurrency-is-tasks-values-moves-and-actors.md)) |
-| Strings | Always-on `{}` interpolation; tag prefixes hand structure to libraries |
+| Strings | Always-on `{}` interpolation; [string forms](spec/08-strings.md) |
 | Effects | Machine-maintained `uses` clauses project authority; bare = authority-free, not referentially pure; a public `uses` is a compatibility ceiling and current exercise is reported separately ([ADR-0080](decisions/0080-uses-projects-nominal-captures.md)) |
 | Authority | Compiler reports + whole-program launch allow-list; a permitted launch hands `main` an unforgeable root ([ADR-0123](decisions/0123-a-root-grant-is-what-was-checked-and-permitted.md)); a conventional host runs open, audit, or restricted and a build runs sealed ([ADR-0129](decisions/0129-a-conventional-host-runs-open-and-a-build-runs-sealed.md)); attenuation and package approval are held with M2 on Linux |
 | Memory | Compiler-optimized RC + reuse analysis (Perceus/Lean engine, Swift surface); the ordinary heap stays acyclic, and identity-rich structure lives in an owned graph domain with typed handles ([ADR-0131](decisions/0131-identity-lives-in-an-owned-graph-domain.md)) |

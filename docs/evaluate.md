@@ -288,3 +288,7 @@ python3 compiler/test_tool_frontends.py target/release/wzi --transcripts docs/tr
 [Writing Wizzy](wizzy.md) teaches the language on one page. [STATUS.md](../STATUS.md) lists every
 capability with its evidence and the operating notes, and [press and evidence](launch/press.md) links
 each claim to the test behind it.
+
+The [coding comparison](../evals/agents/RESULTS.md) reports three rounds of eleven
+tasks in Wizzy, Python, TypeScript, Go and Rust, with the tools, revisions, repairs
+and losses retained beside the pass counts.

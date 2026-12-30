@@ -125,6 +125,9 @@ cover the CLI, the language server, capabilities and each host boundary. No test
 prose to code. A change adds at most one focused test, and only when it fixes a real bug;
 delete a test that restates the implementation.
 
+A named starter card supplies its task's explicit fixture and acceptance; keep that
+work within the card's scope.
+
 [Pull request checks](.github/workflows/pr.yml) run only for a public repository.
 They run `verify.py land` and check sign-offs on contributions from outside the project,
 with a read-only token and no secret.
@@ -344,8 +347,9 @@ outside the tree, and narrative goes to the commit or pull request.
 
 Read [docs/writing.md](docs/writing.md) before changing a reader-facing page. Preserve
 normative words and exact numbers. Every sample must follow the accepted ADRs. Use
-relative Markdown links. Docs never fail a build; they are read against the code at a
-release ([AGENTS.md](AGENTS.md#docs)).
+relative Markdown links. No test binds prose to code; the site build checks generation
+and packaging. Read documentation against the code at a release
+([AGENTS.md](AGENTS.md#docs)).
 
 After editing the owner and regenerating views, review twice:
 

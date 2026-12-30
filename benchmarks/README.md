@@ -32,7 +32,7 @@ Intel Core i7-10510U machine.
 - The [runtime results](runtime/RESULTS.md) compare the bytecode VM with Rust.
   Rust was faster on all eight paired workloads.
 - The [compiler results](scale/RESULTS.md) cover three projects of more than a million
-  lines each. Cold opens took 37.538 to 66.980 seconds. Completion and rename exceeded their
+  lines each. Cold opens at `a7b85bfdf` took 37.438 to 40.887 seconds. Completion and rename exceeded their
   [reference times](scale/README.md#thresholds).
 
 The [native memory comparison](memory/RESULTS.md) times seven workloads against Go.

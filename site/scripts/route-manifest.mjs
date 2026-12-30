@@ -57,6 +57,11 @@ const exactRoutes = [
   ["docs/launch/press.md", "project/launch/press", "Press and evidence"],
   ["docs/launch/readiness.md", "project/launch/readiness", "Launch readiness"],
   ["benchmarks/README.md", "design/evidence/benchmarks", "Benchmark methods"],
+  [
+    "evals/agents/RESULTS.md",
+    "design/evidence/coding-comparison",
+    "Coding comparison",
+  ],
   ["benchmarks/memory/README.md", "design/evidence/memory", "Memory evidence"],
   [
     "benchmarks/LINKED_RESULTS.md",

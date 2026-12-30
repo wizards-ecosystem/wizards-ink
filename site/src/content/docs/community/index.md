@@ -14,6 +14,7 @@ language owner. Ways to take part:
 - Report a compiler or documentation defect through the
   [support path](../project/support/).
 - Add an executable example that exposes a design problem.
+- Choose a bounded [starter task](../project/starter-tasks/).
 - Follow the [contribution process](../project/contributing/), and read the
   [roadmap](../project/roadmap/) before proposing a large implementation.
 

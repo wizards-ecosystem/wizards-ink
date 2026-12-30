@@ -149,17 +149,17 @@ How to run Wizzy well, and what to know when a program does one of these things.
 
 ## Performance evidence
 
-At `be1ec8c7b`, seven native memory workloads were compared with paired Go programs on
+At `a7b85bfdf`, seven native memory workloads were compared with paired Go programs on
 the laptop reference machine (Intel Core i7-10510U, Linux 6.12.121, Rust 1.97.1 and Go 1.27.5).
 Seven fresh processes per workload measured at least 250 ms after a warmup. Native time ranged
-from 0.200 times Go for shared copy-on-write to 16.016 times Go for task fanout. Go was faster
+from 0.194 times Go for shared copy-on-write to 16.661 times Go for task fanout. Go was faster
 on six of seven workloads. The [full results](benchmarks/memory/RESULTS.md) include every row,
-ranges, counters and the raw record's hash. `wzi run` executes on the VM.
+ranges, counters and the record's hash. `wzi run` executes on the VM.
 
 The [December 29 and 30 benchmarks](benchmarks/README.md#measured-results) cover 19 linked native
 programs, the VM and three projects of over a million lines each. On the Core i7-10510U,
-stage 0 at `e07610346` opened the projects in 37.538 to 66.980 seconds. One-token edits
-took 3.779 to 22.435 seconds. Each operation has one sample per shape
+stage 0 at `a7b85bfdf` opened the projects in 37.438 to 40.887 seconds. One-token edits
+took 3.839 to 15.081 seconds. Each operation has one sample per shape
 ([scale results](benchmarks/scale/RESULTS.md#stage-0-editor-operations)).
 The [M1 measurements](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/benchmarks/scale/RESULTS.md)
 used smaller projects. [ADR-0176](docs/decisions/0176-performance-numbers-are-information-not-doors.md)

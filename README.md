@@ -7,7 +7,7 @@
 
 Wizzy is a programming language for backend and userland software, built on one thesis:
 
-> **Value semantics with no ownership syntax, compiler-optimized reuse, effects that follow what
+> **Value semantics with no lifetime syntax, compiler-optimized reuse, effects that follow what
 > code captures, capabilities as values, structured concurrency and a queryable compiler, designed
 > as one system, give a language that is safe by construction, simple to read and fast enough for
 > long-lived software.**
