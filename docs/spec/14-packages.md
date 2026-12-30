@@ -373,7 +373,10 @@ lists no row is a damaged index and is `invalid-registry`.
 
 `wzi publish --registry <dir>` reads the package as a dependency (a path dependency or a
 `[registries]` table is refused), writes `artifacts/<tree-digest>/` whole, and writes the index
-last. A publish that stops earlier leaves no row an index consumer could read, and publishing
+last. The filesystem must support installing a complete directory atomically while preserving
+any existing destination. On Linux this requires `renameat2(RENAME_NOREPLACE)` support.
+An unavailable operation is `cannot-write`, with an explanation of the filesystem requirement.
+A publish that stops earlier leaves no row an index consumer could read, and publishing
 the same contents again changes nothing. Different contents for a published version are
 `version-exists`, and a name that reads like one the registry holds, or is one edit from it, is `confusable-name`.
 `wzi yank` sets or clears a row's `yanked` flag, after checking the name as a package name. A yank

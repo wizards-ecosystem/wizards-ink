@@ -10,6 +10,10 @@ name, `wzi.lock` pins exactly which files that name meant, and every command che
 before it runs anything. This guide publishes one package and uses it from another. It needs
 a built `wzi` on `PATH`; no other tool is involved.
 
+Registry and package-cache directories need atomic publication that preserves existing
+entries. Under WSL, keep the project and registry in the Linux filesystem. Windows-mounted
+filesystems can reject the operation required by the Linux driver.
+
 ## Publish a package
 
 `wzi new` writes a `wzi.toml` with the project's name and version `0.1.0`. A package that other

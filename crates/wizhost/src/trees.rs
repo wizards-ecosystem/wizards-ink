@@ -532,9 +532,20 @@ pub fn verify_artifact(
 #[cfg(any(target_os = "linux", target_os = "android"))]
 fn publish(stage: &Dir, parent: &Dir, name: &str) -> io::Result<()> {
     use rustix::fs::{RenameFlags, renameat_with};
+    use rustix::io::Errno;
 
-    renameat_with(stage, "tree", parent, name, RenameFlags::NOREPLACE)?;
-    Ok(())
+    match renameat_with(stage, "tree", parent, name, RenameFlags::NOREPLACE) {
+        Err(error)
+            if is_digest(name)
+                && matches!(error, Errno::INVAL | Errno::NOSYS | Errno::OPNOTSUPP) =>
+        {
+            Err(wizexec::io::raised(
+                io::ErrorKind::Unsupported,
+                "this filesystem cannot install a package directory without replacing an existing entry. Use a filesystem with exclusive directory rename support",
+            ))
+        }
+        result => result.map_err(Into::into),
+    }
 }
 
 #[cfg(target_vendor = "apple")]
