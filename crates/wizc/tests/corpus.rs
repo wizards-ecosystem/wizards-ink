@@ -2543,14 +2543,12 @@ fn exit_status(status: std::process::ExitStatus) -> i32 {
 /// What `wzi run` prints of `case` on the VM under FIFO, with `program` as its first argument: the guest's output,
 /// then the entry's error and the failure.
 fn reported_by_wzi_run(built: &Built, case: &Case, program: String) -> Reported {
-    let units: Vec<_> = built.modules.iter().map(|module| module.unit()).collect();
     let mut driver = host(case, scheduled_by(ScheduleStrategy::Fifo));
     driver.args = std::iter::once(program)
         .chain(user_arguments(case).iter().cloned())
         .collect();
-    let outcome = vm::run_main_with_profile(
-        &built.checked,
-        &units,
+    let outcome = vm::run_compiled_main(
+        &built.program,
         &built.launch,
         &mut driver,
         ExecutionProfile::default(),
