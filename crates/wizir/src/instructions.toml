@@ -293,7 +293,7 @@ result = "none"
 
 [[instruction]]
 name = "IncrementInt"
-docs = "Increments a proven-exclusive integer range index and takes its loop's back-edge."
+docs = "Increments an integer range index with overflow checking and takes its loop's back-edge."
 operands = ["reg: reg", "target: target"]
 effects = ["reg: update int"]
 result = "int"

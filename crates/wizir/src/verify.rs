@@ -155,6 +155,20 @@ impl BodyVerifier<'_> {
                     .all(|&shadow| shadow == Reg::MAX || body.is_shadow(shadow)),
             "shadow registers lie within their frame",
         )?;
+        let mut shadows = HashSet::new();
+        for (binding, &shadow) in body.shadows.iter().enumerate() {
+            if shadow == Reg::MAX {
+                continue;
+            }
+            self.site.require(
+                binding < body.shadow_start as usize,
+                "only source bindings have shadows",
+            )?;
+            self.site.require(
+                shadows.insert(shadow),
+                "each shadow keeps one source binding",
+            )?;
+        }
         for &plan in &body.shadow_cleanups {
             let plan = self.plan(plan, "a shadow-only cleanup names a plan")?;
             self.site.require(

@@ -187,9 +187,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             match op {
                 Op::Jump(target) | Op::BackEdge(target) | Op::IncrementInt(_, target) => {
                     if let Op::IncrementInt(reg, _) = op {
-                        let index = self.single(reg)?;
-                        let next = self.b.ins().iadd_imm_s(index, 1);
-                        self.set(reg, &[next]);
+                        self.arithmetic(Op::AddIntImm(reg, reg, 1), reg, reg, None)?;
                     }
                     if matches!(op, Op::BackEdge(_) | Op::IncrementInt(..)) {
                         self.charge_iteration();

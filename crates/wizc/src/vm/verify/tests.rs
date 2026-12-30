@@ -250,6 +250,25 @@ fn refuses_misaligned_body_metadata_without_execution() {
 }
 
 #[test]
+fn shadow_mappings_keep_distinct_source_bindings() {
+    let mut checked = program(vec![Op::Unit(0), Op::Return(0)]);
+    assert_eq!(verify_program(&checked), Ok(()));
+    let body = &mut checked.bodies[0];
+    body.registers = 5;
+    body.shadow_start = 3;
+    body.shadow_end = 5;
+    body.shadows = vec![3, Reg::MAX, 4, Reg::MAX, Reg::MAX];
+    assert_eq!(verify_program(&checked), Ok(()));
+
+    checked.bodies[0].shadows[2] = 3;
+    assert_eq!(refused(&checked), "each shadow keeps one source binding");
+
+    checked.bodies[0].shadows[2] = Reg::MAX;
+    checked.bodies[0].shadows[4] = 4;
+    assert_eq!(refused(&checked), "only source bindings have shadows");
+}
+
+#[test]
 fn a_call_window_past_the_register_range_is_refused() {
     let mut changed = crate::vm::seeds::compile_source(DEFAULTS);
     let main = (0..changed.bodies().len())
