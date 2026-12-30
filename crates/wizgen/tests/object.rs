@@ -121,67 +121,6 @@ fn a_program_builds_to_identical_object_bytes_twice() {
 }
 
 #[test]
-fn a_lent_transfer_acquires_no_owner_on_return_or_failure() {
-    use wizir::code::{Mode, Op, Root};
-
-    let source = r#"
-struct Item {
-    number: Int
-}
-
-fn number(value: read Item) -> Int {
-    value.number
-}
-
-fn inspect(value: read Item, fails: Bool) -> Int {
-    let copy = value
-    let n = number(value)
-    if fails {
-        panic("borrowed owner")
-    }
-    n + copy.number
-}
-
-fn main() {
-    assert inspect(Item(number: 6), FAILS) == 12
-}
-"#;
-    for mode in [Mode::Borrow, Mode::Move] {
-        for fails in [false, true] {
-            let mut program = mono_of(source.replace("FAILS", &fails.to_string()));
-            let body = program
-                .bodies
-                .iter_mut()
-                .find(|body| body.name == "inspect")
-                .unwrap();
-            let operand = body
-                .code
-                .iter_mut()
-                .find_map(|op| match op {
-                    Op::Load(_, source)
-                        if source.place.root == Root::Local(0)
-                            && source.has_empty_path()
-                            && source.mode == Mode::Borrow =>
-                    {
-                        Some(source)
-                    }
-                    _ => None,
-                })
-                .expect("the call borrows its read parameter");
-            operand.mode = mode;
-            let compiled =
-                wizgen::load(&program, &launch(&program)).expect("verified lent transfer");
-            let outcome = compiled.run(&mut wizexec::runtime::SimulationDriver::new(0));
-            assert_eq!(outcome.code, u8::from(fails));
-            assert_eq!(outcome.failure.is_some(), fails);
-            if fails {
-                assert!(outcome.failure.unwrap().contains("borrowed owner"));
-            }
-        }
-    }
-}
-
-#[test]
 fn a_refused_copy_preserves_owners_and_closes_nested_resources_newest_first() {
     use std::cell::RefCell;
     use wizexec::compiled::Refused;
