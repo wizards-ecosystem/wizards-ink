@@ -113,7 +113,12 @@ impl Patterns<'_, '_> {
         } else if let Some(parent) = self.alternatives.last_mut() {
             for binding in frame.first.expect("a completed first alternative") {
                 self.checker.budget.work(1)?;
-                if !contains(self.checker.budget, &parent.current, &binding.name)? {
+                if let Some(previous) = find(self.checker.budget, &parent.current, &binding.name)? {
+                    if previous.slot == binding.slot {
+                        self.checker
+                            .report_duplicate_binding(&binding.name, binding.span)?;
+                    }
+                } else {
                     push_node(
                         self.checker.budget,
                         &mut parent.current,
@@ -131,12 +136,13 @@ impl Patterns<'_, '_> {
         name: &str,
         span: Span,
         slot: Option<u32>,
-    ) -> CheckResult<bool> {
+    ) -> CheckResult<(bool, bool)> {
         self.checker.budget.work(1)?;
         let Some(frame) = self.alternatives.last_mut() else {
-            return Ok(false);
+            return Ok((false, false));
         };
-        if !contains(self.checker.budget, &frame.current, name)? {
+        let duplicate = contains(self.checker.budget, &frame.current, name)?;
+        if !duplicate {
             let name = copy_text(self.checker.budget, name)?;
             push_node(
                 self.checker.budget,
@@ -145,7 +151,7 @@ impl Patterns<'_, '_> {
                 NamedBinding { name, span, slot },
             )?;
         }
-        Ok(true)
+        Ok((true, duplicate))
     }
 
     pub(super) fn binding_mismatch(&mut self, name: &str, span: Span) -> CheckResult<()> {
@@ -161,11 +167,19 @@ impl Patterns<'_, '_> {
 }
 
 fn contains(budget: &dyn Budget, bindings: &[NamedBinding], name: &str) -> CheckResult<bool> {
+    Ok(find(budget, bindings, name)?.is_some())
+}
+
+fn find<'a>(
+    budget: &dyn Budget,
+    bindings: &'a [NamedBinding],
+    name: &str,
+) -> CheckResult<Option<&'a NamedBinding>> {
     for binding in bindings {
         budget.work(1)?;
         if text_eq(budget, &binding.name, name)? {
-            return Ok(true);
+            return Ok(Some(binding));
         }
     }
-    Ok(false)
+    Ok(None)
 }

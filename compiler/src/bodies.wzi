@@ -230,11 +230,10 @@ struct Requirement {
     why: String
 }
 
-/// The names an or-pattern's first alternative bound, and those the alternative being bound has
-/// bound so far.
+/// The canonical bindings and names seen in the current alternative.
 struct Sharing {
     first: Map<String, Held>
-    seen: Set<String>
+    seen: Map<String, NodeId>
 }
 
 /// What the pattern being bound belongs to: a `match` arm or a condition, or a binder (a `let`,
@@ -8089,10 +8088,72 @@ fn bind_pattern(c: inout Checker, node: NodeId, ty: TypeId) {
         }
         OrPat => {
             refutable(&c, node)
-            if c.sharing.is_some() {
-                for part in parts {
-                    bind_pattern(&c, part, ty)
+            if let Some(outer) = c.sharing {
+                let first = parts.get(0) ?? return
+                c.sharing = Some(Sharing(first: outer.first, seen: Map<String, NodeId>()))
+                bind_pattern(&c, first, ty)
+                let first_bound =
+                    c.sharing.map(fn(sharing) { sharing.seen }) ?? Map<String, NodeId>()
+                var inner_first = Map<String, Held>()
+                let _ = c.world.types.meter.charge(first_bound.len(), 0)
+                for (name, _) in first_bound {
+                    if let Some(held) = outer.first[name] {
+                        if !c.world.types.meter.charge(0, 128) {
+                            c.sharing = Some(outer)
+                            return
+                        }
+                        inner_first[name] = held
+                    }
                 }
+                for at in 1..parts.len() {
+                    c.sharing = Some(
+                        Sharing(first: inner_first, seen: Map<String, NodeId>()),
+                    )
+                    bind_pattern(&c, parts[at], ty)
+                    let bound =
+                        c.sharing.map(fn(sharing) { sharing.seen })
+                            ?? Map<String, NodeId>()
+                    let _ = c.world.types.meter.charge(first_bound.len() + bound.len(), 0)
+                    for (name, bound_node) in bound {
+                        if !first_bound.contains(name) {
+                            error_at(
+                                &c,
+                                "or-pattern-bindings",
+                                bound_node,
+                                "`{name}` is not bound by every alternative of this or-pattern",
+                            )
+                        }
+                    }
+                    for (name, _) in first_bound {
+                        if !bound.contains(name) {
+                            error_at(
+                                &c,
+                                "or-pattern-bindings",
+                                parts[at],
+                                "`{name}` is not bound by every alternative of this or-pattern",
+                            )
+                        }
+                    }
+                }
+                var merged = outer.seen
+                let _ = c.world.types.meter.charge(first_bound.len(), 0)
+                for (name, bound_node) in first_bound {
+                    if merged.contains(name) {
+                        error_at(
+                            &c,
+                            "duplicate-binding",
+                            bound_node,
+                            "`{name}` is already defined in this scope: shadowing needs a new scope",
+                        )
+                    } else {
+                        if !c.world.types.meter.charge(0, 128) {
+                            c.sharing = Some(outer)
+                            return
+                        }
+                        merged[name] = bound_node
+                    }
+                }
+                c.sharing = Some(Sharing(first: outer.first, seen: merged))
                 return
             }
             let first = parts.get(0) ?? return
@@ -8106,9 +8167,21 @@ fn bind_pattern(c: inout Checker, node: NodeId, ty: TypeId) {
                 }
             }
             for at in 1..parts.len() {
-                c.sharing = Some(Sharing(first: first_names, seen: Set<String>()))
+                c.sharing = Some(Sharing(first: first_names, seen: Map<String, NodeId>()))
                 bind_pattern(&c, parts[at], ty)
-                let seen = c.sharing.map(fn(sharing) { sharing.seen }) ?? Set<String>()
+                let seen =
+                    c.sharing.map(fn(sharing) { sharing.seen }) ?? Map<String, NodeId>()
+                let _ = c.world.types.meter.charge(seen.len(), 0)
+                for (name, bound_node) in seen {
+                    if !first_names.contains(name) {
+                        error_at(
+                            &c,
+                            "or-pattern-bindings",
+                            bound_node,
+                            "`{name}` is not bound by every alternative of this or-pattern",
+                        )
+                    }
+                }
                 for (name, _) in first_names {
                     if !seen.contains(name) {
                         error_at(
@@ -8212,25 +8285,26 @@ fn bind_name(c: inout Checker, node: NodeId, written: String, ty: TypeId) {
             let first_time = !sharing.seen.contains(written)
             if first_time {
                 var seen = sharing.seen
-                seen.add(written)
+                seen[written] = node
                 c.sharing = Some(Sharing(first: sharing.first, seen))
             }
-            let held = match sharing.first[written] {
-                Some(held) => held
-                None => {
-                    if first_time {
-                        error_at(
-                            &c,
-                            "or-pattern-bindings",
-                            node,
-                            "`{written}` is not bound by every alternative of this or-pattern",
-                        )
-                    }
-                    return
-                }
+            let held = sharing.first[written]
+            if let Some(binding) = held {
+                expect(&c, node, ty, binding.ty, "this or-pattern binding")
             }
-            expect(&c, node, ty, held.ty, "this or-pattern binding")
-            held.slot
+            if !first_time {
+                error_at(
+                    &c,
+                    "duplicate-binding",
+                    node,
+                    "`{written}` is already defined in this scope: shadowing needs a new scope",
+                )
+            }
+            let binding = match held {
+                Some(held) => held
+                None => return
+            }
+            binding.slot
         }
         None => bind_local(&c, node, written, ty)
     }

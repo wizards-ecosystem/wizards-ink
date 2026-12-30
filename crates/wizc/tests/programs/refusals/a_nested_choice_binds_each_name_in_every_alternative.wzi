@@ -1,0 +1,21 @@
+// check-fail
+enum Shape {
+    Pair(Int, Int)
+    Triple(Int, Int, Int)
+    Empty
+}
+
+fn valid(shape: Shape) -> Int {
+    match shape {
+        Pair(x, 1 | 2) | Triple(x, 1 | 2, _) => x
+        _ => 0
+    }
+}
+
+fn invalid(shape: Shape) -> Int {
+    match shape {
+        Pair(x, _) | Pair(x | _, _) => 0
+        //~^ ERROR or-pattern-bindings WARNING unused-binding
+        _ => 0
+    }
+}

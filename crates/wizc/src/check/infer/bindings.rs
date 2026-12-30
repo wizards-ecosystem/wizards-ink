@@ -921,7 +921,7 @@ impl Checker<'_> {
         Ok(())
     }
 
-    fn report_duplicate_binding(&mut self, name: &str, span: Span) -> CheckResult<()> {
+    pub(super) fn report_duplicate_binding(&mut self, name: &str, span: Span) -> CheckResult<()> {
         self.error(
             "duplicate-binding",
             span,

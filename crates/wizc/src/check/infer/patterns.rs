@@ -325,7 +325,11 @@ impl<'checker, 'input> Patterns<'checker, 'input> {
                 .insert_pattern_resolution(pat, PatRes::Binding(slot))?;
             Some(slot)
         };
-        if !self.record_name(name, span, slot)? && slot.is_none() {
+        let (alternative, duplicate) = self.record_name(name, span, slot)?;
+        if duplicate && shared.is_some() {
+            self.checker.report_duplicate_binding(name, span)?;
+        }
+        if !alternative && slot.is_none() {
             self.binding_mismatch(name, span)?;
         }
         Ok(())

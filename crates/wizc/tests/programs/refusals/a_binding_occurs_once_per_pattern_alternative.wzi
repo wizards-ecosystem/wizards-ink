@@ -1,0 +1,47 @@
+// check-fail
+enum Shape {
+    Pair(Int, Int)
+    Triple(Int, Int, Int)
+    Mixed(Int, String)
+    Empty
+}
+
+fn valid(shape: Shape) -> Int {
+    match shape {
+        Pair(x, 1 | 2) | Triple(x, 1 | 2, _) => x
+        Pair(_x, _) | Triple(_x | _x, _, _) => 0
+        _ => 0
+    }
+}
+
+fn duplicate_first(shape: Shape) -> Int {
+    match shape {
+        Triple(_x, _x, _) | Pair(_x, _) => 0
+        //~^ ERROR duplicate-binding
+        _ => 0
+    }
+}
+
+fn duplicate_later(shape: Shape) -> Int {
+    match shape {
+        Pair(_x, _) | Triple(_x, _x, _) => 0
+        //~^ ERROR duplicate-binding
+        _ => 0
+    }
+}
+
+fn duplicate_outside_nested_choice(shape: Shape) -> Int {
+    match shape {
+        Pair(_x, _) | Triple(_x, _x | _x, _) => 0
+        //~^ ERROR duplicate-binding
+        _ => 0
+    }
+}
+
+fn duplicate_with_type_error(shape: Shape) -> Int {
+    match shape {
+        Pair(_x, _) | Mixed(_x, _x) => 0
+        //~^ ERROR type-mismatch ERROR duplicate-binding
+        _ => 0
+    }
+}
