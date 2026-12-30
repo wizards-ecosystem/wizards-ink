@@ -27,8 +27,8 @@ code you were about to annotate.
 
 ### fuzzing-1: Seed the parser and checker targets with the M1 forms
 
-**Goal.** Give the `parser` and `checker` fuzz targets seeds that use the six forms added at
-M1, which no tracked seed uses today: `if let` and `while let`, ordering chains, optional
+**Goal.** Fill gaps in the `parser` and `checker` fuzz seeds for the six forms added at
+M1: `if let` and `while let`, ordering chains, optional
 import aliases, two-phase `inout`, labeled payloads and struct updates (`Type(..base, field: value)`).
 
 **Read.** [fuzz/README.md](../../fuzz/README.md), `fuzz/src/lib.rs` (`check_tree`,
