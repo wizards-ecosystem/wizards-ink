@@ -1412,7 +1412,7 @@ sat 1
 
 | Module | What it holds | Effect |
 | --- | --- | --- |
-| prelude | `print`, `panic`, `exit`, `List` and `Bytes` (`push`, `pop`, `truncate`, `extend` and more), `Map`, `Set`, `Deque`, `Heap`, `Arena`, `Graph`, `Option`, `Result`, string and number functions, `channel`, `delegate`, `receive` | `io` for `print`, otherwise none |
+| prelude | `print`, `panic`, `exit`, `List` and `Bytes` (`push`, `pop`, `truncate`, `extend` and more), `Map`, `Set`, `Deque`, `Heap`, `Arena`, `Graph`, `Option`, `Result`, string and number functions, `channel`, `delegate`, `receive` | `io` for `print`, `proc` for `exit`, otherwise none |
 | `std.io` | `io.print(console, text)`, `eprint`, `read_line` (`Ok(None)` at the end, `Err(Utf8Error)` for a line that is not UTF-8), `is_terminal(stream)` for an `io.Stream`, `console(caps)` | `io` |
 | `std.fs` | `read_text`, `write_text`, `read_bytes`, `write_bytes`, `exists`, `list_dir`, `stat` and `lstat` (a `Metadata` with a `Kind`), `canonical` and `canonical_entry`, `read_only` and `read_write` (a `Dir`), `open_read`, `open_entry` and the `File` resource | `fs.read`, `fs.write` |
 | `std.env` | `args()`, `var(name)`, `vars(caps)`, `executable()` (the running executable's path) | `env` |
