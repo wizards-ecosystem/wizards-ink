@@ -165,7 +165,8 @@ executable reads no image at start.** The contract is `crates/wizexec/src/compil
      runtime entry that takes its fast path in place and otherwise records the wait and suspends to the
      scheduler, which resumes it with the reply or with a delivered cancellation or scope failure. Nothing
      is copied or published at a park; there are no resume points, trampoline or continuation objects.
-   - Foreign frames, a binding's callback or a component call, stay on the task's stack across a park.
+   - Foreign frames stay on the task's stack. A binding's callback and a component import retain
+     the dirty-entry rules of ADR-0195: neither may suspend or take a scheduler turn.
    - A task that is unwinding is shielded: no checkpoint delivers to it until its unwinding ends
      (ADR-0233 item 4).
 
@@ -292,8 +293,9 @@ format version is 12; it precedes the compiler-of-record freeze and needs no hop
   through the in-process loader.
 - **Tooling:** `wzi build` is unchanged and its executables lose the embedded image (23 MB for the
   compiler). `--emit image` is unchanged.
-- **Native and component boundaries:** callbacks and component calls run on the caller's task stack
-  and may park. `wasmtime` stays only in `wizbin-component`.
+- **Native and component boundaries:** callbacks and component calls run on the caller's task stack.
+  This representation does not relax dirty-entry restrictions: known suspending callbacks are refused
+  statically, and forwarded callables are refused if they spawn, supervise or try to park. `wasmtime` stays only in `wizbin-component`.
 - **Self-hosting:** item 2 changes the image both compilers write; their images must stay identical,
   and the fixed point compares executables built by this design.
 
