@@ -151,8 +151,10 @@ itself.
   session then creates, checks, tests and runs a project, installs a package from a local
   directory registry, reads its authority diff, and runs the program with an ungranted operation
   denied. Nothing reaches a session after its prompt, a task it cannot finish is a recorded
-  failure, and the prompts, transcripts, exit codes and final projects are retained at the
-  evidence tag. The second session shows that the artifact runs away from the machine that built
+  failure. The complete prompts, transcripts, exit codes and final projects stay privately
+  retained; the evidence tag carries their reviewed summary and hash commitments
+  ([ADR-0266](../decisions/0266-private-studies-publish-a-validated-summary.md)).
+  The second session shows that the artifact runs away from the machine that built
   it; it does not show a build from source on a second machine. This is weaker than independent
   people: an agent shares its model's blind spots, and it does not show that people can install
   or learn Wizzy.
@@ -185,9 +187,10 @@ level is not a supported level.
 Gate 2 governs the first public preview (G-115). M5 also requires the paired agent
 comparison (G-137) and hosted platform qualification (G-139). Every item below must
 hold for one immutable candidate source SHA.
-The [agent rehearsal](../../evals/agents/README.md) tests that source and retains its
-evidence in a separate later commit; the evidence commit does not replace the release
-source. A waiver requires a written, publicly visible limitation and cannot waive
+The [agent rehearsal](../../evals/agents/README.md) tests that source and publishes its
+validated summary in E, whose sole parent is the candidate C. Its full private record and
+independent review remain retained. The signed release tag at C names E; E does not replace
+the release source. A waiver requires a written, publicly visible limitation and cannot waive
 correctness, artifact integrity, licensing, or a false core claim.
 
 [The Bedrock binding and compatibility run (G-138)](../../ROADMAP.md#bedrock-integration)
@@ -280,9 +283,10 @@ since been removed.
 - [ ] Every claim in `README.md`, `STATUS.md` and the site is true at that commit, and none says the
   repository is private or that publication waits on a gate.
 - [x] A pull request runs only on GitHub's own runners, with a read-only token and no secret.
-- [ ] The owner has inspected the retained synthetic agent tasks and approved publication
-  of their prompts, transcripts, project snapshots, and graders before they are pushed.
-  Evidence branches share the repository's visibility.
+- [ ] The complete synthetic agent tasks, prompts, transcripts, project snapshots and graders
+  have independent private review. The owner-approved public summary contains only selected
+  client identities, required outcomes and hash commitments; raw study material stays private
+  ([ADR-0266](../decisions/0266-private-studies-publish-a-validated-summary.md)).
 - [ ] The repository description, topics, and homepage are set in the same session.
 
 ### Package and authority path
@@ -313,9 +317,13 @@ since been removed.
 - [ ] The [client rehearsal](../../evals/agents/README.md) passes for the
   candidate source and advertised levels with at least one declared compatible client
   ([ADR-0265](../decisions/0265-rehearsals-qualify-clients-without-requiring-a-vendor.md)).
-  Every declared client completes the full matrix. Its full evidence commit SHA is pinned for the
-  tag workflow, and its archive digest and transcript review are retained. A reviewing fresh
-  agent makes that review, which shares its model's blind spots.
+  Every declared client completes the full matrix. The signed release tag contains exactly one
+  `Wizzy-Agent-Evidence: E` line naming its full evidence commit SHA. E publishes the validated
+  summary and release binding; the complete transcripts, graders and review remain private.
+  Before signing, the signer reruns the private export and compares its exact bytes with E.
+  A reviewing fresh agent makes that review, which shares its model's blind spots. Public
+  summary validation checks the matrix and binding; private execution, session freshness and
+  reviewer independence require signer review.
 - [ ] The [press and evidence page](press.md) and the [claims matrix](claims.md) are complete and link to evidence, not screenshots
   alone.
 - [ ] G-136: six fresh agent sessions complete the
@@ -434,8 +442,8 @@ Create a retained launch record beside the release notes. It must contain:
 | Runtime tests | VM/native/backend matrix and unsupported paths |
 | Benchmarks | retained raw records and links, with no headline aggregate |
 | Docs | link check, snippet extraction test, claims review approver |
-| Agent rehearsal | tested source SHA, separate retained evidence SHA, archive digest, validation result, and a reviewing fresh agent's review of synthetic transcripts and graders |
-| Fresh-agent rehearsal | each agent's environment, prompt, transcript, task results and friction issues |
+| Agent rehearsal | tested source SHA, signed-tag evidence SHA, public summary and hash commitments, complete private validation, and independent private review of transcripts and graders |
+| Fresh-agent rehearsal | privately retained environment, prompt, transcript, task results and friction issues; reviewed public summary and commitments |
 | Known limitations | open soundness and correctness issues, and the scope of each capability |
 
 ## Release-day stop conditions

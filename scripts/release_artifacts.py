@@ -47,6 +47,10 @@ def archives(root: Path, version: str, *, subset: bool = False) -> dict:
     return artifact_manifest(result, version, subset=subset)
 
 
+def checksums_bytes(files: dict) -> bytes:
+    return "".join(f"{sha}  {name}\n" for name, sha in sorted(files.items())).encode("ascii")
+
+
 def checksums(path: Path, version: str) -> dict:
     result = {}
     for line in path.read_text(encoding="utf-8").splitlines():
@@ -115,8 +119,7 @@ def capture(root: Path, output: Path, version: str, commit: str, levels: list[st
     require(not output.is_symlink() and not output.is_junction(), "workflow provenance output must not be linked")
     files = archives(root, version)
     manifest = root / "SHA256SUMS"
-    manifest.write_text("".join(f"{sha}  {name}\n" for name, sha in sorted(files.items())),
-                        encoding="utf-8", newline="\n")
+    manifest.write_bytes(checksums_bytes(files))
     provenance = {"schemaVersion": 1, "repository": repository, "workflow": WORKFLOW, "event": event,
                   "runId": run_id, "runAttempt": run_attempt, "sourceCommit": commit,
                   "version": version, "languageLevels": levels, "checksumsSha256": digest(manifest)}
@@ -126,7 +129,7 @@ def capture(root: Path, output: Path, version: str, commit: str, levels: list[st
 
 
 def compare(root: Path, summary: Path, version: str, commit: str, evidence_commit: str,
-            allow_unverified: bool = False, subset: bool = False) -> bool:
+            event: str = "push", subset: bool = False) -> bool:
     parse_version(version)
     record = read_json(summary)
     require(type(record.get("schemaVersion")) is int and record["schemaVersion"] == 1, "unsupported rehearsal summary")
@@ -134,12 +137,13 @@ def compare(root: Path, summary: Path, version: str, commit: str, evidence_commi
     require(record.get("version") == version, "archive summary version mismatch")
     actual = archives(root, version, subset=subset)
     if record.get("status") == "not-required-unverified":
-        require(allow_unverified and not evidence_commit, "unverified evidence cannot authorize public archive promotion")
+        require(event == "workflow_dispatch" and not evidence_commit,
+                "unverified evidence cannot authorize public archive promotion")
         require(all(record.get(key) is None for key in ("evidenceCommit", "archiveSha256", "expectedArtifacts", "candidateWorkflow",
                                                         "bootstrapManifestSha256", "compilerSha256")),
                 "unverified summary contains verified evidence claims")
         return False
-    require(record.get("status") == "verified", "unknown rehearsal verification status")
+    require(record.get("status") == "summary-verified", "unverified release summary")
     require(COMMIT.fullmatch(evidence_commit) and record.get("evidenceCommit") == evidence_commit,
             "archive summary evidence commit mismatch")
     require(isinstance(record.get("archiveSha256"), str) and SHA256.fullmatch(record["archiveSha256"]),
@@ -147,6 +151,12 @@ def compare(root: Path, summary: Path, version: str, commit: str, evidence_commi
     require(all(isinstance(record.get(key), str) and SHA256.fullmatch(record[key])
                 for key in ("bootstrapManifestSha256", "compilerSha256")), "missing bootstrap manifest digests")
     expected = artifact_manifest(record.get("expectedArtifacts"), version)
+    manifest = checksums_bytes(expected)
+    candidate = record.get("candidateWorkflow")
+    require(isinstance(candidate, dict) and candidate.get("checksumsSha256") == hashlib.sha256(manifest).hexdigest(),
+            "candidate workflow does not identify the expected archives")
+    if (root / "SHA256SUMS").exists():
+        require((root / "SHA256SUMS").read_bytes() == manifest, "release checksum manifest differs from the candidate")
     for name, sha in actual.items():
         require(sha == expected[name], f"candidate archive bytes differ: {name}; rebuild differences cannot be promoted")
     for name, member in toolchain_archives(version).items():
@@ -173,7 +183,7 @@ def main() -> None:
     capture_parser.add_argument("--event", required=True)
     compare_parser.add_argument("--summary", type=Path, required=True)
     compare_parser.add_argument("--evidence-commit", default="")
-    compare_parser.add_argument("--allow-unverified", action="store_true")
+    compare_parser.add_argument("--event", choices=("workflow_dispatch", "push"), default="push")
     compare_parser.add_argument("--subset", action="store_true")
     arguments = parser.parse_args()
     if arguments.operation == "capture":
@@ -182,7 +192,7 @@ def main() -> None:
         print(f"captured {len(files)} official release archive digests")
     else:
         verified = compare(arguments.root, arguments.summary, arguments.version, arguments.commit,
-                           arguments.evidence_commit, arguments.allow_unverified, arguments.subset)
+                           arguments.evidence_commit, arguments.event, arguments.subset)
         print("candidate archive bytes verified" if verified else "archive comparison not required; rehearsal remains unverified")
 
 

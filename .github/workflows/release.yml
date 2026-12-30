@@ -22,7 +22,6 @@ env:
   PNPM_VERSION: "11.25.0"
   RUST_VERSION: "1.97.1"
   CARGO_ABOUT_VERSION: "0.9.3"
-  ALLOW_UNVERIFIED_ARCHIVES: ${{ github.event_name != 'push' }}
 
 concurrency:
   group: release-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
@@ -40,6 +39,7 @@ jobs:
       prerelease: ${{ steps.release.outputs.prerelease }}
       commit: ${{ steps.release.outputs.commit }}
       evidence-commit: ${{ steps.release.outputs.evidence_commit }}
+      tag-object: ${{ steps.release.outputs.tag_object }}
       language-level: ${{ steps.release.outputs.language_level }}
       previous-language-level: ${{ steps.release.outputs.previous_language_level }}
     steps:
@@ -59,12 +59,9 @@ jobs:
         name: validate the release identity
         env:
           REQUESTED_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
-          EVIDENCE_COMMIT: ${{ github.event_name == 'push' && vars.WIZZY_AGENT_EVIDENCE_COMMIT || inputs.evidence_commit }}
+          EVIDENCE_COMMIT: ${{ inputs.evidence_commit }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          if [[ -n "$EVIDENCE_COMMIT" && ! "$EVIDENCE_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "agent evidence commit must be a full lowercase SHA" >&2
-            exit 1
-          fi
           # The levels a release advertises are the ones the toolchain it builds reads.
           levels=$(cargo run --release --locked -q -p wzi -- levels --json)
           LANGUAGE_LEVEL=$(jq -r '.current' <<<"$levels")
@@ -86,6 +83,15 @@ jobs:
             echo "pushed tag $REQUESTED_TAG is not present on origin" >&2
             exit 1
           fi
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            object=$(git rev-parse --verify "refs/tags/$REQUESTED_TAG^{tag}")
+            EVIDENCE_COMMIT=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$object" |
+              python scripts/release_evidence.py tag --tag "$REQUESTED_TAG" --commit "$commit")
+            echo "tag_object=$object" >> "$GITHUB_OUTPUT"
+          elif [[ -n "$EVIDENCE_COMMIT" && ! "$EVIDENCE_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "agent evidence commit must be a full lowercase SHA" >&2
+            exit 1
+          fi
           {
             echo "tag=$REQUESTED_TAG"
             echo "version=$version"
@@ -96,19 +102,11 @@ jobs:
             echo "previous_language_level=$PREVIOUS_LANGUAGE_LEVEL"
           } >> "$GITHUB_OUTPUT"
 
-      - name: verify the signed release tag and both approvals
+      - name: verify both publication environments require reviewers
         if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ steps.release.outputs.tag }}
         run: |
-          object=$(git rev-parse --verify "refs/tags/$RELEASE_TAG^{tag}")
-          signed=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$object" \
-            --jq 'select(.verification.verified == true and .object.type == "commit") | .tag')
-          if [ "$signed" != "$RELEASE_TAG" ]; then
-            echo "::error::GitHub must verify a signed tag named $RELEASE_TAG on the release commit."
-            exit 1
-          fi
           for target in release production; do
             reviewers=$(gh api "repos/$GITHUB_REPOSITORY/environments/$target" \
               --jq '[.protection_rules[] | select(.type == "required_reviewers") | .reviewers[]] | length')
@@ -146,12 +144,15 @@ jobs:
   agent-rehearsal:
     needs: metadata
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.13.7"
-      - name: validate the retained rehearsal and bootstrap manifest
+      - name: validate the public rehearsal summary and bootstrap inputs
         env:
           RELEASE_COMMIT: ${{ needs.metadata.outputs.commit }}
           RELEASE_VERSION: ${{ needs.metadata.outputs.version }}
@@ -181,13 +182,27 @@ jobs:
             cat agent-rehearsal-summary.json
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-      - name: retain the evidence identity and archive digest
+      - name: verify the official candidate workflow attempt
+        if: needs.metadata.outputs.evidence-commit != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          candidate=$(jq -ec .candidateWorkflow agent-rehearsal-summary.json)
+          run=$(jq -r .runId <<<"$candidate")
+          attempt=$(jq -r .runAttempt <<<"$candidate")
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/attempts/$attempt" |
+            jq -e --argjson candidate "$candidate" '
+              .id == $candidate.runId and .run_attempt == $candidate.runAttempt and
+              .path == $candidate.workflow and .event == $candidate.event and
+              .head_sha == $candidate.sourceCommit and .conclusion == "success"'
+      - name: retain the evidence identity and summary digest
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: agent-rehearsal-identity
           path: agent-rehearsal-summary.json
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 7
 
   build-site:
     needs: [metadata, verify, agent-rehearsal]
@@ -245,15 +260,11 @@ jobs:
           RELEASE_VERSION: ${{ needs.metadata.outputs.version }}
           EVIDENCE_COMMIT: ${{ needs.metadata.outputs.evidence-commit }}
         run: |
-          arguments=()
-          if [ "$ALLOW_UNVERIFIED_ARCHIVES" = true ]; then
-            arguments+=(--allow-unverified)
-          fi
           python scripts/release_artifacts.py compare \
             --root dist --subset \
             --summary rehearsal/agent-rehearsal-summary.json \
             --version "$RELEASE_VERSION" --commit "$RELEASE_COMMIT" \
-            --evidence-commit "$EVIDENCE_COMMIT" "${arguments[@]}"
+            --evidence-commit "$EVIDENCE_COMMIT" --event "$GITHUB_EVENT_NAME"
       - name: retain the checked candidate artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -350,15 +361,11 @@ jobs:
           RELEASE_VERSION: ${{ needs.metadata.outputs.version }}
           EVIDENCE_COMMIT: ${{ needs.metadata.outputs.evidence-commit }}
         run: |
-          arguments=()
-          if [ "$ALLOW_UNVERIFIED_ARCHIVES" = true ]; then
-            arguments+=(--allow-unverified)
-          fi
           python scripts/release_artifacts.py compare \
             --root dist --subset \
             --summary rehearsal/agent-rehearsal-summary.json \
             --version "$RELEASE_VERSION" --commit "$RELEASE_COMMIT" \
-            --evidence-commit "$EVIDENCE_COMMIT" "${arguments[@]}"
+            --evidence-commit "$EVIDENCE_COMMIT" --event "$GITHUB_EVENT_NAME"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -367,14 +374,11 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  publish:
+  assemble:
     needs: [metadata, build, build-site, agent-rehearsal]
     runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-      id-token: write
-      attestations: write
-      artifact-metadata: write
+    outputs:
+      bundle: ${{ steps.bundle.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
@@ -396,15 +400,11 @@ jobs:
           RELEASE_VERSION: ${{ needs.metadata.outputs.version }}
           EVIDENCE_COMMIT: ${{ needs.metadata.outputs.evidence-commit }}
         run: |
-          arguments=()
-          if [ "$ALLOW_UNVERIFIED_ARCHIVES" = true ]; then
-            arguments+=(--allow-unverified)
-          fi
           python scripts/release_artifacts.py compare \
             --root dist \
             --summary rehearsal/agent-rehearsal-summary.json \
             --version "$RELEASE_VERSION" --commit "$RELEASE_COMMIT" \
-            --evidence-commit "$EVIDENCE_COMMIT" "${arguments[@]}"
+            --evidence-commit "$EVIDENCE_COMMIT" --event "$GITHUB_EVENT_NAME"
 
       # One checksum file for every release asset.
       - name: capture the exact archives and workflow provenance
@@ -426,11 +426,17 @@ jobs:
             --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" \
             --event "$GITHUB_EVENT_NAME" "${arguments[@]}"
 
-      - name: attest the matched public archives and checksum manifest
+      - name: retain the matched release bundle for approval
         if: github.event_name == 'push'
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        id: bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          subject-path: dist/*
+          name: release-bundle-${{ needs.metadata.outputs.tag }}
+          path: |
+            dist/*
+            rehearsal/agent-rehearsal-summary.json
+          if-no-files-found: error
+          retention-days: 7
 
       - name: retain the manual rehearsal bundle
         if: github.event_name == 'workflow_dispatch'
@@ -443,9 +449,54 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-      # A manual run stops at the retained bundle and cannot create a tag.
+  crates-io:
+    needs: [metadata, assemble]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    environment: release
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.13.7"
+      - uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          artifact-ids: ${{ needs.assemble.outputs.bundle }}
+          merge-multiple: true
+          path: approved
+      - name: recheck the approved archives and signed tag
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ needs.metadata.outputs.tag }}
+          TAG_OBJECT: ${{ needs.metadata.outputs.tag-object }}
+          RELEASE_COMMIT: ${{ needs.metadata.outputs.commit }}
+          RELEASE_VERSION: ${{ needs.metadata.outputs.version }}
+          EVIDENCE_COMMIT: ${{ needs.metadata.outputs.evidence-commit }}
+        run: |
+          test "$(git ls-remote --exit-code --refs origin "refs/tags/$RELEASE_TAG" | cut -f1)" = "$TAG_OBJECT"
+          test -f approved/dist/SHA256SUMS
+          python scripts/release_artifacts.py compare \
+            --root approved/dist \
+            --summary approved/rehearsal/agent-rehearsal-summary.json \
+            --version "$RELEASE_VERSION" --commit "$RELEASE_COMMIT" \
+            --evidence-commit "$EVIDENCE_COMMIT"
+      - name: attest the matched public archives and checksum manifest
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: approved/dist/*
       - name: publish the pushed tag
-        if: github.event_name == 'push'
+        working-directory: approved
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.metadata.outputs.tag }}
@@ -463,16 +514,21 @@ jobs:
               exit 0
             fi
             test "$draft" = true
-            find dist -maxdepth 1 -type f -printf '%f\n' | sort > "$previous/expected"
-            gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name' \
-              | sort > "$previous/actual"
-            extras=$(comm -13 "$previous/expected" "$previous/actual")
-            if [ -n "$extras" ]; then
-              echo "existing release has assets outside its checksum manifest:" >&2
-              echo "$extras" >&2
-              exit 1
+            count=$(gh release view "$RELEASE_TAG" --json assets --jq '.assets | length')
+            if [ "$count" -gt 0 ]; then
+              gh release download "$RELEASE_TAG" --dir "$previous"
+              for asset in "$previous"/*; do
+                cmp "$asset" "dist/${asset##*/}"
+              done
             fi
-            gh release upload "$RELEASE_TAG" dist/* --clobber
+            for asset in dist/*; do
+              if [ ! -f "$previous/${asset##*/}" ]; then
+                gh release upload "$RELEASE_TAG" "$asset"
+              fi
+            done
+            complete=$(mktemp -d)
+            gh release download "$RELEASE_TAG" --dir "$complete"
+            diff -qr dist "$complete"
             gh release edit "$RELEASE_TAG" --draft=false
           else
             notes=$(cat <<'NOTES'
@@ -482,7 +538,7 @@ jobs:
 
           [Machine-readable documentation](https://wizzylang.org/llms.txt) and [full export](https://wizzylang.org/llms-full.txt)
 
-          Install the Wizzy skill with `wzi skill install --claude` or `wzi skill install --codex`.
+          Install the Wizzy skill with `wzi skill install --to .agents/skills/wizzy-language`.
           NOTES
             )
             gh release create "$RELEASE_TAG" dist/* \
@@ -492,21 +548,6 @@ jobs:
               --verify-tag \
               "${flags[@]}"
           fi
-
-  # Trusted Publishing: no registry credential is stored; the `release` environment's required reviewer approves a version that can never be withdrawn.
-  crates-io:
-    needs: [metadata, build, publish, agent-rehearsal]
-    if: github.event_name == 'push'
-    runs-on: ubuntu-24.04
-    environment: release
-    permissions:
-      id-token: write
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable
-        with:
-          toolchain: ${{ env.RUST_VERSION }}
 
       - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
         id: auth
@@ -557,7 +598,7 @@ jobs:
           publish_once wzi
 
   approve-site:
-    needs: [metadata, build-site, publish, crates-io, agent-rehearsal]
+    needs: crates-io
     if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     environment: production

@@ -908,23 +908,31 @@ prerelease; a hyphen in build metadata alone does not. A manual
 GitHub Release, crates.io publication, or public attestation. The artifact has the
 repository's access controls. This exercises the build without spending a version.
 
-On a public tag, the GitHub Release assets are published **before** the `crates-io` job.
-Only after both succeed can `approve-site` attest and retain the site archive in the
+On a public tag, the `assemble` job retains the matched `release-bundle-v<version>` for
+seven days. The `crates-io` job waits for the existing `release` environment review, rechecks
+that bundle and the tag, then attests the archives, publishes the GitHub Release and publishes
+the crates. Only after that job succeeds can `approve-site` attest and retain the site archive in the
 `production` environment. That step does not deploy the site. Every
 release run in a private repository fails in its first job; a manual rehearsal never tests
 registry publication.
 
 The [agent rehearsal](../../evals/agents/README.md) tests the exact candidate source commit
-C and retains its prompts, transcripts, project snapshots, and graders in a separate
-later evidence commit E. The public-tag workflow pins E through `WIZZY_AGENT_EVIDENCE_COMMIT`
-and validates it using C's trusted scripts and cases before public attestations or
-publication. Manual runs may supply E through `evidence_commit`; omitting it explicitly
-leaves the agent gate unverified while allowing the build rehearsal. Its official bundle
-contains native/skill archives, checksums, and separate workflow provenance. Rehearsals
-use those exact archives, and E retains the checksum/provenance files without adding
-binaries to Git. Every rebuilt archive must match E's expected digest, and the entire
-archive set must match before the publication job makes any public attestation.
-Evidence pushed to the repository is public, so it is reviewed before it is pushed.
+C. Its complete prompts, transcripts, project snapshots, graders, original archive manifests
+and independent review remain privately retained
+([ADR-0266](../decisions/0266-private-studies-publish-a-validated-summary.md)). A fresh private
+validation exports the canonical public summary in E, whose sole parent is C and sole tree
+addition is that summary. The verified signed tag at C contains exactly one
+`Wizzy-Agent-Evidence: E` line, with E's full SHA. C's trusted scripts and cases validate the
+summary, complete matrix and release binding before public attestations or publication.
+Hashes bind the privately reviewed material; execution, session freshness and reviewer
+independence remain signer judgments. The signer reruns the private export and compares its
+exact bytes with E before signing.
+
+Manual runs may supply E through `evidence_commit`; omitting it explicitly leaves the agent
+gate unverified while allowing the build rehearsal. Its `release-rehearsal-v<version>` bundle
+contains native/skill archives, checksums and separate workflow provenance. Rehearsals use
+those exact archives. Every rebuilt archive must match E's expected digest, and the entire
+archive set must match before the protected publication job makes any public attestation.
 
 Archives normalize order, ownership, permissions and timestamps. Native binary
 reproducibility still has to hold across candidate and release builds: a changed archive

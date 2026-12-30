@@ -16,6 +16,13 @@
   sentence of its Interactions, and [ADR-0218](0218-the-integrator-holds-a-milestone-on-retained-evidence-and-fresh-agents-stand-in-for-outside-readers.md)
   in who the declarer of decisions 2 and 4 is and in the `declare_rows.py` sentence of its Interactions
 
+### Amendment, 2026-12-29
+
+[ADR-0266](0266-private-studies-publish-a-validated-summary.md) replaces public retention of
+private study payloads with a validated public summary and hash commitments. Full private
+retention and independent review remain required. The original decision below records the
+earlier retention arrangement.
+
 ## Problem
 
 A checkout carried 228 MB, and 201 MB of it was logs and evidence: `docs/research`, the audit

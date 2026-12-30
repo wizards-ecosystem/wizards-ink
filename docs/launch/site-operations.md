@@ -36,8 +36,9 @@ The [language owner](../../GOVERNANCE.md#releases-and-publication) owns the rele
 preview checks, promotion, rollback and cleanup. There is no backup release owner.
 If the owner is unavailable, the release waits.
 
-Use one reviewed candidate source commit C. Retain agent evidence in a separate commit
-E. [Rehearsal instructions](../../evals/agents/README.md)
+Use one reviewed candidate source commit C. Retain complete agent evidence privately and
+publish its validated summary in a separate commit E whose sole parent is C.
+[Rehearsal instructions](../../evals/agents/README.md)
 
 Release rehearsals read the live snapshot index. At the first launch, verify the
 current documentation build through its protected version URL before approving public
@@ -55,9 +56,13 @@ further routing change before making it.
 2. Complete the installation and agent rehearsals using those exact archives, and run
    `python3 scripts/verify.py bootstrap --out <new-directory>` at C from a clean checkout on
    x86-64 Linux. Retain the original `dist/SHA256SUMS`, `candidate-build.json` and the
-   bootstrap's `manifest.json` with the evidence in E.
-   Obtain the owner's approval to publish the prompts, transcripts, project snapshots and
-   graders before pushing E.
+   bootstrap's `manifest.json` with the full private evidence. Complete its independent
+   transcript and grader review, then run `scripts/release_evidence.py create` with the private
+   record, review receipt and selected public client identities as the
+   [rehearsal instructions](../../evals/agents/README.md#run-and-retain) describe. This freshly
+   validates the private evidence and creates E with only the canonical public summary added
+   to C. Inspect that summary and retain E through a separate evidence ref. Keep raw prompts,
+   transcripts, project snapshots and graders private.
 3. Dispatch the workflow again at C with the same tag and `evidence_commit` set to the full SHA of
    E. This run validates E and requires every rebuilt archive to equal the rehearsed one, which a
    tag would otherwise try first in public.
@@ -79,17 +84,23 @@ further routing change before making it.
    every crate in the [workflow](../../.github/workflows/release.yml) before tagging.
    Each must name `wizards-ecosystem/wizards-ink`, workflow `release.yml` and environment
    `release`. A rehearsal builds the crates without exercising their publish permissions.
-   The tag publishes the GitHub Release before the crates, and an interrupted publication
-   can leave only some versions on crates.io.
-3. Set `WIZZY_AGENT_EVIDENCE_COMMIT` to the full SHA of E. Verify that E binds the tag
-   to C, to the exact rehearsal archives and to the bootstrap of C.
+   After the `release` environment review, the tag publishes the GitHub Release before the
+   crates. An interrupted publication can leave only some versions on crates.io.
+3. Rerun the private export against the reviewed record, review receipt and public client
+   selection, and compare its exact bytes with E's summary. Verify that E's sole parent is C,
+   its sole tree addition is `evals/agents/retained/v<version>/summary.json`, and it binds the
+   exact rehearsal archives and bootstrap of C. The summary exposes the required matrix and
+   hash commitments; the signer reviews the private execution, session freshness and reviewer
+   independence that public hashes cannot establish.
 4. Create a signed annotated tag directly on C with a signing key registered on GitHub.
    Verify the signature locally and check the tag name and target before pushing it. The
    repository protects release tags against replacement and deletion. The workflow
    requires GitHub to verify the signature and both environments to require reviewers.
-   GitHub compares the complete rebuilt native and skill
-   archive set with the rehearsal manifest before public attestation and publication.
-   Review and approve `crates-io` in `release` after the GitHub Release is published.
+   Put exactly one `Wizzy-Agent-Evidence: <full-lowercase-E>` line in the signed annotation.
+   GitHub reads E from the verified signed payload and compares the complete rebuilt native
+   and skill archive set with the rehearsed identities. The workflow retains
+   `release-bundle-v<version>` for seven days. Review and approve `crates-io` in `release`
+   before it makes the first public attestation, GitHub Release or crate publication.
    Once that job and the candidate preview pass, review and approve `approve-site`
    in `production`. This job attests and retains `wizzy-site` for 30 days.
    If a retry needs the native or skill archives after their one-day retention period,

@@ -6,7 +6,6 @@ import subprocess
 from pathlib import Path
 
 from package_release import package
-from release_version import parse_version
 
 
 COMMIT = re.compile(r"[0-9a-f]{40}\Z")
@@ -109,31 +108,6 @@ def git(repository: Path, *arguments: str) -> bytes:
         ["git", "-C", str(repository), *arguments], check=True, stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     ).stdout
-
-
-def extract_evidence(repository: Path, commit: str, version: str, destination: Path) -> Path:
-    require(isinstance(commit, str) and COMMIT.fullmatch(commit), "evidence commit must be a full lowercase SHA")
-    parse_version(version)
-    require(git(repository, "cat-file", "-t", commit).strip() == b"commit", "evidence SHA does not identify a commit")
-    prefix = f"evals/agents/retained/v{version}/"
-    entries = git(repository, "ls-tree", "-r", "-z", commit, "--", prefix).split(b"\0")
-    blobs = []
-    for entry in filter(None, entries):
-        metadata, encoded_path = entry.split(b"\t", 1)
-        mode, kind, object_id = metadata.decode("ascii").split()
-        require(mode in {"100644", "100755"} and kind == "blob", "retained tree contains a non-regular blob")
-        path = encoded_path.decode("utf-8")
-        require(path.startswith(prefix), "unexpected retained tree prefix")
-        blobs.append((relative_path(path[len(prefix):]), object_id))
-    require(any(name == "record.json" for name, _ in blobs), "retained release record is missing")
-    distinct_paths(name for name, _ in blobs)
-    destination.mkdir(parents=True, exist_ok=False)
-    for name, object_id in blobs:
-        target = destination / name
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(git(repository, "cat-file", "blob", object_id))
-        target.chmod(0o644)
-    return destination / "record.json"
 
 
 def archive_digest(root: Path, output: Path) -> str:

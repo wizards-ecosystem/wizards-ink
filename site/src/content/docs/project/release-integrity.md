@@ -34,6 +34,13 @@ member order, ownership, permissions and timestamps so a rebuild can be compared
 compares the complete set with the rebuild. Any difference stops the workflow. A retry
 leaves all published files in place.
 
+The signed source tag also names a public rehearsal summary through its
+`Wizzy-Agent-Evidence` line. That summary records every required client attempt and the
+archive and compiler hashes. Full sessions and independent reviews stay private. Public
+validation checks the summary's matrix and release binding; the signer reviews private
+execution, session freshness and reviewer independence before signing. A protected release
+review precedes the first public attestation, GitHub Release or crate publication.
+
 ## Verify a download
 
 Download the archive and `SHA256SUMS` into one directory. With the

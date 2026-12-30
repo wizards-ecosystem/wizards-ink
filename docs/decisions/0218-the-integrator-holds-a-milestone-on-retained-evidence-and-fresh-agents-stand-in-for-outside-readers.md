@@ -18,6 +18,14 @@
 - Reaffirms: [ADR-0174](0174-evidence-lives-outside-the-tree-and-a-declaration-is-a-page-plus-a-tag.md)
   (a holding is a page plus a tag)
 
+### Amendment, 2026-12-29
+
+[ADR-0266](0266-private-studies-publish-a-validated-summary.md) amends decision 6's public
+retention requirement for private studies: the complete material and independent review stay
+private, with a validated summary and hash commitments published at E. Session independence,
+failure reporting and complete retention remain required. The original decision below records
+the earlier arrangement.
+
 ## Problem
 
 Through M2 a milestone was held only once the owner, or a release delegate named for that one

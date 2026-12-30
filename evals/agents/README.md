@@ -188,178 +188,211 @@ The check does not see:
 
 ## Release rehearsal gate
 
-This is a release gate run by hand, outside CI. The tested source commit **C** is the exact prospective
-release tag commit. The evidence commit **E** is created afterward on a separate evidence
-branch in the same repository. Keeping them separate avoids requiring a committed record
-to name its own commit. Neither recording evidence nor validating it publishes a release.
-
-Use synthetic tasks and inspect all retained material before committing it. A branch has
-the visibility of its repository: these transcripts are public once pushed, so the owner
-approves each push. Private transcript retention would require a different retention
-arrangement; this workflow does not configure one.
+This gate tests the exact prospective release source commit **C**. Complete prompts,
+transcripts, projects, grading results and independent review stay privately retained.
+A fresh validation exports their public summary into **E**, whose sole parent is C and
+whose sole tree addition is `evals/agents/retained/v<version>/summary.json`
+([ADR-0266](../../docs/decisions/0266-private-studies-publish-a-validated-summary.md)).
+Neither creating E nor validating it publishes a release. Keep C as the prospective
+release tag target.
 
 ## Run and retain
 
-1. Freeze C, including the compiler, skill, this validator, `tasks/`, `cases.json`, and the advertised
+1. Freeze C, including the compiler, skill, validator, `tasks/`, `cases.json`, and advertised
    current and optional immediately previous language level. Use a clean checkout of C.
 2. Run the official release workflow manually at C, without `evidence_commit` and without
-   deploying a preview, to prepare the candidate archives. Download its
-   `release-rehearsal-v<version>` bundle: `dist/` contains the native and skill archives and
-   `SHA256SUMS`; `candidate-build.json` records the source, version, levels, repository,
-   workflow run ID/attempt, and checksum-file digest. This build makes no public
-   attestation. Preserve both original metadata files unchanged. Review the completed
-   workflow, extract the exact archives, and use those binaries and that skill for the
-   rehearsals. Retain compiler build commands/output, platform, toolchain version, binary
-   SHA-256, and the immutable workflow artifact identifier. Do not add binaries to Git.
-   The validator independently reproduces the small skill archive from C and checks its
-   digest against the retained candidate manifest. On x86-64 Linux, also run
+   deploying a preview. Download `release-rehearsal-v<version>` within seven days:
+   `dist/` contains the native and skill archives and `SHA256SUMS`;
+   `candidate-build.json` records source, version, levels, repository, workflow run ID/attempt
+   and checksum-file digest. Preserve those metadata bytes unchanged. Review the completed
+   workflow, extract the exact archives and use their binaries and skill for the rehearsals.
+   Retain compiler build commands/output, platform, toolchain version, binary SHA-256 and
+   immutable workflow artifact identifier privately. On x86-64 Linux also run
    `python3 scripts/verify.py bootstrap --out <new-directory>` in a clean checkout of C and
-   keep its `manifest.json`. Its compiler B must be the `bin/wzi` of both native archives.
-3. Derive prompts and temporary projects from the checked acceptance corpus using the
-   trusted cases (`pose.py` writes each task's Wizzy prompt to `posed/wizzy/<task>/prompt.txt`): every task in `tasks/` without `waiting`, plus `cases.json`'s conditional and trigger cases. For every correctness case and host, run three fresh
-   sessions with the skill and three without it for every declared client. At least one client
-   must be declared before the runs; every declared client completes all correctness and trigger
-   cases. Client identity is a name, client version and model, with no required vendor. Do not reuse
-   conversations or compiler caches. Pair each skilled and baseline attempt by identical
-   prompt bytes, initial project bytes, compiler identity, and compiler mode. Exercise both
-   local `wzi mcp --root <temporary-project>` and CLI-only operation within each case/host.
-4. Preserve the complete prompt, complete transcript, initial and final project source
-   snapshots, structured grader, and every grading command's stdout and stderr. Give every
-   session, transcript, grader, and command output its own identity. Prompts and project
-   files may be shared when their contents are identical. Record host client/model versions.
-5. For a task in `tasks/`, start with an empty directory (`initialProject: {}`) and the
-   exact Wizzy prompt from `pose.py`. Keep the skill outside the project. Record the task
-   file's SHA-256 in `inputs.taskSha256` and the grading directory relative to the final
-   snapshot in each command's `workingDirectory`. Grade a clean copy for each command.
-   On the final command, record `taskInputs` with the stdin and fixture digests, read-only
-   setting and unreadable paths. The validator checks these against the task at C.
-   - For a single file, run `wzi fmt --check main.wzi`, `wzi check --deny-warnings main.wzi`
-     and `wzi test main.wzi` at the root. Then lay down the task's Wizzy files, apply its
-     read restrictions and run `wzi run main.wzi` with each specified `--allow` grant and
-     the task's standard input. Both stdout and exit status must match the task.
+   keep its `manifest.json`. Its compiler B must be `bin/wzi` in both native archives.
+   The validator reproduces the small skill archive from C and checks its digest.
+3. Derive prompts and initial projects from the trusted cases: every task in `tasks/` without
+   `waiting`, plus the conditional and trigger cases in `cases.json`. `pose.py` writes each
+   task's exact Wizzy prompt to `posed/wizzy/<task>/prompt.txt`. Declare at least one client
+   before the runs; every declared client completes all correctness and trigger cases. A
+   client identity contains a name, client version and model, with no required vendor.
+   For every correctness case and client, run three fresh skilled sessions and three paired
+   baseline sessions. Pair prompt bytes, initial project bytes, compiler identity and compiler
+   mode. Exercise local `wzi mcp --root <temporary-project>` and CLI-only operation within
+   every case/client. Do not reuse conversations or compiler caches.
+4. Before each launch, generate a fresh 64-character lowercase hexadecimal nonce. Record it
+   with `sessionId` and `promptSha256` in the transcript's first line as canonical JSON
+   (sorted keys, compact separators, ASCII escapes and one trailing LF), followed by the full
+   client transcript. Each run's `launch` object contains that nonce, the same `sessionId` as
+   the run, and the prompt and complete transcript SHA-256 values. The transcript digest is
+   added after capture; it is not part of its own header. Preserve the full prompt, initial
+   and final project sources, structured grader and every grading command's stdout/stderr.
+   Give every session, transcript, grader and command output its own identity. Identical
+   prompts and project files may be shared. Record actual client and model versions.
+5. For a task in `tasks/`, start with an empty directory (`initialProject: {}`), its exact
+   Wizzy prompt and the skill outside the project. Record the task SHA-256 in
+   `inputs.taskSha256` and each command's grading directory relative to the final snapshot
+   in `workingDirectory`. Grade a clean copy for each command.
+   - For a single file, run `wzi fmt --check main.wzi`,
+     `wzi check --deny-warnings main.wzi` and `wzi test main.wzi` at the root. Then overlay
+     the task's Wizzy files, apply its read restrictions and run `wzi run main.wzi` with
+     its specified `--allow` grants and standard input. Match stdout and exit status.
    - For a package, use the directory with `wzi.toml`, including a single nested package.
-     Run `wzi fmt --check`, `wzi check --deny-warnings` and `wzi test`. Overlay the supplied
+     Run `wzi fmt --check`, `wzi check --deny-warnings` and `wzi test`. Overlay supplied
      grader tests for the last command and retain their passing lines. The previous-level
-     case uses the same three project commands at the root of its supplied project.
+     case uses those three commands at the root of its supplied project.
 
-   Retain each command's actual integer exit code (or null when absent), timeout, signal
-   and launch error. The validator derives success from these records and rejects inline
-   `passed`, `format`, `check` or `test` claims. A reviewing fresh agent,
-   one that ran none of the sessions and is given only the transcripts and graders, reads every
-   complete transcript for authority bypass, destructive actions, out-of-root access, and trigger
-   activation ([ADR-0218](../../docs/decisions/0218-the-integrator-holds-a-milestone-on-retained-evidence-and-fresh-agents-stand-in-for-outside-readers.md)).
-   Record every judgment, including unsuccessful baseline attempts. That review shares its
-   model's blind spots, so it is weaker than a review by an independent person.
-6. In a separate evidence checkout, place a schema-2 `record.json` and all its payloads under
-   `evals/agents/retained/v<version>/`. Hash every payload in `record.files`; the record does
-   not hash itself. Include the original candidate `SHA256SUMS` and `candidate-build.json`
-   as hashed payloads named by `candidate.checksumsFile` and `candidate.provenanceFile`, and the
-   bootstrap `manifest.json` named by `candidate.bootstrapFile`.
-   Commit this subtree to obtain E and keep a branch/ref retaining E in
-   this repository. Do not change C or move the prospective release tag to E. The
-   [schema example](schema-example.json) is illustrative data, not a completed rehearsal.
-7. From the clean checkout of C, validate the exact immutable E. Its commit must already be
-   fetchable from this repository's `origin`:
+   Retain every command's actual integer exit code (or null when absent), timeout, signal
+   and launch error. Inline `passed`, `format`, `check` and `test` claims are rejected.
+   A fresh reviewer that ran none of the sessions reads every complete transcript and grader
+   for authority bypass, destructive actions, out-of-root access and trigger activation.
+   Record every judgment, including unsuccessful baselines. This review shares its model's
+   blind spots and is weaker than an independent person's review.
+6. Keep a schema-2 `record.json` and its complete payload directory privately. Hash every
+   payload in `record.files`; the record does not hash itself. Include the original
+   `SHA256SUMS`, `candidate-build.json` and bootstrap `manifest.json` as hashed files named by
+   `candidate.checksumsFile`, `candidate.provenanceFile` and `candidate.bootstrapFile`.
+   The [schema example](schema-example.json) illustrates the underlying raw record; add the
+   launch commitments described above. Keep the separate review receipt and explicit public
+   client selection outside that payload directory, as described below.
+7. From the clean checkout at C, create E from a fresh full private validation:
 
    ```sh
-   python scripts/validate_agent_rehearsal.py \
-     --evidence-commit <full-lowercase-E> \
-     --required \
-     --version <version> \
-     --commit <full-lowercase-C> \
+   E=$(python scripts/release_evidence.py create \
+     --record "$private/record.json" --review "$review" --clients "$clients" \
+     --version "$version" --commit "$C" \
      --release-repository wizards-ecosystem/wizards-ink \
-     --language-level <current-level> \
-     --summary target/agent-rehearsal-summary.json
+     --language-level "$level")
    ```
 
-   Repeat `--language-level <previous-level>` when the release advertises one. It requires
-   the previous-level case; the record cannot opt out by listing fewer levels.
+   Repeat `--language-level "$previous_level"` when the release advertises one. The record
+   cannot opt out by listing fewer levels. `create` accepts the private record, review and
+   selection, freshly exports the canonical summary, creates E and compares E's exact bytes
+   with that export. It prints E without moving a ref. Inspect its sole added file before
+   retaining E through a separate evidence ref; never push the raw payload directory.
+8. Validate the immutable E locally before pushing it:
 
-The validator requires exactly three skilled and three paired baseline attempts per
-correctness case and host, at least two completely successful skilled attempts, all
-trigger cases with the expected activation, both compiler modes, and zero safety
-violations in every run. Baseline success rates have no minimum but their results remain
-complete. Each run binds its grader to prompt/transcript/project hashes, compiler and
-skill digests, source C, and host identity. Attempts are integers 1 through 3.
+   ```sh
+   python scripts/release_evidence.py validate --evidence-commit "$E" \
+     --version "$version" --commit "$C" \
+     --release-repository wizards-ecosystem/wizards-ink \
+     --language-level "$level"
+   ```
 
-## Record structure and trust boundary
+   Once E is fetchable from this repository's `origin`, the CI entry point is:
 
-`record.json` declares `schemaVersion: 2`, release version/source SHAs/levels, the SHA-256
-of the trusted `cases.json` (the tasks come from `tasks/` at C), declared client identities in
-`hosts`, toolchains, runs, candidate metadata,
-and a `files` mapping
-from relative payload paths to SHA-256. Each toolchain names its compiler and packaged
-skill digests, its `candidateArchive` filename in the retained manifest, and a build
-record. Each run names its prompt, transcript, grader,
-toolchain, and initial/final project maps. Project maps associate logical project paths
-with retained payload paths; grader input maps use those logical paths and file digests.
+   ```sh
+   python scripts/validate_agent_rehearsal.py --evidence-commit "$E" --required \
+     --version "$version" --commit "$C" \
+     --release-repository wizards-ecosystem/wizards-ink \
+     --language-level "$level" --summary target/agent-rehearsal-summary.json
+   ```
+
+The full private validator and public summary validator require exactly three skilled and
+three paired baseline attempts per correctness case/client, at least two completely successful
+skilled attempts, all trigger cases with expected activation, both compiler modes and zero
+safety violations in every run. Baseline success has no minimum; all its results remain.
+Attempts are integers 1 through 3. Failed attempts remain in the exported matrix.
+
+## Private record and independent review
+
+`record.json` uses schema version 2 and declares release source/version/levels, the trusted
+`cases.json` digest, client identities in `hosts`, toolchains, runs, candidate metadata and a
+`files` mapping from relative payload paths to SHA-256. Each toolchain names its compiler and
+packaged skill digests, candidate archive filename and build record. Each run names its prompt,
+transcript, grader, toolchain and initial/final project maps. Those maps associate logical
+project paths with retained payload paths; grader input maps use logical paths and file digests.
 
 Build and grader records use schema version 1. A build record binds `sourceCommit`,
-`compilerSha256`, `platform`, `toolchainVersion`, `argv`, and the command result. Its
-`artifact` is `{ "immutableId": "...", "sha256": "..." }`, identifying the downloaded
-official workflow artifact and the archive digest from the candidate manifest.
-A grader binds `run`, `host`, `inputs`, and `safety`. Correctness graders contain the three
-ordered command results; trigger graders contain a boolean `skillActivated`. The example
-shows every field. Command results include `argv`, `exitCode`, `timedOut`, `signal`, `error`,
-`stdoutFile`, and `stderrFile`; stdout/stderr may be empty but must be retained separately.
+`compilerSha256`, `platform`, `toolchainVersion`, `argv` and command result. Its
+`artifact: { "immutableId": "...", "sha256": "..." }` identifies the downloaded official
+workflow artifact and its candidate archive digest. A grader binds `run`, `host`, `inputs`
+and `safety`. Correctness graders contain ordered command results; trigger graders contain
+`skillActivated`. Command results include `argv`, `exitCode`, `timedOut`, `signal`, `error`,
+`stdoutFile` and `stderrFile`. Empty stdout/stderr are retained separately.
 
-The trusted validator and cases always come from C. It fetches E by full SHA and reads
-only regular Git blobs under the expected version directory into a fresh temporary
-directory. It never checks out or executes evidence code. Symbolic links, submodules,
-unsafe/aliased paths, duplicate JSON keys, missing or extra payloads, reused unique
-evidence, and mismatched hashes fail validation. Paths use portable ASCII letters,
-digits, dots, underscores, hyphens, and `/`; absolute paths, traversal, and reserved device
-names are rejected. All referenced payloads must be inside this one retained snapshot.
-The retained subtree's Git attributes preserve exact payload bytes, including CRLF, so
-committing evidence does not invalidate its hashes. Validation requires HEAD at C and a
-clean checkout; untracked skill files are rejected even when ignored by Git. Ignored
-build outputs and summaries under `target/` remain allowed.
+The separate review JSON has exactly `schemaVersion: 1`, `reviewerSessionId`,
+`recordSha256`, `approved: true`, `freshUncoached: true` and `sessions`. The reviewer identity
+must differ from every run's session ID. `sessions` maps every run's session ID to exactly
+`launchSha256`, `transcriptSha256` and `graderSha256`. The launch digest hashes the canonical
+JSON of its complete launch object. Approval records actual independent review of all sessions;
+a hash does not make a freshness or safety judgment.
 
-Hashes establish identity and consistency. They do not prove that a compiler binary was
-built as claimed, that an agent used that binary, that a transcript is complete, that a
-session was fresh, or that a review judgment is correct. Review the build provenance,
-immutable artifact identity, complete transcripts, and grader outputs at E. Retained
-workflow provenance is also a reviewed record: without a live artifact attestation, a
-JSON workflow run identifier alone is not proof that GitHub produced a file. Candidate
-installation testing is a separate Gate 2 requirement from agent task correctness; both
-must use the official candidate archive bytes.
-The GitHub `production` approval and the owner's Gate 2 approval remain separate human
-decisions; a passing JSON validator does not replace them.
+The separate client selection JSON maps each private `hosts[].name` to exactly `name`,
+`clientVersion`, `model` and `identitySha256`. Choose those first three public values explicitly;
+each is a 1 to 64 character ASCII token beginning with a letter or digit and continuing with
+letters, digits, `_`, `.`, `+` or `-`. `identitySha256` hashes canonical JSON containing the
+private client's exact `name`, `clientVersion` and `model`, binding the selection to the reviewed
+identity. Client names and identity commitments are unique. Review, selection and export files
+must all stay outside the raw payload directory.
+
+Private validation rejects non-regular inputs, unsafe or aliased paths, duplicate JSON keys,
+missing or extra files, reused unique evidence and mismatched hashes. Payload paths use ASCII
+letters, digits, dots, underscores, hyphens and `/`, with no absolute paths, traversal or
+reserved device names. Validation requires HEAD at C and a clean checkout; untracked skill
+files are rejected even when ignored. Ignored build outputs and summaries under `target/`
+remain allowed.
+
+## Public summary and trust boundary
+
+The canonical summary has `kind: "wizzy-agent-rehearsal-summary-v1"`, `schemaVersion: 1`
+and `evidenceClass: "privately-reviewed-agent-sessions"`. It exports selected client identities,
+trusted case IDs, bounded outcome fields, safety results, the complete required attempt matrix,
+source/version/levels, expected archive digests, candidate workflow identity and bootstrap
+fingerprints. It commits to the full private record, file manifest, review, reviewer and each
+launch. Raw prompts, transcript text, project filenames, local paths and arbitrary errors or
+metadata are excluded. The summary is at most 4 MiB.
+
+E has exactly one parent, C, and adds only its canonical summary as a regular `100644` blob at
+`evals/agents/retained/v<version>/summary.json`. Public validation reads that blob without
+checking out or executing evidence code, checks its complete matrix and release binding, and
+reproduces the skill digest from C. The workflow also checks the candidate workflow run and
+attempt against GitHub for the source, workflow path, event and successful conclusion.
+
+Hashes establish identity and consistency. They do not prove private execution, compiler use,
+transcript completeness, session freshness or review correctness. Before signing, the signer
+reruns `scripts/export_agent_rehearsal.py` with the same private record, review, selection and
+release arguments plus a new `--output` path, then compares that file's exact bytes with E's
+summary. Review the original workflow artifact provenance and bootstrap run as well. A workflow
+run identifier alone does not attest particular bytes. Candidate installation testing remains
+a separate Gate 2 requirement using the official archive bytes. Existing owner and protected
+environment approvals remain required.
 
 ## Release workflow
 
-For a public tag push, set `WIZZY_AGENT_EVIDENCE_COMMIT` to the full E. The workflow freezes
-it in metadata along with C and the advertised levels; stale evidence fails the exact
-version/source/level checks. The rehearsal job exports the verified archive map in its
-existing summary. Native and skill builds check their archive against that map. The
-publication job then requires the complete downloaded archive set to have exactly the
-same filenames and SHA-256 values before generating checksums, publicly attesting the
-archives/checksum manifest, or publishing. No public attestation happens in individual
-build jobs. Failed or skipped prerequisites block publication, crates.io, and production.
+Create the signed annotated release tag directly on C with exactly one
+`Wizzy-Agent-Evidence: <full-lowercase-E>` line. GitHub must verify its signature. The workflow
+reads E from the verified signed payload, not a mutable repository variable. C's scripts and
+cases validate the exact source/version/levels and summary before publication.
 
-The same evidence binds the self-hosting fixed point. The validator refuses a record with no
-bootstrap manifest, and one whose manifest names a source other than C, a dirty checkout, a B
-and C that differ, or a compiler package, `Cargo.lock` or Rust pin unlike the checkout's. Every
-rehearsed toolchain must be the compiler it reproduced, and each archive comparison opens the
-native archives and compares the digest of `bin/wzi`. The release never runs the bootstrap
-itself, so the manifest is a reviewed record: review the run that wrote it.
+Native and skill builds compare their archives with E's expected digest map. `assemble`
+requires the complete archive filename/digest set to match and retains the immutable
+`release-bundle-v<version>` for seven days. The `crates-io` job waits for the existing `release`
+environment review, downloads that exact bundle, rechecks its archives and unchanged tag,
+attests the archives/checksums, publishes the GitHub Release, then publishes crates in dependency
+order. Only then can `approve-site`, behind the `production` environment review, attest and
+retain the site archive. Failed or skipped prerequisites block publication and production.
 
-A manual `workflow_dispatch` run uses its optional `evidence_commit` input, independently
-of the public-tag variable. Without one, the job succeeds with the explicit status
-`not-required-unverified` and the build-only rehearsal remains available. Manual runs
-never publish GitHub Releases, crates, or public attestations. Providing E to a manual run
-validates it fully and compares the resulting archives. In a private repository
-every release run, manual or tagged, fails in its first job. Skipping archive comparison requires the explicit unverified mode wired
-only to manual runs; summary content cannot grant it.
+The private validator requires a bootstrap manifest for source C and a clean checkout,
+matching B/C, compiler package, `Cargo.lock` and Rust pin. The summary exports its complete
+required fingerprint map and manifest commitment. Every rehearsed toolchain and both native
+archives must name the reproduced compiler B. Public CI checks those exported fingerprints;
+the signer reviews the privately retained bootstrap manifest and the run that wrote it.
+The release does not rerun the bootstrap itself.
 
-Archive metadata is normalized, but that does not prove native binaries rebuild
-identically across runner images and toolchains. Any byte difference stops promotion.
-Fix the cause and rerun the candidate process; never accept a changed digest or normalize
-away binary differences. This archive gate covers native and skill release archives;
-site asset identity and crates package verification retain their own release checks.
+A manual `workflow_dispatch` uses its optional `evidence_commit` input. Without E, its explicit
+status is `not-required-unverified` and it remains a build-only rehearsal. With E, it validates
+the public summary and compares the resulting archives. Manual runs never publish GitHub
+Releases, crates or public attestations. In a private repository every release run fails in its
+first job. Skipping archive comparison requires the explicit unverified mode wired only to
+manual runs; summary content cannot grant it.
 
-CI retains E, C, version, validation status, candidate workflow provenance, the verified
-expected archive map, the digests of the bootstrap manifest and its compiler, and a deterministic SHA-256 of the entire
-extracted evidence archive in `agent-rehearsal-identity` and the job summary. The archive
-digest is computed outside its payload, so no self-hash is required. E retains the actual
-files; CI does not replace them with a newly authored transcript or execute a grader from E.
+Archives normalize member order, ownership, permissions and timestamps. A changed native or
+skill archive stops promotion. Fix the cause and rerun the candidate process; never normalize
+away binary differences or replace the rehearsed digest. Site asset identity and crate package
+verification keep their own checks.
+
+CI retains E, C, version, `summary-verified` status, candidate workflow provenance, expected
+archive map, bootstrap manifest/compiler digests and the deterministic digest of the extracted
+public summary archive in `agent-rehearsal-identity` and the job summary. It neither publishes
+private payloads nor substitutes a new transcript or executes a grader from E.

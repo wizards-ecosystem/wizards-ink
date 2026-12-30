@@ -143,14 +143,18 @@ opened in 7.246 s, inside the original laptop allowance of 7.41 s and above the 
 
 The [December 29 record](RESULTS.md#stage-0-editor-operations) measures three projects of
 1,002,500 to 1,053,377 lines on the Intel Core i7-10510U machine named in the
-[companion linked run](../LINKED_RESULTS.md). One cold open per shape took 38.356 to
-39.891 seconds, within Tier B's 60-second reference. Single no-op edits took 12.246 to
-14.770 ms, one-token edits took 3.861 to 13.851 seconds, completions took 14.972 to
-15.690 seconds, and renames took 18.817 to 26.014 seconds. Those four operations exceed
-Tier B's reference values. Hover took 8.857 to 11.271 ms, crossing the 10 ms reference in
-two shapes. The benchmark process peaked at 7.275 to 8.756 GiB. All eight repeated edits
+[companion linked run](../LINKED_RESULTS.md). One cold open per shape at `6de30fe9f` took 37.813 to
+41.071 seconds, within Tier B's 60-second reference. Single no-op edits took 12.202 to
+14.997 ms, one-token edits took 3.826 to 14.368 seconds, completions took 14.790 to
+16.776 seconds, and renames took 18.418 to 27.633 seconds. Those four operations exceed
+Tier B's reference values. Hover took 7.038 to 10.693 ms, crossing the 10 ms reference in
+one shape. The benchmark process peaked at 7.276 to 8.719 GiB. All eight repeated edits
 and all 32 replies from four clients completed for each shape. Each cold open and named
 editor operation is one sample. The repeated-edit and client percentiles use their
-recorded samples. Semantic reuse counts and opaque identities come from the integrated
-checker API. The compiler's independent semantic and rollback controls are separate
+recorded samples. Timing began after the one-minute host load fell below 0.3. The
+retained raw record has SHA-256
+`43fc7baa09f38eb3343aa9c8e559b81a0d8acb7fc3e1235c6a70f97b4625846d`;
+the generated table names the derived formatter record's digest. These measurements run
+the three editor shapes directly; they do not rerun the VM instruction-counter suite.
+Semantic reuse counts and opaque identities come from the integrated checker API. The compiler's independent semantic and rollback controls are separate
 evidence from this latency harness.
