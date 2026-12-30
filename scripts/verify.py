@@ -633,7 +633,7 @@ FIXED_POINT_CHECKS = (
      ("bootstrap", "sweeps", "soak", "fuzz")),
     ("the LeetCode, Are We Fast Yet and Core oracle programs pass when B compiles them", ("bootstrap",)),
     ("AddressSanitizer passes over the corpus native B compiled", tuple(SANITIZED)),
-    ("the offline replay of another workflow run names the inputs, A, B, C and runtime archive of the night's own",
+    ("another workflow run reproduces the night's seed inputs and retained bootstrap",
      ("seed",)),
 )
 
@@ -1236,7 +1236,7 @@ def night(args: argparse.Namespace) -> int:
     return {"pass": 0, "interrupted": 130}.get(status, 1)
 
 
-def verify_passed(path: Path, part: dict, job: dict) -> None:
+def verify_passed(path: Path, part: dict, job: dict) -> dict | None:
     name = job["name"]
     if not job["commands"]:
         raise VerifyError(f"{path} records no commands for {name}")
@@ -1253,7 +1253,7 @@ def verify_passed(path: Path, part: dict, job: dict) -> None:
         if receipt.get("seed_sha256") != part["files"]["seed/seed.json"]:
             raise VerifyError(f"{path} retains different seed inputs from its receipt")
     if name != "bootstrap":
-        return
+        return None
     if "bootstrap/manifest.json" not in part["files"]:
         raise VerifyError(f"{path} does not retain its bootstrap manifest")
     out = path.parent / "bootstrap"
@@ -1267,6 +1267,7 @@ def verify_passed(path: Path, part: dict, job: dict) -> None:
             raise ValueError("compiler B differs from the retained bootstrap")
     except (KeyError, OSError, TypeError, ValueError) as error:
         raise VerifyError(f"{path}: {error}") from error
+    return manifest
 
 
 def fixed_point(args: argparse.Namespace) -> int:
@@ -1280,6 +1281,7 @@ def fixed_point(args: argparse.Namespace) -> int:
     needed = {name for _, names in FIXED_POINT_CHECKS for name in names}
     jobs: list[dict] = []
     compilers, replays = set(), []
+    bootstraps: dict[Path, dict] = {}
     for path in sorted(args.evidence.rglob("manifest.json")):
         part = json.loads(path.read_text(encoding="utf-8"))
         if part.get("kind") != "night" or part["revision"] != revision:
@@ -1293,13 +1295,15 @@ def fixed_point(args: argparse.Namespace) -> int:
                 raise VerifyError(f"{kept} is not the file the run kept")
         if any(job["status"] == "pass" and job["name"] != "sweeps" for job in ran) and not part["compilers"]:
             raise VerifyError(f"{path} records no compiler B for its passing jobs")
-        for job in ran:
-            if job["status"] == "pass":
-                verify_passed(path, part, job)
-        compilers.update(part["compilers"])
-        replays += [path.parent / name for name in part["files"] if name == "seed/replay.json"]
         # A moved checkout or an interrupted run proves nothing its jobs passed.
         proven = part["status"] in ("pass", "fail")
+        for job in ran:
+            if job["status"] == "pass":
+                bootstrap = verify_passed(path, part, job)
+                if proven and bootstrap is not None:
+                    bootstraps[path.parent / "bootstrap" / "manifest.json"] = bootstrap
+        compilers.update(part["compilers"])
+        replays += [path.parent / name for name in part["files"] if name == "seed/replay.json"]
         jobs += [{**job, "status": job["status"] if proven else part["status"]} for job in ran]
     checks = []
     for number, (holds, names) in enumerate(FIXED_POINT_CHECKS, 1):
@@ -1317,7 +1321,7 @@ def fixed_point(args: argparse.Namespace) -> int:
     last = checks[-1]
     if last["result"] == "pass":
         last["result"], last["why"] = (
-            clean_replay(receipt, replays, revision, compilers)
+            clean_replay(receipt, replays, revision, compilers, bootstraps)
             if receipt else ("not run", "needs --replay with the replay.json of a clean machine")
         )
     if len(compilers) > 1:
@@ -1346,14 +1350,27 @@ def read_receipt(path: Path) -> dict:
     return receipt
 
 
-def clean_replay(there: dict, replays: list[Path], revision: str, compilers: set[str]) -> tuple[str, str]:
-    """Whether the receipt names another workflow run, so a fresh machine, and the inputs and artifacts of the night's own replay.
+def valid_fingerprint(item: object) -> bool:
+    if not isinstance(item, dict):
+        return False
+    size, digest = item.get("bytes"), item.get("sha256")
+    return (
+        type(size) is int and size > 0
+        and isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest) is not None
+    )
+
+
+def clean_replay(there: dict, replays: list[Path], revision: str, compilers: set[str],
+                 bootstraps: dict[Path, dict]) -> tuple[str, str]:
+    """Compare a fresh machine's replay with the night and bind both to the verified bootstrap.
 
     The host's musl compiler builds part of the component archive, which A, B and C do not link, so a
     difference there is only reported.
     """
     if len(replays) != 1:
         return "fail", f"the night has {len(replays)} replays of its own, not one"
+    if not bootstraps:
+        return "fail", "the night has no passing retained bootstrap"
     component = bootstrap_artifacts.RUNTIME_ARCHIVES["wizbin-component"]
     try:
         here = json.loads(replays[0].read_text(encoding="utf-8"))
@@ -1370,17 +1387,32 @@ def clean_replay(there: dict, replays: list[Path], revision: str, compilers: set
             return "fail", "the seed did not reproduce the compiler B the checks ran"
         if not set(bootstrap_artifacts.RUNTIME_ARCHIVES.values()) <= own_built.keys():
             return "fail", "missing runtime archive in the seed replay"
-        differing += [name for name in sorted(built.keys() | own_built.keys()) if built.get(name) != own_built.get(name)]
         musl = f"musl compilers {json.dumps(there['musl'], sort_keys=True)} there, {json.dumps(here['musl'], sort_keys=True)} here"
         origin = f"receipt from {there['run']}, not authenticated"
         system = there["system"]
-        reported = component in differing and component in built and component in own_built
+        if differing:
+            return "fail", f"the replays differ in {', '.join(differing)}; {musl}; {origin}"
+        comparisons = [("the replays", built)]
+        for path, bootstrap in bootstraps.items():
+            if bootstrap["source"] != here["source"]:
+                return "fail", f"{path} and the replays record different source"
+            comparisons.append((f"the night's replay and {path}", bootstrap["artifacts"]))
+        reported = []
+        for label, items in comparisons:
+            differences = sorted(
+                name for name in items.keys() | own_built.keys()
+                if name not in items or name not in own_built or items[name] != own_built[name]
+            )
+            if differences == [component] and all(
+                valid_fingerprint(products.get(component)) for products in (items, own_built)
+            ):
+                reported.append(f"{component} differs between {label}")
+            elif differences:
+                return "fail", f"{label} differ in {', '.join(differences)}; {musl}; {origin}"
     except (KeyError, TypeError, AttributeError, ValueError) as error:
         return "fail", f"not a replay receipt: {error!r}"
-    if differing and not (reported and differing == [component]):
-        return "fail", f"the replays differ in {', '.join(differing)}; {musl}; {origin}"
-    note = f"; {component} differs, {musl}" if reported else ""
-    return "pass", f"another workflow run, on {system}, with the same inputs and artifacts{note}; {origin}"
+    note = f"; {'; '.join(reported)}, {musl}" if reported else ""
+    return "pass", f"another workflow run, on {system}, matching the retained bootstrap and replay{note}; {origin}"
 
 
 def main(argv: list[str] | None = None) -> int:
