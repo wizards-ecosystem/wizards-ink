@@ -6,7 +6,9 @@ use super::abi::{self, Context, Header, LayoutId, SiteId, Status, Text, TrapKind
 use super::failure::{Cause, Failure, Unwind};
 use super::object::{Objects, Release, ReleaseStack};
 use super::services::Services;
-use crate::execution::{ConfigurationError, ExecutionProfile, FUEL, MemoryCharge, TaskKey};
+use crate::execution::{
+    ConfigurationError, ExecutionProfile, FUEL, GuestMemory, MemoryCharge, TaskKey,
+};
 use crate::runtime::RuntimeDriver;
 
 struct PendingClose {
@@ -40,6 +42,7 @@ pub(super) struct Task<'run, 'data> {
     memory: &'run RefCell<Objects<'data>>,
     pub(super) driver: &'run mut dyn RuntimeDriver,
     pub(super) services: &'run mut Services<'data>,
+    scheduling: Option<super::scheduler::Scheduling<'run>>,
 }
 
 impl Task<'_, '_> {
@@ -136,6 +139,7 @@ pub fn enter(
         memory,
         driver,
         &mut Services::default(),
+        None,
         |task| {
             let mut context = Context {
                 depth_limit: profile.max_call_depth(),
@@ -152,11 +156,12 @@ pub fn enter(
     state.unwind.finish(status)
 }
 
-pub(super) fn activate<'data, R>(
-    state: &mut State,
-    memory: &RefCell<Objects<'data>>,
-    driver: &mut dyn RuntimeDriver,
-    services: &mut Services<'data>,
+pub(super) fn activate<'run, 'data, R>(
+    state: &'run mut State,
+    memory: &'run RefCell<Objects<'data>>,
+    driver: &'run mut dyn RuntimeDriver,
+    services: &'run mut Services<'data>,
+    scheduling: Option<super::scheduler::Scheduling<'run>>,
     body: impl FnOnce(*mut ()) -> R,
 ) -> R {
     let mut task = Task {
@@ -164,6 +169,7 @@ pub(super) fn activate<'data, R>(
         memory,
         driver,
         services,
+        scheduling,
     };
     body(ptr::from_mut(&mut task).cast())
 }
@@ -201,6 +207,29 @@ pub(super) unsafe fn access<R>(
     unsafe {
         active(context, |task| {
             operation(&mut task.memory.borrow_mut(), task.services, task.driver)
+        })
+    }
+}
+
+pub(super) unsafe fn scheduling<R>(
+    context: *mut Context,
+    operation: impl FnOnce(
+        &mut super::scheduler::Scheduling<'_>,
+        TaskKey,
+        &GuestMemory,
+        &mut dyn RuntimeDriver,
+    ) -> R,
+) -> R {
+    // SAFETY: Only this activation can borrow the scheduler state; no task switch or guest call occurs.
+    unsafe {
+        active(context, |task| {
+            let key = task
+                .state
+                .identity
+                .expect("a scheduled task has an identity")
+                .0;
+            let scheduling = task.scheduling.as_mut().expect("the task is scheduled");
+            operation(scheduling, key, task.memory.borrow().memory(), task.driver)
         })
     }
 }

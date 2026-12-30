@@ -1,6 +1,6 @@
 use crate::runtime::host::{HostSignal, signals};
 
-use super::{Cause, Failure, Request, Scheduler, TaskKey, Termination};
+use super::{Cause, Failure, Request, Scheduler, Scheduling, TaskKey, Termination};
 
 impl Scheduler<'_, '_> {
     pub(super) fn next_ready(&mut self) -> usize {
@@ -63,7 +63,23 @@ impl Scheduler<'_, '_> {
     }
 
     pub(super) fn terminate(&mut self, exit: Termination) {
-        self.exit = Some(exit);
+        Scheduling {
+            tasks: &mut self.tasks,
+            ready: &mut self.ready,
+            host_ops: &mut self.host_ops,
+            exit: &mut self.exit,
+        }
+        .terminate(exit, self.driver);
+    }
+}
+
+impl Scheduling<'_> {
+    pub(super) fn terminate(
+        &mut self,
+        exit: Termination,
+        driver: &mut dyn crate::runtime::RuntimeDriver,
+    ) {
+        *self.exit = Some(exit);
         let live = self
             .tasks
             .iter()
@@ -71,7 +87,7 @@ impl Scheduler<'_, '_> {
             .map(|task| task.key)
             .collect::<Vec<_>>();
         for key in live {
-            self.cancel(key);
+            self.cancel(key, driver);
         }
     }
 }

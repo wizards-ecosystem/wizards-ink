@@ -1,7 +1,7 @@
-use crate::execution::TaskKey;
+use crate::execution::{GuestMemory, TaskKey};
 
 use super::super::channel::Operation;
-use super::{Cause, Failure, Progress, Reply, Request, Runnable, Scheduler};
+use super::{Cause, Failure, Parking, Progress, Reply, Request, Runnable, Scheduler, Scheduling};
 
 impl Runnable {
     pub(super) fn unlink(&self) {
@@ -24,6 +24,18 @@ impl Runnable {
 }
 
 impl Scheduler<'_, '_> {
+    pub(super) fn channel(&mut self, key: TaskKey, op: Operation) -> Progress {
+        Scheduling {
+            tasks: &mut self.tasks,
+            ready: &mut self.ready,
+            host_ops: &mut self.host_ops,
+            exit: &mut self.exit,
+        }
+        .channel(self.memory.borrow().memory(), key, op, Parking::Allowed)
+    }
+}
+
+impl Scheduling<'_> {
     fn complete(&mut self, key: TaskKey, reply: Reply) {
         let task = self.tasks.get_task_mut(key).expect("a parked task is live");
         debug_assert!(task.committed.is_none());
@@ -31,7 +43,13 @@ impl Scheduler<'_, '_> {
         self.ready.enqueue(key.slot as usize);
     }
 
-    pub(super) fn channel(&mut self, key: TaskKey, op: Operation) -> Progress {
+    pub(super) fn channel(
+        &mut self,
+        memory: &GuestMemory,
+        key: TaskKey,
+        op: Operation,
+        parking: Parking,
+    ) -> Progress {
         let refused = |reason| Progress::Resume(Reply::Failed(Failure::new(Cause::Memory(reason))));
         let closed = || {
             Reply::Failed(Failure::new(Cause::Panic(
@@ -50,16 +68,15 @@ impl Scheduler<'_, '_> {
                     if let Some(receiver) = channel.receivers.pop_front() {
                         self.complete(receiver, Reply::Received(Some(packet), None));
                     } else if channel.queue.len() < channel.capacity {
-                        if let Err(reason) =
-                            channel.reserve_message(self.memory.borrow().memory(), key)
-                        {
+                        if let Err(reason) = channel.reserve_message(memory, key) {
                             return refused(reason);
                         }
                         channel.queue.push_back(packet);
                     } else {
-                        if let Err(reason) =
-                            channel.reserve_sender(self.memory.borrow().memory(), key)
-                        {
+                        if let Err(failure) = parking.check() {
+                            return Progress::Resume(Reply::Failed(failure));
+                        }
+                        if let Err(reason) = channel.reserve_sender(memory, key) {
                             return refused(reason);
                         }
                         channel.senders.push_back(key);
@@ -89,9 +106,10 @@ impl Scheduler<'_, '_> {
                         self.complete(sender, Reply::Sent(None));
                     }
                     if received.is_none() && !queue.closed {
-                        if let Err(reason) =
-                            queue.reserve_receiver(self.memory.borrow().memory(), key)
-                        {
+                        if let Err(failure) = parking.check() {
+                            return Progress::Resume(Reply::Failed(failure));
+                        }
+                        if let Err(reason) = queue.reserve_receiver(memory, key) {
                             return refused(reason);
                         }
                         queue.receivers.push_back(key);

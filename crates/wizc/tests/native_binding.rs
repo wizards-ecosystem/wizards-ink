@@ -420,6 +420,64 @@ fn main() uses io {
     );
 }
 
+#[test]
+fn a_callback_completes_nonparking_channel_operations() {
+    let modules = cb_modules(
+        r#"
+fn forward(visit: fn(Int, Int) -> Int uses io) -> Result<Int, CbError> uses io {
+    cb.each(1, visit)
+}
+
+fn main() uses io {
+    let messages: Channel<Int> = channel(1)
+    let total = forward(fn(_index: Int, _value: Int) -> Int {
+        messages.send(7)
+        print("{messages.receive()}")
+        messages.close()
+        print("{messages.receive()}")
+        0
+    })
+    print("{total}")
+    let empty: Channel<Int> = channel(0)
+    let _ = forward(fn(_index: Int, _value: Int) -> Int {
+        let _ = empty.receive()
+        0
+    })
+    print("unreachable")
+}
+"#,
+    );
+    let (modules, checked) = checked_modules(&modules);
+    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+    let program = vm::compile_mono(&checked, &units).unwrap();
+    let record = wizexec::authority::record::LaunchRecord {
+        launch: Launch::unflagged_for(&program).with_components(sources(cb_lock())),
+        profile: ExecutionProfile::default(),
+    };
+    for native in [false, true] {
+        let mut printed = Vec::new();
+        let mut stderr = Vec::new();
+        let mut driver = ProductionDriver::new(Vec::new(), 7, &mut printed, &mut stderr);
+        let outcome = if native {
+            wizgen::load(&program, &record).unwrap().run(&mut driver)
+        } else {
+            vm::run_compiled_main(&program, &record.launch, &mut driver, record.profile)
+        };
+        drop(driver);
+        assert!(
+            outcome
+                .failure
+                .as_deref()
+                .is_some_and(|failure| failure.contains("callback-suspends")),
+            "native: {native}, {outcome:?}"
+        );
+        assert_eq!(
+            String::from_utf8(printed).unwrap(),
+            "Some(7)\nNone\nOk(1)\n"
+        );
+    }
+}
+
 fn main_of(body: &str) -> Vec<Module> {
     cb_modules(&format!("fn main() uses io {{\n{body}\n}}\n"))
 }

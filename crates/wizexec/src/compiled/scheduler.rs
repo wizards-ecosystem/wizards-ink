@@ -62,6 +62,27 @@ pub(super) enum Reply {
     Failed(Failure),
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum Parking {
+    Allowed,
+    Forbidden,
+}
+
+impl Parking {
+    fn check(self) -> Result<(), Failure> {
+        match self {
+            Self::Allowed => Ok(()),
+            Self::Forbidden => Err(callback_suspends()),
+        }
+    }
+}
+
+fn callback_suspends() -> Failure {
+    Failure::new(Cause::Panic(
+        "callback-suspends: a callable entered from a foreign call tried to park, and a foreign call enters Wizzy without a scheduler turn".to_owned(),
+    ))
+}
+
 struct Resume {
     task: *mut (),
     reply: Reply,
@@ -73,15 +94,47 @@ pub(super) unsafe fn switch(context: *mut Context, request: Request) -> Reply {
     // the suspension. The scheduler supplies a fresh pointer on every resume.
     unsafe {
         if (*context).dirty {
+            match request {
+                Request::Cancel(handle) => {
+                    return start::scheduling(context, |scheduling, _, _, driver| {
+                        scheduling.cancel_handle(handle.as_ref(), driver);
+                        Reply::Ready
+                    });
+                }
+                Request::Channel(op) => {
+                    return start::scheduling(context, |scheduling, key, memory, _| {
+                        let Progress::Resume(reply) =
+                            scheduling.channel(memory, key, op, Parking::Forbidden)
+                        else {
+                            unreachable!("a foreign callback cannot park")
+                        };
+                        reply
+                    });
+                }
+                Request::Join(mut handle) => {
+                    return start::scheduling(context, |scheduling, key, _, _| {
+                        let Progress::Resume(reply) =
+                            scheduling.join(key, handle.as_mut(), Parking::Forbidden)
+                        else {
+                            unreachable!("a foreign callback cannot park")
+                        };
+                        reply
+                    });
+                }
+                Request::Exit(code, site) => {
+                    return start::scheduling(context, |scheduling, key, _, driver| {
+                        scheduling.exit(key, code, site, driver)
+                    });
+                }
+                _ => {}
+            }
             if matches!(request, Request::Yield | Request::Poll | Request::Scope(..)) {
                 return Reply::Ready;
             }
             if let Request::Wait(op) = request {
                 start::access(context, |_, _, driver| driver.abandon(op));
             }
-            return Reply::Failed(Failure::new(Cause::Panic(
-                "callback-suspends: a callable entered from a foreign call tried to park, and a foreign call enters Wizzy without a scheduler turn".to_owned()
-            )));
+            return Reply::Failed(callback_suspends());
         }
         let yielder = &*(*context).yielder.cast::<Yielder<Resume, Request>>();
         (*context).task = ptr::null_mut();
@@ -361,6 +414,13 @@ struct Scheduler<'run, 'data> {
     services: &'run mut super::services::Services<'data>,
 }
 
+pub(super) struct Scheduling<'run> {
+    tasks: &'run mut TaskSlots<Runnable>,
+    ready: &'run mut Ready,
+    host_ops: &'run mut BTreeMap<OpId, TaskKey>,
+    exit: &'run mut Option<Termination>,
+}
+
 pub(super) unsafe fn run<'data>(
     entry: abi::Entry,
     profile: ExecutionProfile,
@@ -460,6 +520,12 @@ impl Scheduler<'_, '_> {
                 self.memory,
                 self.driver,
                 self.services,
+                Some(Scheduling {
+                    tasks: &mut self.tasks,
+                    ready: &mut self.ready,
+                    host_ops: &mut self.host_ops,
+                    exit: &mut self.exit,
+                }),
                 |activation| {
                     task.stack.resume(Resume {
                         task: activation,
@@ -603,29 +669,13 @@ impl Scheduler<'_, '_> {
     }
 
     fn cancel(&mut self, key: TaskKey) {
-        let mut pending = vec![key];
-        while let Some(key) = pending.pop() {
-            if self
-                .exit
-                .as_ref()
-                .is_some_and(|exit| exit.initiated_by(key))
-            {
-                continue;
-            }
-            let Some(task) = self.tasks.get_task_mut(key) else {
-                continue;
-            };
-            if std::mem::replace(&mut task.cancelling, true) {
-                continue;
-            }
-            let children: Vec<_> = task.children().collect();
-            pending.extend(children.into_iter().rev());
-            if !task.keeps_host_wait() {
-                task.leave_wait(&mut self.host_ops, self.driver);
-                task.held = None;
-                self.ready.enqueue(key.slot as usize);
-            }
+        Scheduling {
+            tasks: &mut self.tasks,
+            ready: &mut self.ready,
+            host_ops: &mut self.host_ops,
+            exit: &mut self.exit,
         }
+        .cancel(key, self.driver);
     }
 
     /// `[R-UNWIND]`: a failure first cancels the children of the scopes it leaves.
@@ -712,16 +762,13 @@ impl Scheduler<'_, '_> {
                     return Progress::Park;
                 }
             }
-            Request::Exit(code, site) => {
-                let mut failure = Failure::new(Cause::Termination(code));
-                if site != SiteId::CALLER {
-                    failure.trace.push(site);
-                }
-                if self.exit.is_none() {
-                    self.terminate(Termination::new(failure.clone(), Some(task.key)));
-                }
-                Reply::Failed(failure)
+            Request::Exit(code, site) => Scheduling {
+                tasks: &mut self.tasks,
+                ready: &mut self.ready,
+                host_ops: &mut self.host_ops,
+                exit: &mut self.exit,
             }
+            .exit(task.key, code, site, self.driver),
             Request::Channel(op) => return self.channel(task.key, op),
             Request::Scope(ScopeAction::Enter, _) => {
                 if task.scopes.try_reserve(1).is_err() {
@@ -759,37 +806,24 @@ impl Scheduler<'_, '_> {
             Request::Join(mut handle) => {
                 // SAFETY: The joiner retains this handle until the request returns.
                 let handle = unsafe { handle.as_mut() };
-                let message = match handle.state {
-                    TaskState::Running => {
-                        let child = TaskKey {
-                            slot: handle.slot,
-                            generation: handle.generation,
-                        };
-                        let parent = self.tasks.get_task(child).and_then(|t| t.parent.as_ref());
-                        if parent.is_some_and(|p| p.owner == task.key) {
-                            return Progress::Park;
-                        }
-                        FOREIGN_JOIN
-                    }
-                    TaskState::Done => {
-                        handle.state = TaskState::Taken;
-                        return Progress::Resume(Reply::Ready);
-                    }
-                    TaskState::Cancelled => "joined a task that its scope cancelled",
-                    TaskState::Taken => "joined a task whose result was already taken",
-                    TaskState::Exited => "joined a task after the scope that started it exited",
-                };
-                Reply::Failed(Failure::new(Cause::Panic(message.to_owned())))
+                return Scheduling {
+                    tasks: &mut self.tasks,
+                    ready: &mut self.ready,
+                    host_ops: &mut self.host_ops,
+                    exit: &mut self.exit,
+                }
+                .join(task.key, handle, Parking::Allowed);
             }
             Request::Cancel(handle) => {
                 // SAFETY: The caller retains this handle for the duration of cancellation.
                 let handle = unsafe { handle.as_ref() };
-                if handle.state == TaskState::Running {
-                    self.cancel(TaskKey {
-                        slot: handle.slot,
-                        generation: handle.generation,
-                    });
+                Scheduling {
+                    tasks: &mut self.tasks,
+                    ready: &mut self.ready,
+                    host_ops: &mut self.host_ops,
+                    exit: &mut self.exit,
                 }
+                .cancel_handle(handle, self.driver);
                 Reply::Ready
             }
         };
@@ -861,5 +895,91 @@ impl Scheduler<'_, '_> {
             self.ready.enqueue(parent.owner.slot as usize);
         }
         self.tasks.retire(key.slot as usize);
+    }
+}
+
+impl Scheduling<'_> {
+    fn cancel_handle(&mut self, handle: &Task, driver: &mut dyn RuntimeDriver) {
+        if handle.state == TaskState::Running {
+            self.cancel(
+                TaskKey {
+                    slot: handle.slot,
+                    generation: handle.generation,
+                },
+                driver,
+            );
+        }
+    }
+
+    fn join(&mut self, key: TaskKey, handle: &mut Task, parking: Parking) -> Progress {
+        let message = match handle.state {
+            TaskState::Running => {
+                let child = TaskKey {
+                    slot: handle.slot,
+                    generation: handle.generation,
+                };
+                let parent = self.tasks.get_task(child).and_then(|t| t.parent.as_ref());
+                if parent.is_some_and(|p| p.owner == key) {
+                    return match parking.check() {
+                        Ok(()) => Progress::Park,
+                        Err(failure) => Progress::Resume(Reply::Failed(failure)),
+                    };
+                }
+                FOREIGN_JOIN
+            }
+            TaskState::Done => {
+                handle.state = TaskState::Taken;
+                return Progress::Resume(Reply::Ready);
+            }
+            TaskState::Cancelled => "joined a task that its scope cancelled",
+            TaskState::Taken => "joined a task whose result was already taken",
+            TaskState::Exited => "joined a task after the scope that started it exited",
+        };
+        Progress::Resume(Reply::Failed(Failure::new(Cause::Panic(
+            message.to_owned(),
+        ))))
+    }
+
+    fn exit(
+        &mut self,
+        key: TaskKey,
+        code: u8,
+        site: SiteId,
+        driver: &mut dyn RuntimeDriver,
+    ) -> Reply {
+        let mut failure = Failure::new(Cause::Termination(code));
+        if site != SiteId::CALLER {
+            failure.trace.push(site);
+        }
+        if self.exit.is_none() {
+            self.terminate(Termination::new(failure.clone(), Some(key)), driver);
+        }
+        Reply::Failed(failure)
+    }
+
+    fn cancel(&mut self, key: TaskKey, driver: &mut dyn RuntimeDriver) {
+        let mut pending = vec![key];
+        while let Some(key) = pending.pop() {
+            if self
+                .exit
+                .as_ref()
+                .is_some_and(|exit| exit.initiated_by(key))
+            {
+                continue;
+            }
+            let Some(task) = self.tasks.get_task_mut(key) else {
+                continue;
+            };
+            if std::mem::replace(&mut task.cancelling, true) {
+                continue;
+            }
+            let children: Vec<_> = task.children().collect();
+            pending.extend(children.into_iter().rev());
+            if !task.keeps_host_wait() {
+                task.leave_wait(self.host_ops, driver);
+                task.held = None;
+                self.ready.enqueue(key.slot as usize);
+            }
+        }
     }
 }
