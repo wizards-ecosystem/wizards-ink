@@ -522,8 +522,8 @@ impl Value {
             Self::Fault(fault) => Some(fault.strong_count()),
             Self::Host(handle) => Some(handle.strong_count()),
             Self::Secret(secret) => Some(secret.strong_count()),
-            Self::Callback(_) => None,
-            Self::Int(_)
+            Self::Callback(_)
+            | Self::Int(_)
             | Self::Float(_)
             | Self::Fixed(_)
             | Self::Raw(_)
