@@ -564,9 +564,9 @@ def gates_job(_: Path, temporary: Path) -> tuple[Command, ...]:
     return (*stage, *frontend_gates(toolchain))
 
 
-def mutants_job(_: Path, temporary: Path) -> tuple[Command, ...]:
+def mutants_job(evidence: Path, temporary: Path) -> tuple[Command, ...]:
     toolchain, stage = staged(temporary)
-    return (*stage, image_mutants(toolchain, 3000))
+    return (*stage, image_mutants(toolchain, 3000, evidence / "mutants"))
 
 
 def fuzz_job(_: Path, temporary: Path) -> tuple[Command, ...]:
@@ -817,9 +817,11 @@ MUTANT_SOURCES = (
 )
 
 
-def image_mutants(toolchain: Path, seconds: int) -> Command:
+def image_mutants(toolchain: Path, seconds: int, findings: Path | None = None) -> Command:
     # A mutant can ask for more memory than the machine has, which must end this step alone.
+    output = ("env", f"WIZZY_MUTANT_FINDINGS={findings.resolve()}") if findings is not None else ()
     return on_frontend(toolchain, (
+        *output,
         "prlimit", f"--data={3 << 30}",
         "cargo", "run", "--manifest-path", "fuzz/Cargo.toml", "--locked", "--profile", "fuzz", "--features", "type-oracle",
         "--example", "image_mutants", "--", str(seconds), git("rev-parse", "HEAD")[:16], *MUTANT_SOURCES,

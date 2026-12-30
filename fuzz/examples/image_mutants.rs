@@ -5,8 +5,10 @@
 //! SEED is up to 16 hexadecimal digits; `verify.py` takes them from the revision, so each one tries other mutants.
 //! `cargo run --manifest-path fuzz/Cargo.toml --features type-oracle --example image_mutants -- SECONDS SEED [SOURCE...]`
 
-use std::collections::BTreeMap;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, btree_map::Entry};
 use std::panic::catch_unwind;
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use wizards_ink_fuzz::Shown;
@@ -17,6 +19,10 @@ use wizir::code::Program;
 
 /// A run compared 41 mutants a second on a desktop; far fewer on any host means that most were refused or never ran.
 const COMPARED_PER_SECOND: u64 = 2;
+
+thread_local! {
+    static PANIC_LOCATION: RefCell<Option<String>> = const { RefCell::new(None) };
+}
 
 fn main() -> std::io::Result<()> {
     let mut args = std::env::args().skip(1);
@@ -48,16 +54,31 @@ fn main() -> std::io::Result<()> {
     if fielded.is_empty() || fielded.iter().any(|(_, _, fields)| fields.is_empty()) {
         return Err(std::io::Error::other("expected images with mutable fields"));
     }
-    let directory =
-        std::env::temp_dir().join(format!("wizzy-image-mutants-{}", std::process::id()));
+    let directory = match std::env::var_os("WIZZY_MUTANT_FINDINGS") {
+        Some(path) => {
+            let path = PathBuf::from(path);
+            if !path.is_absolute() || path.file_name().is_none() {
+                return Err(std::io::Error::other(
+                    "WIZZY_MUTANT_FINDINGS must name a new absolute directory",
+                ));
+            }
+            path
+        }
+        None => std::env::temp_dir().join(format!("wizzy-image-mutants-{}", std::process::id())),
+    };
     std::fs::create_dir(&directory)?;
     let running = directory.join("running.wzm");
+    let running_details = directory.join("running.txt");
     println!(
         "seed {seed:x}; the mutant being checked: {}",
         running.display()
     );
     let hook = std::panic::take_hook();
-    std::panic::set_hook(Box::new(|_| {}));
+    std::panic::set_hook(Box::new(|info| {
+        PANIC_LOCATION.with_borrow_mut(|location| {
+            *location = info.location().map(ToString::to_string);
+        });
+    }));
     let deadline = Instant::now() + Duration::from_secs(seconds);
     let mut state = seed;
     let mut random = move || {
@@ -84,6 +105,12 @@ fn main() -> std::io::Result<()> {
         executions += 1;
         // A mutant that ends the process is still here afterwards.
         std::fs::write(&running, &mutant)?;
+        let details = format!(
+            "seed {seed:x}\nexecution {executions}\nsource {name:?}\nbyte {}\nfield {:?}\nvalue {value}\n",
+            field.offset, field.site,
+        );
+        std::fs::write(&running_details, &details)?;
+        PANIC_LOCATION.with_borrow_mut(|location| *location = None);
         let held = catch_unwind(|| {
             let (program, vm) = wizards_ink_fuzz::check_image(&mutant)?;
             if let Some(vm) = &vm {
@@ -102,13 +129,26 @@ fn main() -> std::io::Result<()> {
                     .cloned()
                     .or_else(|| panic.downcast_ref::<&str>().map(|text| (*text).to_string()))
                     .unwrap_or_default();
-                let key = message.lines().next().unwrap_or_default().to_string();
+                let location = PANIC_LOCATION
+                    .with_borrow_mut(Option::take)
+                    .unwrap_or_default();
+                let key = format!("{location}: {}", message.lines().next().unwrap_or_default());
                 let kept = directory.join(format!("{}.wzm", findings.len()));
-                let entry = findings.entry(key).or_insert_with(|| {
-                    std::fs::write(&kept, &mutant).expect("keep the mutant");
-                    let at = format!("{name} at byte {} ({:?})", field.offset, field.site);
-                    (0, format!("{at}, kept as {}\n{message}", kept.display()))
-                });
+                let entry = match findings.entry(key) {
+                    Entry::Occupied(entry) => entry.into_mut(),
+                    Entry::Vacant(entry) => {
+                        std::fs::write(&kept, &mutant)?;
+                        std::fs::write(
+                            kept.with_extension("txt"),
+                            format!("{details}panic {location}\n{message}\n"),
+                        )?;
+                        let at = format!("{name} at byte {} ({:?})", field.offset, field.site);
+                        entry.insert((
+                            0,
+                            format!("{at}, kept as {}\n{location}: {message}", kept.display()),
+                        ))
+                    }
+                };
                 entry.0 += 1;
             }
         }
@@ -124,12 +164,12 @@ fn main() -> std::io::Result<()> {
     if !findings.is_empty() {
         return Err(std::io::Error::other("an accepted mutant broke an engine"));
     }
-    std::fs::remove_dir_all(&directory)?;
     if compared < seconds * COMPARED_PER_SECOND {
         return Err(std::io::Error::other(format!(
             "only {compared} mutants ran on both engines in {seconds} seconds"
         )));
     }
+    std::fs::remove_dir_all(&directory)?;
     Ok(())
 }
 

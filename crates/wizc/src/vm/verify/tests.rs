@@ -1118,6 +1118,24 @@ const BOXED: &str = "struct Holder<T> {\n v: T\n}\n\
      fn show(b: Holder<Int>) uses io {\n print(\"{b.v}\")\n}\n\
      fn main() uses io {\n show(Holder(v: 1))\n}\n";
 
+fn advance_start(program: &mut Program, value: i64) {
+    let main = body_named(program, "main");
+    let cursor = main
+        .code
+        .iter()
+        .find_map(|op| match *op {
+            Op::IterAdvance(cursor, _) => Some(cursor),
+            _ => None,
+        })
+        .expect("table iteration");
+    let start = main
+        .code
+        .iter_mut()
+        .find(|op| matches!(op, Op::Int(reg, 0) if *reg == cursor))
+        .expect("the iteration's start");
+    *start = Op::Int(cursor, value);
+}
+
 /// Each way an image could make a register hold a value of another type than its typing says, and
 /// each malformed image a reader or engine once let through, is refused, or traps where only a run
 /// knows ([ADR-0236] item 2).
@@ -1498,6 +1516,24 @@ fn every_route_to_a_mistyped_register_is_refused() {
                 main.code[start] = Op::Int(index, -1);
             }),
             Traps("invalid WIR iterator position"),
+        ),
+        (
+            "a map iteration before its first position",
+            "fn main() uses io {\n for (key, value) in [1: 10, 2: 20] {\n print(\"{key} {value}\")\n }\n}\n",
+            Changes(|program| advance_start(program, -1)),
+            Traps("invalid WIR iterator position"),
+        ),
+        (
+            "a set iteration beyond its end position",
+            "fn main() uses io {\n for value in [1, 2].to_set() {\n print(\"{value}\")\n }\n}\n",
+            Changes(|program| advance_start(program, 3)),
+            Traps("invalid WIR iterator position"),
+        ),
+        (
+            "a map iteration at its end position",
+            "fn main() uses io {\n for (key, value) in [1: 10, 2: 20] {\n print(\"{key} {value}\")\n }\n}\n",
+            Changes(|program| advance_start(program, 2)),
+            Prints(""),
         ),
         (
             "a payload of another variant, which the VM traps",

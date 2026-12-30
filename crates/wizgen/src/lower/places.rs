@@ -3,7 +3,7 @@ use cranelift::module::Module;
 use cranelift::prelude::{InstBuilder, IntCC, Value, types};
 use wizexec::compiled::abi::{self, LayoutId};
 use wizexec::compiled::stores::Probe;
-use wizir::code::{Mode, Operand, Place, Proj, Reg, Root};
+use wizir::code::{Mode, Operand, Place, Proj, Reg, Root, Type};
 
 use super::body::Emit;
 use super::layouts::{Field, Form};
@@ -302,7 +302,10 @@ impl<M: Module> Emit<'_, '_, '_, M> {
     fn read_into(&mut self, dst: Reg, target: Target, mode: Mode) -> Result<(), String> {
         let mut values = self.load_target(target)?;
         let result = self.result_layout()?;
-        if self.counted_layout(result) && mode != Mode::Borrow {
+        if matches!(self.typing.result(self.pc), Some(Type::Owned(_)))
+            && self.counted_layout(result)
+            && mode != Mode::Borrow
+        {
             self.acquire(target, &mut values, mode == Mode::Move)?;
         }
         self.write(dst, &values)

@@ -282,6 +282,12 @@ impl<M: Module> Emit<'_, '_, '_, M> {
     pub(super) fn store_advance(&mut self, dst: Reg, source: Reg) -> Result<(), String> {
         let store = self.single(source)?;
         let cursor = self.single(dst)?;
+        let used = self
+            .b
+            .ins()
+            .load(types::I64, MemFlagsData::trusted(), store, abi::STORE_USED);
+        let outside = self.b.ins().icmp(IntCC::UnsignedGreaterThan, cursor, used);
+        self.trap_if(outside, abi::TrapKind::InvalidIterator);
         let next = self.advance(store, cursor);
         self.write(dst, &[next])
     }
