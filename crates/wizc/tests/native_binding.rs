@@ -478,6 +478,58 @@ fn main() uses io {
     }
 }
 
+#[test]
+fn a_foreign_callback_accepts_a_builtin_function_value() {
+    let modules = cb_modules(
+        r#"
+binding measurement from "cbx" {
+    abi c
+    trust trusted-native
+    affinity any
+    twin none
+    error CbError
+
+    fn measure(value: Float, measure: fn(Float) -> Float) -> Float
+        symbol "cb_measure"
+        returns value
+        callbacks measure via 2 abort 1
+        reentrancy none
+}
+
+fn main() uses io {
+    print("{measurement.measure(9.0, sqrt)}")
+    print("{measurement.measure(-1.0, sqrt)}")
+}
+"#,
+    );
+    let (modules, checked) = checked_modules(&modules);
+    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+    let program = vm::compile_mono(&checked, &units).unwrap();
+    let record = wizexec::authority::record::LaunchRecord {
+        launch: Launch::unflagged_for(&program).with_components(sources(cb_lock())),
+        profile: ExecutionProfile::default(),
+    };
+    for native in [false, true] {
+        let mut printed = Vec::new();
+        let mut stderr = Vec::new();
+        let mut driver = ProductionDriver::new(Vec::new(), 7, &mut printed, &mut stderr);
+        let outcome = if native {
+            wizgen::load(&program, &record).unwrap().run(&mut driver)
+        } else {
+            vm::run_compiled_main(&program, &record.launch, &mut driver, record.profile)
+        };
+        drop(driver);
+        assert!(
+            outcome
+                .failure
+                .as_deref()
+                .is_some_and(|failure| failure.contains("sqrt has no real result")),
+            "native: {native}, {outcome:?}"
+        );
+        assert_eq!(String::from_utf8(printed).unwrap(), "3.0\n");
+    }
+}
+
 fn main_of(body: &str) -> Vec<Module> {
     cb_modules(&format!("fn main() uses io {{\n{body}\n}}\n"))
 }

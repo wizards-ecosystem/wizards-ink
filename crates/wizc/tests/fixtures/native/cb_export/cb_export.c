@@ -9,6 +9,10 @@ static visit_fn retained_fn;
 static void *retained_ctx;
 static long long live;
 
+double cb_measure(double value, double (*measure)(void *, double), void *ctx) {
+    return measure(ctx, value);
+}
+
 long long cb_each(long long n, visit_fn visit, void *ctx) {
     long long i;
     for (i = 0; i < n; i++) {

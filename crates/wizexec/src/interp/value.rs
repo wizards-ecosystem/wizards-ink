@@ -352,6 +352,18 @@ impl From<Number> for Value {
 }
 
 impl Value {
+    pub fn is_callable(&self) -> bool {
+        matches!(
+            self,
+            Self::Fn(_)
+                | Self::Closure(_)
+                | Self::Builtin(_)
+                | Self::StructCtor(_)
+                | Self::VariantCtor(..)
+                | Self::Callback(_)
+        )
+    }
+
     /// Before publication, attach the host result's storage to this execution.
     /// An admitted aggregate always owns admitted fields, even if a later sibling fails.
     pub fn admit_host(&self, memory: &GuestMemory, task: TaskKey) -> Result<(), MemoryLimit> {

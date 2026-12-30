@@ -250,7 +250,20 @@ impl Vm<'_> {
             };
             return self.host_call(wait, &mut args, retain.as_slice(), target, call);
         }
-        if let Some(result) = self.enter_value(value, args, &retain, dst, base, site)? {
+        if let Some(result) = self.enter_value(
+            value,
+            args,
+            &retain,
+            Ret {
+                dst,
+                caller_base: base,
+                writebacks: 0,
+                named: true,
+                cache_const: None,
+            },
+            site,
+            CallAdmission::Guest,
+        )? {
             if restartable {
                 self.clear_argument_window(base, start, count);
             }
@@ -446,7 +459,7 @@ impl Vm<'_> {
         args
     }
 
-    fn run_builtin(
+    pub(super) fn run_builtin(
         &mut self,
         kind: Builtin,
         mut args: Vec<Value>,
@@ -657,16 +670,17 @@ impl Vm<'_> {
     }
 
     /// `Some(value)` means the call finished immediately; `None` that a frame was pushed.
-    fn enter_value(
+    pub(super) fn enter_value(
         &mut self,
         value: Value,
         args: Vec<Value>,
         retain: &RetainMask,
-        dst: Reg,
-        base: usize,
+        ret: Ret,
         site: Site,
+        admission: CallAdmission,
     ) -> Trap<Option<Value>> {
         let Site { module, span } = site;
+        let (dst, base) = (ret.dst, ret.caller_base);
         match value {
             Value::Fn(value) => {
                 let id = self
@@ -676,20 +690,7 @@ impl Vm<'_> {
                 let body = self.program.fns[id.0 as usize];
                 let name = self.fn_name(id);
                 Rc::make_mut(&mut self.stack).push(StackEntry { name, module, span });
-                self.push_frame(
-                    body,
-                    args,
-                    Vec::new(),
-                    Ret {
-                        dst,
-                        caller_base: base,
-                        writebacks: 0,
-                        named: true,
-                        cache_const: None,
-                    },
-                    site,
-                    CallAdmission::Guest,
-                )?;
+                self.push_frame(body, args, Vec::new(), ret, site, admission)?;
                 Ok(None)
             }
             Value::Closure(closure) => {
@@ -701,24 +702,14 @@ impl Vm<'_> {
                     module,
                     span,
                 });
-                self.push_frame(
-                    body,
-                    args,
-                    closure.captures.clone(),
-                    Ret {
-                        dst,
-                        caller_base: base,
-                        writebacks: 0,
-                        named: true,
-                        cache_const: None,
-                    },
-                    site,
-                    CallAdmission::Guest,
-                )?;
+                self.push_frame(body, args, closure.captures.clone(), ret, site, admission)?;
                 Ok(None)
             }
             Value::Builtin(id) => {
                 let kind = wizir::language::function(id).kind;
+                if base == usize::MAX {
+                    return self.foreign_builtin(kind, args, retain, site).map(Some);
+                }
                 if let Some(outcome) = self.concurrency(kind, &args, site) {
                     let Err(panic) = outcome else {
                         return outcome;
@@ -735,6 +726,12 @@ impl Vm<'_> {
                 let called = self.run_builtin(kind, args, retain.as_slice(), site);
                 self.finish_builtin(self.frames.len() - 1, base, dst, 0, site, called)
             }
+            Value::StructCtor(id) => self
+                .foreign_construct(args, (BLOCK_STRUCT, id.0, 0), Value::Struct, site)
+                .map(Some),
+            Value::VariantCtor(id, variant) => self
+                .foreign_construct(args, (BLOCK_ENUM, id.0, variant), Value::Enum, site)
+                .map(Some),
             other => unreachable!("calling {other:?} survived checking"),
         }
     }
