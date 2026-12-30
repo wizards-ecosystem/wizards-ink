@@ -28,13 +28,13 @@ wzi publish --registry ../registry
 ```
 
 ```text
-published mathx 0.1.0 (c1f405f6c264e909fc9d23e763fe7142bf81a77d34b418185f8a3ef362b20442)
+published mathx 0.1.0 (764dbc45ce0c9f267b53c1c8519a4ad4f23170aae1f60b4897ca724953c85f18)
 ```
 
 A registry is a directory, and publishing to a directory that is absent or empty makes it one.
 The hexadecimal name is the package's **tree digest**, a SHA-256 over its `wzi.toml` and every file of
 its `src/` (a `.git/`, `target/`, `tests/` or `.env` beside them is neither hashed nor published), so the
-registry holds `artifacts/c1f405f6.../` and an index row naming that digest. Publishing the
+registry holds `artifacts/764dbc45.../` and an index row naming that digest. Publishing the
 same contents again prints `already published`; different contents under a published version
 are refused with `version-exists`, and a version smaller than its public changes need is refused with
 `mislabelled-version`, which prints the changed items and the version required.
@@ -102,7 +102,7 @@ With the registry still away, move the cache aside with `mv .wzi .wzi.away`.
 The same command now stops:
 
 ```text
-error: not-cached: .wzi/cache/c1f405f6...: the artifact is not cached: run without `--offline` once, with its registry reachable
+error: not-cached: .wzi/cache/764dbc45...: the artifact is not cached: run without `--offline` once, with its registry reachable
 ```
 
 Restore both directories before the next example.
@@ -129,7 +129,7 @@ mathx 0.1.0 (new)  required by: app -> mathx
   native     none
   build      none
   provenance +registry main  WARN
-  artifacts  +tree c1f405f6...
+  artifacts  +tree 764dbc45...
 unchanged permissions never imply benign behavior
 ```
 
@@ -239,7 +239,7 @@ wzi publish --registry ../signed-registry --key "$keys/publisher" --registry-key
 ```
 
 ```text
-published mathx 0.1.0 (c1f405f6...) signed by ed25519:Zm9v... (registry key ed25519:YmFy...)
+published mathx 0.1.0 (764dbc45...) signed by ed25519:Zm9v... (registry key ed25519:YmFy...)
 ```
 
 `--registry-key` is needed only when the registry must list a new owner, the first time a name is published or
@@ -284,10 +284,10 @@ files. An excerpt:
 
 ```json
 "dependencies": {
-  "identity": "1cf7645742b042b33ea538d63ea7700398bee02fe84f1a4faf4c69700d07ed58",
-  "toolchain": "0.3.0",
+  "identity": "c6c3925d94fbb42bd198d1befbd274cbd6e4953a3aec89d75e49118f22405bdf",
+  "toolchain": "0.5.0",
   "root": "app",
-  "packages": [ { "name": "mathx", "version": "0.1.0", "source": "registry:main", "tree": "c1f405f6..." } ]
+  "packages": [ { "name": "mathx", "version": "0.1.0", "source": "registry:main", "tree": "764dbc45..." } ]
 }
 ```
 

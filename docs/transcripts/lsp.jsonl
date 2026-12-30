@@ -34,7 +34,7 @@
 {"send": {"method": "shutdown", "id": 4, "jsonrpc": "2.0"}}
 {"send": {"method": "exit", "jsonrpc": "2.0"}}
 {"reply": {"error": {"code": -32700, "message": "every LSP header line must end with CRLF"}, "id": null, "jsonrpc": "2.0"}}
-{"reply": {"id": 1, "jsonrpc": "2.0", "result": {"capabilities": {"codeActionProvider": {"codeActionKinds": ["quickfix"]}, "completionProvider": {"triggerCharacters": ["."]}, "definitionProvider": true, "documentFormattingProvider": true, "hoverProvider": true, "positionEncoding": "utf-16", "referencesProvider": true, "renameProvider": true, "textDocumentSync": {"change": 1, "openClose": true, "save": true}}, "serverInfo": {"name": "wzi", "version": "0.3.0"}}}}
+{"reply": {"id": 1, "jsonrpc": "2.0", "result": {"capabilities": {"codeActionProvider": {"codeActionKinds": ["quickfix"]}, "completionProvider": {"triggerCharacters": ["."]}, "definitionProvider": true, "documentFormattingProvider": true, "hoverProvider": true, "positionEncoding": "utf-16", "referencesProvider": true, "renameProvider": true, "textDocumentSync": {"change": 1, "openClose": true, "save": true}}, "serverInfo": {"name": "wzi", "version": "0.5.0"}}}}
 {"reply": {"jsonrpc": "2.0", "method": "window/showMessage", "params": {"message": "Wizzy: document was not opened: didOpen needs textDocument.languageId", "type": 1}}}
 {"reply": {"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"diagnostics": [], "uri": "untitled:🌿", "version": 1}}}
 {"reply": {"id": 2, "jsonrpc": "2.0", "result": {"range": {"end": {"character": 9, "line": 1}, "start": {"character": 8, "line": 1}}, "uri": "untitled:🌿"}}}
