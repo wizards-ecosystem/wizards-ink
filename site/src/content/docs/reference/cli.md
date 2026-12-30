@@ -1,11 +1,11 @@
 ---
 title: CLI reference
-description: Every command of the wzi 0.3.0 binary, what it does, and the options that matter most.
+description: Every command of the wzi 0.5.0 binary, what it does, and the options that matter most.
 sidebar:
   order: 2
 ---
 
-`wzi` is the one toolchain binary, and it reports version `0.3.0`. The table lists the commands in `wzi --help` order; run
+`wzi` is the one toolchain binary, and it reports version `0.5.0`. The table lists the commands in `wzi --help` order; run
 `wzi <command> --help` for the complete options at your revision.
 
 Use `wzi check --deny-warnings` to check a project. A source build installs the compiler written

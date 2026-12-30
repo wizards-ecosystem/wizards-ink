@@ -11,7 +11,7 @@ The evidence words, such as `tested` and `argued`, are defined in
 | Fact | State | Evidence |
 | --- | --- | --- |
 | Milestones | M0 is held at `57a1d77` ([declaration](docs/declarations/m0.md)), M1 at `80cf76c` ([declaration](docs/declarations/m1.md)) and M2 at `6af4707` on the Linux reference host ([declaration](docs/declarations/m2.md)) | [ROADMAP.md](ROADMAP.md#program-map) |
-| Version | The workspace is at `0.3.0` in [Cargo.toml](Cargo.toml). A crate version names the gate it corresponds to and is published when that gate is held ([tooling](docs/design/tooling.md#distribution)). The `v0.1`, `v0.2` and `v0.3` example corpora all run on this toolchain | [examples/](examples/) |
+| Version | The workspace is at `0.5.0` in [Cargo.toml](Cargo.toml). A crate version names the gate it corresponds to and is published when that gate is held ([tooling](docs/design/tooling.md#distribution)). The `v0.1`, `v0.2` and `v0.3` example corpora all run on this toolchain | [examples/](examples/) |
 | Platforms | Source builds run on x86-64 Linux, Windows 11 (GNU), Windows Server 2025 (MSVC) and macOS 26 (Apple silicon). Release archives and standalone linking with `wzi build` target x86-64 Linux | [M2](docs/declarations/m2.md) for Linux, [M1](docs/declarations/m1.md) for Windows 11, [hosted tests at `14eb2cb06`](https://github.com/wizards-ecosystem/wizards-ink/actions/runs/52476079132) for Windows Server and macOS |
 | Root capability | A permitted launch hands `fn main(caps: Caps)` an unforgeable root, and `std.fs`, `std.env`, `std.time`, `std.random`, `std.io`, `std.process`, `std.net` and `std.secrets` narrow it into capability values that their operations take. The same operations also have ambient forms, which a launch grant bounds; a dependency's public functions are refused ambient authority | [ADR-0184](docs/decisions/0184-a-capability-is-a-value-its-minting-module-narrows.md) |
 | Packages | `wzi.toml`, minimal-version resolution, `wzi.lock`, a directory registry with signed provenance, the install diff with `allow`, `warn` and `deny` policy, and build plugins whose Wizzy code runs in a declared sandbox while the tools they start run with host authority; held with M2 on Linux | [chapter 14](docs/spec/14-packages.md) |
@@ -73,6 +73,11 @@ The evidence words, such as `tested` and `argued`, are defined in
 [run list](https://github.com/wizards-ecosystem/wizards-ink/actions) shows each run.
 
 ## Operating notes
+
+Creating registry artifacts and package-cache entries requires filesystem support for atomic
+exclusive directory rename. The Linux driver reports `cannot-write` when that operation is
+unavailable. In WSL, keep package projects and registries on the Linux filesystem
+([package guide](site/src/content/docs/guides/packages.md)).
 
 How to run Wizzy well, and what to know when a program does one of these things.
 

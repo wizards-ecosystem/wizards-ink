@@ -878,11 +878,12 @@ regardless, so these eleven publications are that bootstrap and not a separate e
 | Script installer | Deferred. It is not worth owning before the first tagged release proves the archives are right. |
 | System package managers | Post-preview (G-118): project-maintained Homebrew tap, WinGet and Scoop manifests, and a Nix package consume the exact GitHub Release archive and SHA-256. They are distribution channels, not alternate builds or binary sources. |
 
-**The crate version names a language gate.** The
-[program map](../../ROADMAP.md#program-map) gives each gate a version: `0.3.0` means the
-v0.3 exit gate holds, and so on. The workspace is at `0.3.0` as the Foundation Baseline
-candidate, the first version a project can name in a toolchain pin. A published version can
-never be renumbered or withdrawn, so nothing is published until its gate is declared held.
+**Release versions follow the program map.** The
+[program map](../../ROADMAP.md#program-map) names each gate with a version.
+The workspace version is `0.5.0` for the first public preview. A source version
+identifies that build. The milestone declarations establish which gates and
+language levels are held. A published version can never be renumbered or
+withdrawn, so crates are published only after their gate is held.
 
 The [release workflow](../../.github/workflows/release.yml) publishes `wizrt`, `wizir`,
 `wizexec`, `wizcomp`, `wizgen`, `wizvm`, `wizwasm`, `wizhost`, `wizc`, `wizrun`, then `wzi`.

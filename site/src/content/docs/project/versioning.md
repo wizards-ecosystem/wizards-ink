@@ -56,7 +56,7 @@ Nothing switches or downloads a toolchain for you.
 
 A toolchain version is `major.minor.patch`, and a release tag is that version with a `v`
 in front. A tag with a prerelease part, such as `v0.1.0-rc.1`, is published as a
-prerelease. A build from source prints the workspace version, `0.3.0`
+prerelease. A build from source prints the workspace version, `0.5.0`
 ([tooling](../../design/tooling/#distribution)).
 
 ## Images and bytecode have their own versions

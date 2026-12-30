@@ -1674,7 +1674,7 @@ dependencies = [
 
 [[package]]
 name = "wizbin"
-version = "0.3.0"
+version = "0.5.0"
 dependencies = [
  "wizc",
  "wizexec",
@@ -1684,7 +1684,7 @@ dependencies = [
 
 [[package]]
 name = "wizbin-component"
-version = "0.3.0"
+version = "0.5.0"
 dependencies = [
  "wizbin",
  "wizcomp",
@@ -1693,7 +1693,7 @@ dependencies = [
 
 [[package]]
 name = "wizc"
-version = "0.3.0"
+version = "0.5.0"
 dependencies = [
  "cap-std",
  "ct-codecs",
@@ -1719,7 +1719,7 @@ dependencies = [
 
 [[package]]
 name = "wizcomp"
-version = "0.3.0"
+version = "0.5.0"
 dependencies = [
  "wasmparser 0.261.0",
  "wasmtime",
@@ -1729,11 +1729,11 @@ dependencies = [
 
 [[package]]
 name = "wizcore"
-version = "0.3.0"
+version = "0.5.0"
 
 [[package]]
 name = "wizexec"
-version = "0.3.0"
+version = "0.5.0"
 dependencies = [
  "cap-std",
  "corosensei",
@@ -1748,7 +1748,7 @@ dependencies = [
 
 [[package]]
 name = "wizgen"
-version = "0.3.0"
+version = "0.5.0"
 dependencies = [
  "cranelift",
  "cranelift-codegen",
@@ -1759,7 +1759,7 @@ dependencies = [
 
 [[package]]
 name = "wizhost"
-version = "0.3.0"
+version = "0.5.0"
 dependencies = [
  "cap-std",
  "clap",
@@ -1781,19 +1781,19 @@ dependencies = [
 
 [[package]]
 name = "wizir"
-version = "0.3.0"
+version = "0.5.0"
 
 [[package]]
 name = "wizir-instructions"
-version = "0.3.0"
+version = "0.5.0"
 
 [[package]]
 name = "wizrt"
-version = "0.3.0"
+version = "0.5.0"
 
 [[package]]
 name = "wizrt-target-witness"
-version = "0.3.0"
+version = "0.5.0"
 dependencies = [
  "wizc",
  "wizrt",
@@ -1801,14 +1801,14 @@ dependencies = [
 
 [[package]]
 name = "wizrun"
-version = "0.3.0"
+version = "0.5.0"
 dependencies = [
  "wizrt",
 ]
 
 [[package]]
 name = "wizvm"
-version = "0.3.0"
+version = "0.5.0"
 dependencies = [
  "serde",
  "wizcomp",
@@ -1818,7 +1818,7 @@ dependencies = [
 
 [[package]]
 name = "wizwasm"
-version = "0.3.0"
+version = "0.5.0"
 dependencies = [
  "wasm-encoder 0.261.0",
  "wasmparser 0.261.0",
@@ -1830,7 +1830,7 @@ dependencies = [
 
 [[package]]
 name = "wzi"
-version = "0.3.0"
+version = "0.5.0"
 dependencies = [
  "clap",
  "getrandom",
