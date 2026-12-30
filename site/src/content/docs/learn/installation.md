@@ -11,7 +11,7 @@ archives that `wzi build` uses to make standalone executables.
 ## Build from source
 
 The checkout pins its Rust toolchain in `rust-toolchain.toml`, and rustup installs it on the first
-build. Install from the checkout in step 4; the `wzi` name on crates.io only reserves the name.
+build. Install the complete toolchain from the checkout in step 4.
 The reference platform is x86-64 Linux.
 
 1. Install Git and [rustup](https://rustup.rs/). On Windows, read step 2 before you run the rustup

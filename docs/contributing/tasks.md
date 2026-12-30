@@ -59,11 +59,11 @@ which budget each new seed gets.
 
 ### transactions-1: Pin that a field probe and a function probe leave nothing in each other
 
-**Goal.** Add one `check-fail` corpus program showing that the checker tries a dot call's
+**Goal.** Extend the dot-call `check-fail` program to show that the checker tries a dot call's
 callable-field reading and its function reading independently, as
 [ADR-0049](../decisions/0049-callable-fields.md) requires: when exactly one fits it is the
-call and nothing is reported, and when both fit the call is `ambiguous-call`. No corpus
-program covers the field-and-function case today.
+call and nothing is reported, and when both fit the call is `ambiguous-call`. The program
+already covers both readings fitting; add the one-sided and optional-receiver cases below.
 
 **Read.** ADR-0049, [ADR-0070](../decisions/0070-dot-call-viability-is-input-local.md), the
 uniform call syntax section of [spec chapter 5](../spec/05-functions.md),
@@ -72,8 +72,7 @@ uniform call syntax section of [spec chapter 5](../spec/05-functions.md),
 back), `crates/wizc/src/check/infer/transactions.rs`, and the program format in
 `crates/wizc/tests/programs/refusals/a_dot_call_names_one_function.wzi`.
 
-**Change.** One new file,
-`crates/wizc/tests/programs/refusals/a_callable_field_and_a_function_of_its_name_are_ambiguous.wzi`.
+**Change.** `crates/wizc/tests/programs/refusals/a_dot_call_names_one_function.wzi`.
 Use separate struct types so the functions do not overlap (two functions whose first
 parameters overlap are `duplicate-name`): one whose field fits a call that its function
 refuses, one whose function fits a call that its field refuses, one where both fit, and the
@@ -82,7 +81,7 @@ same through `?.` on an optional receiver.
 **Check.**
 
 ```sh
-WIZZY_CASES=a_callable_field_and_a_function_of_its_name cargo test --locked -p wizc --test corpus every_program_behaves_as_recorded
+WIZZY_CASES=a_dot_call_names_one_function cargo test --locked -p wizc --test corpus every_program_behaves_as_recorded
 ```
 
 **Done when.** The program passes; each line where one reading fits carries no annotation and

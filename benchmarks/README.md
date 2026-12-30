@@ -23,7 +23,7 @@ python3 benchmarks/run.py results RUN.json   # rewrites that suite's RESULTS.md
 
 ## Measured results
 
-The December 29 linked and runtime runs and the December 30 compiler run used the same
+The December 29 linked and runtime runs and the December 30 memory and compiler runs used the same
 Intel Core i7-10510U machine.
 
 - The [linked native results](LINKED_RESULTS.md) cover 19 standalone executables built by
@@ -32,7 +32,7 @@ Intel Core i7-10510U machine.
 - The [runtime results](runtime/RESULTS.md) compare the bytecode VM with Rust.
   Rust was faster on all eight paired workloads.
 - The [compiler results](scale/RESULTS.md) cover three projects of more than a million
-  lines each. All three opened within 40 seconds. Completion and rename exceeded their
+  lines each. Cold opens took 37.538 to 66.980 seconds. Completion and rename exceeded their
   [reference times](scale/README.md#thresholds).
 
 The [native memory comparison](memory/RESULTS.md) times seven workloads against Go.

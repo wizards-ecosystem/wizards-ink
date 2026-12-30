@@ -143,17 +143,17 @@ opened in 7.246 s, inside the original laptop allowance of 7.41 s and above the 
 
 The [December 30 record](RESULTS.md#stage-0-editor-operations) measures three projects of
 1,002,500 to 1,053,377 lines on the Intel Core i7-10510U machine named in the
-[companion linked run](../LINKED_RESULTS.md). One cold open per shape at `7102d0da1` took 37.512 to
-38.400 seconds, within Tier B's 60-second reference. Single no-op edits took 12.643 to
-15.786 ms, one-token edits took 3.789 to 13.851 seconds, completions took 14.674 to
-22.114 seconds, and renames took 18.298 to 25.648 seconds. Those four operations exceed
-Tier B's reference values. Hover took 10.151 to 12.481 ms, exceeding the 10 ms reference
-in all three shapes. The benchmark process peaked at 7.244 to 8.765 GiB. All eight repeated edits
+[companion linked run](../LINKED_RESULTS.md). One cold open per shape at `e07610346` took 37.538 to
+66.980 seconds; one shape exceeded Tier B's 60-second reference. Single no-op edits took 12.635 to
+25.118 ms, one-token edits took 3.779 to 22.435 seconds, completions took 14.506 to
+15.510 seconds, and renames took 18.388 to 40.492 seconds. Those four operations exceed
+Tier B's reference values. Hover took 11.098 to 11.914 ms, exceeding the 10 ms reference
+in all three shapes. The benchmark process peaked at 7.277 to 8.740 GiB. All eight repeated edits
 and all 32 replies from four clients completed for each shape. Each cold open and named
 editor operation is one sample. The repeated-edit and client percentiles use their
-recorded samples. Timing began after the one-minute host load fell below 0.3. The
+recorded samples. Timing began with the one-minute host load below 0.3. The
 retained raw record has SHA-256
-`72f596ec7941a35ca54e8026c530ca19f07960d10241d186420b51fa14b94ff3`;
+`a10dd8e8b5d2a7ebcdad920e1bfc76a44f93f9376c1ea0440db4c352e187e0bf`;
 the generated table names the derived formatter record's digest. These measurements run
 the three editor shapes directly; they do not rerun the VM instruction-counter suite.
 Semantic reuse counts and opaque identities come from the integrated checker API. The compiler's independent semantic and rollback controls are separate

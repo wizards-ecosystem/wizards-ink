@@ -31,9 +31,8 @@ times both implementations and checks every sample against that same output. Use
 `--only cow_unique` to select one workload. The [results](RESULTS.md) record the native
 engine's allocation counts and its timings beside Go.
 
-Nim ARC/ORC, Swift ARC, shared-atomic stress, and the executable Wasm smoke remain separate
-rows because this Windows host has none of those toolchains and `Shared` is not in the
-pre-package language surface.
+The [memory design](../../docs/design/memory.md#benchmark-comparison) defines the broader
+comparison with Nim, Swift, shared state and WebAssembly.
 
 The runtime workloads that are not about the memory engine (JSON, strings, maps, interfaces,
 channels, a compiler-like graph, `zstd` through a native binding, startup, size and RSS) are in
