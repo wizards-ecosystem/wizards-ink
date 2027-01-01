@@ -1268,19 +1268,22 @@ pub fn param_name(s: Syntax, param: NodeId) -> String? {
 
 pub fn param_word(s: Syntax, param: NodeId) -> view.Word? {
     for child in s.tree.children(param) {
-        if s.tree.kind(child) == PathPat {
+        if !view.is_pattern(s.tree.kind(child)) {
+            continue
+        }
+        let pattern = view.bare_pattern(s, child)
+        if s.tree.kind(pattern) == PathPat {
             let words = tree
-                .token_children(s.tree, s.tokens, child)
+                .token_children(s.tree, s.tokens, pattern)
                 .filter(fn(token) { parser.is_word(s.tokens.kinds[token]) })
-            if words.len() == 1 && node_of(s, child, PatArgList) == None {
-                return Some(name_at(s, words[0]))
+            if words.len() == 1 && node_of(s, pattern, PatArgList) == None {
+                let word = name_at(s, words[0])
+                if word.text != "_" {
+                    return Some(word)
+                }
             }
-            return None
         }
-        if s.tree.kind(child) == TuplePat || s.tree.kind(child) == LiteralPat
-            || s.tree.kind(child) == RangePat {
-            return None
-        }
+        return None
     }
     None
 }

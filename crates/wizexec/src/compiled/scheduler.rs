@@ -204,16 +204,15 @@ fn stack(
     )
 }
 
-#[derive(Default, PartialEq, Eq)]
+#[derive(PartialEq, Eq)]
 enum Boundary {
-    #[default]
     Guest,
     Domain,
 }
 
-#[derive(Default)]
 struct Scope {
     boundary: Boundary,
+    site: SiteId,
     children: BTreeMap<usize, TaskKey>,
     handles: Vec<ScopeEntry>,
     failure: Option<Failure>,
@@ -231,6 +230,19 @@ struct ScopeEntry {
 }
 
 impl Scope {
+    fn new(boundary: Boundary, site: SiteId, opened: CleanupDepth) -> Self {
+        Self {
+            boundary,
+            site,
+            children: BTreeMap::new(),
+            handles: Vec::new(),
+            failure: None,
+            contained: false,
+            opened,
+            abandoned: false,
+        }
+    }
+
     fn record(&mut self, failure: Failure, contained: bool) {
         if let Some(first) = self.failure.as_mut() {
             first.suppress(failure);
@@ -770,14 +782,12 @@ impl Scheduler<'_, '_> {
             }
             .exit(task.key, code, site, self.driver),
             Request::Channel(op) => return self.channel(task.key, op),
-            Request::Scope(ScopeAction::Enter, _) => {
+            Request::Scope(ScopeAction::Enter, site) => {
                 if task.scopes.try_reserve(1).is_err() {
                     Reply::Failed(fiber::exhausted())
                 } else {
-                    task.scopes.push(Scope {
-                        opened: task.state.unwind.depth(),
-                        ..Scope::default()
-                    });
+                    task.scopes
+                        .push(Scope::new(Boundary::Guest, site, task.state.unwind.depth()));
                     Reply::Ready
                 }
             }
@@ -786,11 +796,11 @@ impl Scheduler<'_, '_> {
                 if task.scopes.try_reserve(1).is_err() {
                     return Progress::Resume(Reply::Failed(fiber::exhausted()));
                 }
-                task.scopes.push(Scope {
-                    boundary: Boundary::Domain,
-                    opened: task.state.unwind.depth(),
-                    ..Scope::default()
-                });
+                task.scopes.push(Scope::new(
+                    Boundary::Domain,
+                    spawn.site,
+                    task.state.unwind.depth(),
+                ));
                 match self.spawn(task, spawn) {
                     Ok(_) => return Progress::Park,
                     Err(failure) => {

@@ -546,7 +546,9 @@ def bootstrapped(evidence: Path, temporary: Path) -> tuple[Path, tuple[Command, 
 
 def soak_job(_: Path, temporary: Path) -> tuple[Command, ...]:
     toolchain, stage = staged(temporary)
-    executables = ("env", f"WIZZY_TOOLCHAIN={toolchain}", *SOAK, "--exact", LINKED_EXECUTABLES)
+    executables = (
+        "env", f"WIZZY_TOOLCHAIN={toolchain}", *SOAK, "--exact", LINKED_EXECUTABLES, "--nocapture",
+    )
     images = tuple(
         (*TEST, "-p", "wizc", "--test", target, "--", "--ignored", "--exact", name) for target, name in IMAGE_SOAKS
     )

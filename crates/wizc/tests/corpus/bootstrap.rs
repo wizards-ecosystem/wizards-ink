@@ -779,6 +779,8 @@ impl Generations<'_> {
         use std::io::Write;
         use std::process::Stdio;
 
+        let started = std::time::Instant::now();
+        eprintln!("running compiler VM {args:?}");
         let mut driver = frontend_driver(args, self.host, source);
         let result = vm::run_compiled_main(
             self.program,
@@ -790,7 +792,13 @@ impl Generations<'_> {
             panic!("{args:?}: {failure}");
         }
         assert_eq!(result.code, code, "{args:?}: {}", driver.stderr);
+        eprintln!(
+            "ran compiler VM {args:?} in {:.2}s",
+            started.elapsed().as_secs_f64()
+        );
         let native = |compiler: &Path| {
+            let started = std::time::Instant::now();
+            eprintln!("running compiler {} {args:?}", compiler.display());
             let mut child = Command::new(compiler)
                 .current_dir(self.directory)
                 .env_clear()
@@ -809,6 +817,10 @@ impl Generations<'_> {
                 output
             });
             let name = compiler.display();
+            eprintln!(
+                "ran compiler {name} {args:?} in {:.2}s",
+                started.elapsed().as_secs_f64()
+            );
             assert_eq!(
                 output.status.code(),
                 Some(i32::from(code)),
@@ -991,6 +1003,7 @@ impl Generations<'_> {
     ) -> Vec<String> {
         eprintln!("comparing the compiler on its own sources");
         for path in sources {
+            eprintln!("comparing compiler formatting {}", path.display());
             let source = fs::read_to_string(path).unwrap();
             let formatted = wizc::fmt::format(&source).expect("stage 0 formats the compiler");
             let actual = self.compare(source.as_bytes(), &["internal", "fmt"], 0);

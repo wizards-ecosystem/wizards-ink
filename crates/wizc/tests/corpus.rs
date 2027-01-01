@@ -1960,7 +1960,9 @@ fn executable_against_vm(
     toolchain: &wizgen::Toolchain,
 ) -> Result<(), ExecutableError> {
     let world = standalone_world(case, toolchain)?;
-    let build = || {
+    let build = |round| {
+        let started = std::time::Instant::now();
+        eprintln!("building standalone {} ({round}/2)", case.label);
         let built = built_of(case, case.project.as_deref()).map_err(ExecutableError::Failed)?;
         if built.checked.main_entry().is_none() {
             return Err(ExecutableError::NoMain);
@@ -1990,12 +1992,18 @@ fn executable_against_vm(
         {
             return Err(ExecutableError::Unlocked);
         }
+        eprintln!("linking standalone {} ({round}/2)", case.label);
         let bytes = link_program(toolchain, &launch, &mono)?;
+        eprintln!(
+            "built standalone {} ({round}/2) in {:.2}s",
+            case.label,
+            started.elapsed().as_secs_f64()
+        );
         Ok((built, bytes))
     };
-    let (_, first) = build()?;
+    let (_, first) = build(1)?;
     let (built, second) =
-        build().map_err(|error| ExecutableError::Failed(format!("second build: {error:?}")))?;
+        build(2).map_err(|error| ExecutableError::Failed(format!("second build: {error:?}")))?;
     if first != second {
         let at = first
             .iter()

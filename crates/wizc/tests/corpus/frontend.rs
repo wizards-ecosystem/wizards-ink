@@ -1579,15 +1579,20 @@ fn every_input_declares_alike_in_wizzy_and_stage_0() {
 
 #[cfg(not(target_family = "wasm"))]
 fn generated_bindings_agree(seeds: &[u64], cases: usize, mutations: usize) {
-    let files = standard_files();
     let sources = super::binding::sources(seeds, cases, mutations);
+    generated_binding_sources_agree(&sources, &[Stage::Signatures, Stage::Bodies]);
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn generated_binding_sources_agree(sources: &[(String, String)], stages: &[Stage]) {
+    let files = standard_files();
     assert!(!sources.is_empty());
     let mut failures = Vec::new();
-    for (label, source) in &sources {
+    for (label, source) in sources {
         let module = project::analyze_source("main", "main.wzi", source.clone())
             .expect("stage 0 analyzes the input");
         let modules = project::with_prelude(vec![module]).expect("stage 0 adds the prelude");
-        for stage in [Stage::Signatures, Stage::Bodies] {
+        for stage in stages {
             let expected = stage.stage_0(&modules, "", 0);
             let actual = frontend_run(&["internal", stage.source_mode()], &files, source);
             let label = format!("{label}, {}", stage.source_mode());
@@ -1595,6 +1600,34 @@ fn generated_bindings_agree(seeds: &[u64], cases: usize, mutations: usize) {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn generated_binding_agrees(seed: u64, case: usize, mutant: usize, stage: Stage) {
+    let wanted = format!("bindings seed {seed} case {case} mutant {mutant}");
+    let selected = super::binding::sources(&[seed], case + 1, mutant + 1)
+        .into_iter()
+        .find(|(label, _)| label == &wanted)
+        .unwrap_or_else(|| panic!("missing generated binding: {wanted}"));
+    generated_binding_sources_agree(&[selected], &[stage]);
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn generated_binding_header_effects_belong_to_their_member() {
+    generated_binding_agrees(1, 3, 6, Stage::Signatures);
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn generated_binding_parameter_patterns_recover_their_names() {
+    generated_binding_agrees(3, 0, 4, Stage::Signatures);
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn generated_binding_enum_qualification_preserves_the_type_namespace() {
+    generated_binding_agrees(144, 3, 4, Stage::Bodies);
 }
 
 #[cfg(not(target_family = "wasm"))]

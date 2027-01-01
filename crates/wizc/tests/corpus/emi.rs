@@ -56,7 +56,12 @@ fn equivalent_modulo_inputs(case: &Case) -> Vec<String> {
     if built.checked.main_entry().is_none() {
         return Vec::new();
     }
-    let recorded = observe(&built, case, Engine::Vm);
+    let (recorded, counters) = observe_counted(&built, case, Engine::Vm);
+    if !vm_counters_balance(&counters) {
+        return vec![format!(
+            "the recorded VM run has unbalanced ownership: {counters:?}"
+        )];
+    }
     let module = analyzed_at(&case.name, &case.file, case.source.clone(), case.level);
     let source = &case.source;
     let mut failures = Vec::new();
@@ -75,7 +80,13 @@ fn equivalent_modulo_inputs(case: &Case) -> Vec<String> {
         let Ok(probed) = built_from(case, probe) else {
             continue;
         };
-        if observe(&probed, case, Engine::Vm) != recorded {
+        let (probed, counters) = observe_counted(&probed, case, Engine::Vm);
+        if !vm_counters_balance(&counters) {
+            failures.push(format!(
+                "probing the statement at byte {start} left unbalanced ownership: {counters:?}"
+            ));
+        }
+        if !same_output(&probed, &recorded) {
             continue;
         }
         let shortened = format!("{}{}", &source[..start], &source[end..]);
@@ -84,8 +95,8 @@ fn equivalent_modulo_inputs(case: &Case) -> Vec<String> {
         };
         EMI_VARIANTS.fetch_add(1, Ordering::Relaxed);
         let deleted = source[start..end].lines().next().unwrap_or_default();
-        let vm = observe(&variant, case, Engine::Vm);
-        if vm != recorded {
+        let (vm, counters) = observe_counted(&variant, case, Engine::Vm);
+        if !same_output(&vm, &recorded) || !vm_counters_balance(&counters) {
             failures.push(format!(
                 "deleting the unreached `{deleted}` at byte {start} changed the VM's run\n  recorded: {recorded:?}\n  variant:  {vm:?}"
             ));
@@ -108,9 +119,26 @@ fn equivalent_modulo_inputs(case: &Case) -> Vec<String> {
     failures
 }
 
+fn same_output(left: &Observed, right: &Observed) -> bool {
+    (&left.stdout, &left.stderr, left.exit) == (&right.stdout, &right.stderr, right.exit)
+}
+
 const EMI_PROBE: &str = "an unreached statement was reached";
 
 static EMI_VARIANTS: AtomicUsize = AtomicUsize::new(0);
+
+#[test]
+fn removing_an_unreached_capture_keeps_behavior_and_balanced_owners() {
+    let case = cases()
+        .into_iter()
+        .find(|case| {
+            case.label
+                .ends_with("a_call_a_scope_failure_prevents_spends_no_fuel.wzi")
+        })
+        .expect("the unreached capture regression exists");
+    let failures = equivalent_modulo_inputs(&case);
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
 
 fn equivalent_without_unreached_code(sample: usize) {
     let cases = cases();

@@ -885,16 +885,24 @@ fn lower_shape(
     }
 }
 
-/// The `uses` rows of a foreign declaration and its members: each names a declared, visible effect.
 fn foreign_uses(d: inout Declarer, s: Syntax, node: NodeId, module: Int) {
-    for part in view.children(s, node) {
-        match view.kind(s, part) {
-            UsesClause => {
-                let _ = resolve_uses(&d, s, part, module)
-            }
-            ForeignMember => foreign_uses(&d, s, part, module)
-            _ => {}
-        }
+    let def = foreign.read(s, node)
+    for member in def.members {
+        foreign_member_uses(&d, s, member, module)
+    }
+}
+
+fn foreign_member_uses(
+    d: inout Declarer,
+    s: Syntax,
+    member: foreign.Member,
+    module: Int,
+) {
+    if let Some(clause) = member.effects {
+        let _ = resolve_uses(&d, s, clause, module)
+    }
+    for method in member.methods {
+        foreign_member_uses(&d, s, method, module)
     }
 }
 

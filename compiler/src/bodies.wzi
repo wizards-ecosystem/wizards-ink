@@ -4539,10 +4539,10 @@ enum Qualifier {
     NoQualifier
 }
 
-fn qualifier(c: inout Checker, base: NodeId) -> Qualifier {
+fn qualifier(c: inout Checker, base: NodeId, member: String) -> Qualifier {
     if view.kind(c.s, base) == FieldExpr && !is_optional_access(c, base) {
         let inner = view.children(c.s, base).get(0) ?? return NoQualifier
-        return match qualifier(&c, inner) {
+        return match qualifier(&c, inner, member_name(c, base)) {
             ModuleNamed(module) => match declared_module_type(
                 c,
                 module,
@@ -4578,8 +4578,24 @@ fn qualifier(c: inout Checker, base: NodeId) -> Qualifier {
         }
         Some(BoundaryPrimitive) | Some(OwnFunction) | Some(PreludeVariant(_)) | None => {}
     }
-    if local(c, word.text).is_some()
-        || c.catalog.consts.contains_key((c.module, word.text)) {
+    if local(c, word.text).is_some() {
+        return NoQualifier
+    }
+    let named = type_named(c, word.text)
+    let enum_type = match named {
+        Some(def) if c.world.defs[def].kind == DefKind.EnumDef
+            && (
+                variant_index(c, def, member).is_some()
+                    || bare_variants(c, word.text).len() == 0
+            ) => Some(def)
+        _ => None
+    }
+    if c.world.modules[c.module].types.contains_key(word.text) {
+        if let Some(def) = enum_type {
+            return EnumNamed(def)
+        }
+    }
+    if c.catalog.consts.contains_key((c.module, word.text)) {
         return NoQualifier
     }
     if c.world.modules[c.module].failed.contains(word.text) {
@@ -4588,8 +4604,13 @@ fn qualifier(c: inout Checker, base: NodeId) -> Qualifier {
     if let Some(module) = c.world.modules[c.module].imports[word.text] {
         return ModuleNamed(module)
     }
-    let def = type_named(c, word.text) ?? return NoQualifier
-    if c.world.defs[def].kind == DefKind.EnumDef { EnumNamed(def) } else { NoQualifier }
+    if c.catalog.fns.contains_key((c.module, word.text)) {
+        return NoQualifier
+    }
+    match enum_type {
+        Some(def) => EnumNamed(def)
+        None => NoQualifier
+    }
 }
 
 /// The type a bare name means in this module: its own or an imported one, else a compiler-owned
@@ -4761,7 +4782,7 @@ fn field(c: inout Checker, node: NodeId, parts: List<NodeId>) -> TypeId {
     let member = member_word(c, node) ?? return c.world.types.failed()
     let optional = is_optional_access(c, node)
     if !optional {
-        match qualifier(&c, base) {
+        match qualifier(&c, base, member.text) {
             EnumNamed(def) => {
                 if sealed_representation(&c, def, node) {
                     return c.world.types.failed()
@@ -5199,6 +5220,13 @@ fn call_at(
                 panic("generated code names `{word.text}`, which the prelude wraps")
             }
             if c.s.protected[callee] == Some(OwnType) {
+                if c.catalog.consts.contains_key((c.module, word.text)) {
+                    if c.const_mode {
+                        return const_call(&c, node)
+                    }
+                    let ty = infer_expr(&c, written, None)
+                    return call_value(&c, node, ty, args, expected)
+                }
                 let def =
                     c.world.modules[c.module].types[word.text]
                         ?? return c.world.types.failed()
@@ -6657,7 +6685,7 @@ fn method(
     let member = written.text
     let optional = is_optional_access(c, callee)
     if !optional {
-        match qualifier(&c, base) {
+        match qualifier(&c, base, member) {
             ModuleNamed(module) =>
                 return module_call(&c, module, member, node, args, expected)
             EnumNamed(def) => {

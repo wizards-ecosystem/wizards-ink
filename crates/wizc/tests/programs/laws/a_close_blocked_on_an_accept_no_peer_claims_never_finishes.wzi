@@ -3,6 +3,20 @@
 // allow: io, net.listen:127.0.0.1:8080
 import std.net
 
+resource Sentinel {
+    name: String
+}
+
+fn close(sentinel: Sentinel) uses io {
+    match sentinel {
+        Sentinel(name: name) => print("closed {name}")
+    }
+}
+
+fn make_sentinel() -> Sentinel {
+    Sentinel(name: "stranded child result")
+}
+
 resource Acceptor {
     listener: net.Listener
 }
@@ -19,8 +33,11 @@ fn close(acceptor: Acceptor) uses io, net.listen {
 }
 
 fn hold(listener: net.Listener) uses io, net.listen {
-    let acceptor = Acceptor(listener: listener)
-    print("holding")
+    scope {
+        let _ = spawn make_sentinel()
+        let acceptor = Acceptor(listener: listener)
+        print("holding")
+    }
 }
 
 fn main(caps: Caps) uses io, net.listen {

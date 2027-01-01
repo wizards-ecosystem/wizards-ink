@@ -210,6 +210,12 @@ fn generated_scopes_fail_cancel_and_end_alike_on_every_engine() {
 
 #[cfg(not(target_family = "wasm"))]
 #[test]
+fn generated_scope_returns_keep_deadlocks_at_the_scope_entry() {
+    assert_scopes_agree(&[521]);
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
 #[ignore = "long scope differential soak"]
 fn generated_scopes_fail_cancel_and_end_alike_on_every_engine_in_a_larger_corpus() {
     assert_scopes_agree(&(0..1000).collect::<Vec<u64>>());

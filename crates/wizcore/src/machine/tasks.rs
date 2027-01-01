@@ -2065,6 +2065,18 @@ impl Machine<'_> {
                 registers_tags(&regs.control, &regs.frames, &regs.store, &mut found);
             }
         }
+        for scope in self.scopes.iter().flatten() {
+            if self.tasks[scope.owner as usize]
+                .as_ref()
+                .is_some_and(|task| task.handle.is_some())
+            {
+                for child in &scope.children {
+                    if let Handle::Done(value) = &self.handles[*child as usize] {
+                        tags(value, &mut found);
+                    }
+                }
+            }
+        }
         for chan in self.chans.iter().flatten() {
             for value in chan
                 .queue

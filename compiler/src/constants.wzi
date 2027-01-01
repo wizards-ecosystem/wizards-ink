@@ -68,6 +68,12 @@ pub fn order(found: World, units: List<Unit>) -> Ordered {
                 reads[id] = read_by(found, ids, s, module, value)
             }
         }
+        for (name, node) in units[index].generated_values {
+            let id = ids[(module, name)] ?? continue
+            if let Some(value) = view.constant_value(s, node) {
+                reads[id] = read_by(found, ids, s, module, value)
+            }
+        }
     }
     var state = reads.map(fn(_) { Unvisited })
     var cyclic = reads.map(fn(_) { false })

@@ -140,11 +140,7 @@ impl Scheduler<'_, '_> {
             });
         }
         let mut deadlock = Failure::new(Cause::Deadlock);
-        match task.request {
-            Request::Scope(_, site) => deadlock.trace.push(site),
-            Request::Supervise(spawn) => deadlock.trace.push(spawn.site),
-            _ => unreachable!("only a scope exit waits for its children"),
-        }
+        deadlock.trace.push(scope.site);
         let finished = scope.take_finished();
         let last = task.detached.last_key_value().map(|(&at, _)| at);
         let at = last.map_or(0, |last| last + 1);
