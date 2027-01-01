@@ -877,7 +877,9 @@ mod tests {
         let mut driver = SimulationDriver::with_profile(17, record.profile);
         driver.strategy = ScheduleStrategy::Fifo;
         driver.roots.insert("/".to_string());
+        driver.roots.insert("/devices".to_string());
         driver.files.insert("/bytes".to_string(), vec![0, 255, 13]);
+        driver.others.insert("/devices/device".to_string());
         driver.stdin = [0, 255, 10].into_iter().collect();
         driver.args.push("source-side argv".to_string());
         let world = SimulatedWorld::from_driver(&driver, 17, record.profile).unwrap();
@@ -915,6 +917,8 @@ mod tests {
             vec![0, 255, 10]
         );
         assert_eq!(restored.args, vec!["/actual/program".to_string()]);
+        assert!(restored.others.contains("/devices/device"));
+        assert!(restored.roots.contains("/devices"));
         assert!(SimulatedWorld::from_driver(&driver, 18, record.profile).is_err());
         let other_profile = ExecutionOptions {
             max_call_depth: 43,
@@ -925,6 +929,18 @@ mod tests {
         assert!(SimulatedWorld::from_driver(&driver, 17, other_profile).is_err());
         RuntimeDriver::stdout(&mut driver, b"partial output").unwrap();
         assert!(SimulatedWorld::from_driver(&driver, 17, record.profile).is_err());
+
+        let mut conflicting = SimulationDriver::with_profile(17, record.profile);
+        conflicting.strategy = ScheduleStrategy::Fifo;
+        conflicting.roots.insert("/".to_string());
+        conflicting.files.insert("/node".to_string(), vec![1]);
+        conflicting.others.insert("/node/child".to_string());
+        assert!(SimulatedWorld::from_driver(&conflicting, 17, record.profile).is_err());
+        conflicting.files.remove("/node");
+        conflicting.others.remove("/node/child");
+        conflicting.others.insert("/node".to_string());
+        conflicting.files.insert("/node/child".to_string(), vec![1]);
+        assert!(SimulatedWorld::from_driver(&conflicting, 17, record.profile).is_err());
 
         bytes.pop();
         assert!(

@@ -96,7 +96,7 @@ impl SimulatedWorld {
             directories: self.directories.clone(),
             links: self.links.clone(),
             read_only: self.read_only.clone(),
-            roots: self.roots.clone(),
+            roots: BTreeSet::new(),
             terminals: self.terminals.clone(),
             stdin: Vec::new(),
             env: self.env.clone(),
@@ -107,6 +107,25 @@ impl SimulatedWorld {
             signals: self.signals.clone(),
         };
         if text_world.clone().validate().map_err(RecordError::World)? != text_world {
+            return Err(RecordError::World(
+                "simulated paths must use their canonical rooted names".to_string(),
+            ));
+        }
+        let mut forest_world = text_world;
+        forest_world.files.extend(
+            self.others
+                .iter()
+                .chain(self.links.keys())
+                .map(|path| (path.clone(), String::new())),
+        );
+        forest_world.links.clear();
+        forest_world.roots.clone_from(&self.roots);
+        if forest_world
+            .clone()
+            .validate()
+            .map_err(RecordError::World)?
+            != forest_world
+        {
             return Err(RecordError::World(
                 "simulated paths must use their canonical rooted names".to_string(),
             ));
