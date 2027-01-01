@@ -141,20 +141,21 @@ it ran. Raw samples from one machine do not establish a general latency distribu
 met Tier A on the desktop. On the laptop, [`80cf76c`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/benchmarks/scale/RESULTS.md#candidate-80cf76c-on-the-laptop-reference-machine)
 opened in 7.246 s, inside the original laptop allowance of 7.41 s and above the 5 s reference value.
 
-The [December 30 record](RESULTS.md#stage-0-editor-operations) measures three projects of
-1,002,500 to 1,053,377 lines on the Intel Core i7-10510U machine named in the
-[companion linked run](../LINKED_RESULTS.md). One cold open per shape at `a7b85bfdf` took 37.438 to
-40.887 seconds, within Tier B's 60-second reference. Single no-op edits took 12.664 to
-15.804 ms, one-token edits took 3.839 to 15.081 seconds, completions took 14.841 to
-15.185 seconds, and renames took 18.767 to 25.481 seconds. Those four operations exceed
-Tier B's reference values. Hover took 9.601 to 11.967 ms; the holes shape exceeded the
-10 ms reference. The benchmark process peaked at 7.245 to 8.713 GiB. All eight repeated edits
+The [record retained on January 1, 2027](RESULTS.md#stage-0-editor-operations) measures three projects of
+1,002,500 to 1,053,377 lines on an Intel Core i7-10510U. One cold open per shape at `5fafeda6b`
+took 37.338 to 46.980 seconds, within Tier B's 60-second reference. Single no-op edits took 11.978 to
+17.701 ms, one-token edits took 3.869 to 13.718 seconds, completions took 14.623 to
+25.496 seconds, and renames took 18.301 to 28.766 seconds. Those four operations exceed
+Tier B's reference values. Hover took 10.006 to 11.339 ms, above the 10 ms reference on
+all three shapes. The benchmark process peaked at 7.243 to 8.713 GiB. All eight repeated edits
 and all 32 replies from four clients completed for each shape. Each cold open and named
 editor operation is one sample. The repeated-edit and client percentiles use their
-recorded samples. Timing began with the one-minute host load below 0.3. The
+recorded samples. The initial one-minute host load was 0.28125. The
 retained raw record has SHA-256
-`f3ba356b45259ba6cd59de9c3ee0c2b9d4e6ea33958dca7546a0be6bd85411b5`;
-the generated table names the derived formatter record's digest. These measurements run
+`930564ad6e493084b87029ef5ed74eac3e8409a00ba8365dae0507a2d15f2a2e`;
+the generated tables and [JSON summary](RESULTS.json) name that original digest. All nine
+deliberate cancellation, zero-budget and discard probes preserved the source and revision.
+Workload-operation errors and probe outcomes are reported separately. These measurements run
 the three editor shapes directly; they do not rerun the VM instruction-counter suite.
 Semantic reuse counts and opaque identities come from the integrated checker API. The compiler's independent semantic and rollback controls are separate
 evidence from this latency harness.

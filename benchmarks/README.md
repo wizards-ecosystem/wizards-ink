@@ -23,8 +23,8 @@ python3 benchmarks/run.py results RUN.json   # rewrites that suite's RESULTS.md
 
 ## Measured results
 
-The December 29 linked and runtime runs and the December 30 memory and compiler runs used the same
-Intel Core i7-10510U machine.
+The December 29 linked and runtime runs, December 30 memory run and compiler measurements
+retained on January 1, 2027, used the same Intel Core i7-10510U machine.
 
 - The [linked native results](LINKED_RESULTS.md) cover 19 standalone executables built by
   the self-hosted compiler from `dc80a5f35`. The workloads and harness came from
@@ -32,7 +32,7 @@ Intel Core i7-10510U machine.
 - The [runtime results](runtime/RESULTS.md) compare the bytecode VM with Rust.
   Rust was faster on all eight paired workloads.
 - The [compiler results](scale/RESULTS.md) cover three projects of more than a million
-  lines each. Cold opens at `a7b85bfdf` took 37.438 to 40.887 seconds. Completion and rename exceeded their
+  lines each. Cold opens at `5fafeda6b` took 37.338 to 46.980 seconds. Completion and rename exceeded their
   [reference times](scale/README.md#thresholds).
 
 The [native memory comparison](memory/RESULTS.md) times seven workloads against Go.
@@ -51,5 +51,14 @@ Memory uses `--samples` fresh processes per implementation, each measuring repea
 iterations after one warmup. Compiler timings come from one session per shape with
 eight repeated edits and four concurrent clients. `compare` shows `~` where two ranges overlap. A `RESULTS.md` is generated from a named run and is never
 edited by hand. A release measures nothing: it cites the last quiet-host run by commit.
+
+For a retained compiler collector record, pass the original `record.json` to `results` beside
+its hashed stdout/stderr files, `retention-identity.json`, `retained-build/` and
+`report-method-source.py`. The formatter verifies those retained files and writes
+`scale/RESULTS.md` and its sanitized [JSON summary](scale/RESULTS.json), using the original
+record's hash. The summary carries every workload, operation outcome, deliberate safety probe,
+sample count and table input. It publishes aggregate latencies; raw logs and samples remain
+outside the tree. The recorded date identifies retention, and the initial load observation
+describes the start of collection.
 
 The `linked` suite requires `--time` and a quiet Linux host. Use `--any-load` only when recording a noisy host explicitly. Each group has `--warmups` untimed launches and `--samples` timed launches; `--processes` sets the number of groups. The external JSON record includes every sample, median, range, standard deviation, coefficient of variation, build and execution commands, compiler and executable SHA-256, source and expected-output SHA-256, machine name and CPU affinity. Every time includes process launch. `results` writes `LINKED_RESULTS.md` from the record, showing every measured row and both gains and losses when a reference was supplied. Do not compare these launch times to the `memory` suite's Go reference, which reports internal iteration time after startup.

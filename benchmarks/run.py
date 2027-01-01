@@ -22,6 +22,8 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections import Counter
+from datetime import datetime, timezone
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -530,6 +532,49 @@ def memory_results(run: dict) -> list[str]:
     return lines
 
 
+def scale_outcome(value: dict) -> dict:
+    value = value.get("edit", value)
+    outcome = value.get("outcome", value)
+    result = {"outcome": {key: outcome[key] for key in ("status", "code", "errors", "candidate") if key in outcome}}
+    if "elapsed_ns" in value:
+        result["elapsed_ns"] = value["elapsed_ns"]
+    return result
+
+
+def scale_latency(latency: dict) -> dict:
+    return {key: latency[key] for key in ("minimum_ns", "maximum_ns", "p50_ns", "p95_ns", "p99_ns", "percentile_method")} | {"count": len(latency["samples"])}
+
+
+def scale_clients(clients: dict) -> dict:
+    if "samples" not in clients:
+        return clients
+    completed = sorted(sample["end_to_end_ns"] for sample in clients["samples"] if sample.get("outcome", {}).get("status") == "completed")
+    outcomes = Counter(tuple(sorted(scale_outcome(sample)["outcome"].items())) for sample in clients["samples"])
+    return {key: clients[key] for key in ("clients", "repeats", "wall_ns")} | {
+        "completed": len(completed), "requested": clients["clients"] * clients["repeats"],
+        "latency": {f"p{p}_ns": completed[(len(completed) * p - 1) // 100] for p in (50, 95, 99)} if completed else {},
+        "outcomes": [{"outcome": dict(outcome), "count": count} for outcome, count in sorted(outcomes.items())],
+    }
+
+
+def scale_summary(report: dict) -> dict:
+    result = {key: report[key] for key in ("shape", "status", "lines", "modules", "target_lines", "cold_open_ns", "type_at_ns", "fits_ns", "rename_ns", "format_ns", "peak_rss_bytes")}
+    result.update({key: scale_outcome(report[key]) for key in (
+        "cold_open", "no_op", "implementation_edit", "hover", "completion", "rename", "format", "holes",
+        "exported_type", "semantic_summary", "recursive_component", "import_graph")})
+    result["cancellation"] = {key: report["cancellation"][key] for key in ("answer_after_cancel_ns", "outcome", "ran_ns", "signalled") if key in report["cancellation"]}
+    edits, pairing = report["repeated_edits"], report["prefix_pairing"]
+    result["repeated_edits"] = {"requested": edits["requested"], "successful": edits["successful"], "latency": scale_latency(edits["latency"])}
+    result["prefix_pairing"] = {"status": pairing["status"]}
+    if pairing["status"] == "completed":
+        result["prefix_pairing"].update({key: {"latency": scale_latency(pairing[key]["latency"])} for key in ("expected_type", "prefix_typability")})
+    result["concurrent_clients"] = scale_clients(report["concurrent_clients"])
+    for key, probe in report.items():
+        if key.startswith("candidate_"):
+            result[key] = scale_outcome(probe) | {name: probe[name] for name in ("source_preserved", "revision_preserved")}
+    return result
+
+
 def scale_results(reports: list[dict]) -> list[str]:
     def ms(ns: int) -> str:
         return f"{ns / 1e6:.3f}"
@@ -585,16 +630,15 @@ def scale_results(reports: list[dict]) -> list[str]:
     for report in reports:
         edits = report["repeated_edits"]
         pair = report["prefix_pairing"]
-        clients = report["concurrent_clients"]
-        completed = sorted(s["end_to_end_ns"] for s in clients["samples"] if s.get("outcome", {}).get("status") == "completed")
+        clients = scale_clients(report["concurrent_clients"])
         edit = edits["latency"]
         cells = [
             report["shape"], f"{edits['successful']}/{edits['requested']}",
             f"{ms(edit['p50_ns'])} / {ms(edit['p95_ns'])}" if edits["successful"] else "",
             *(ms(pair[key]["latency"]["p50_ns"]) if pair["status"] == "completed" else pair["status"]
               for key in ("expected_type", "prefix_typability")),
-            str(clients["clients"]), f"{len(completed)}/{clients['clients'] * clients['repeats']}",
-            " / ".join(ms(completed[(len(completed) * p - 1) // 100]) for p in (50, 95)) if completed else "",
+            str(clients["clients"]), f"{clients['completed']}/{clients['requested']}",
+            " / ".join(ms(clients["latency"][f"p{p}_ns"]) for p in (50, 95)) if clients["completed"] else "",
             ms(clients["wall_ns"]),
         ]
         lines.append(f"| {' | '.join(cells)} |")
@@ -611,13 +655,118 @@ def scale_results(reports: list[dict]) -> list[str]:
             cells.append(outcome(report[key].get("edit", report[key])))
         cells.append(outcome(report["import_graph"]))
         lines.append(f"| {' | '.join(cells)} |")
+    probes = [(report["shape"], key, probe) for report in reports for key, probe in report.items() if key.startswith("candidate_")]
+    if probes:
+        lines += [
+            "", "## Deliberate candidate safety probes", "",
+            "Each cancellation, zero-budget refusal and unpublished candidate discard is one deliberate probe. "
+            "These outcomes are separate from workload-operation errors.", "",
+            "| Shape | Probe | Outcome | Elapsed ns | Candidate created | Source preserved | Revision preserved |",
+            "| --- | --- | --- | ---: | --- | --- | --- |",
+        ]
+        for shape, key, probe in probes:
+            status = probe["outcome"]
+            label = status["status"] + (f": {status['code']}" if "code" in status else "")
+            created = str(status["candidate"]).lower() if "candidate" in status else "not reported"
+            lines.append(f"| {shape} | {key} | {label} | {probe['elapsed_ns']} | {created} | {str(probe['source_preserved']).lower()} | {str(probe['revision_preserved']).lower()} |")
     return lines
+
+
+def retained_scale_results(path: Path, run: dict, digest: str) -> int:
+    root = path.parent
+    identity_path = root / "retention-identity.json"
+    identity = json.loads(identity_path.read_bytes())
+
+    def retained(directory: Path, name: str, expected: dict) -> bytes:
+        source = directory / name
+        if Path(name).name != name or source.is_symlink() or not source.is_file():
+            raise BenchError("retained scale evidence differs: " + name)
+        data = source.read_bytes()
+        if {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()} != {key: expected[key] for key in ("bytes", "sha256")}:
+            raise BenchError("retained scale evidence differs: " + name)
+        return data
+
+    if (run["revision"] != identity["sourceCommit"] or run["clean"] != identity["observedSourceClean"]
+            or run["status"] != "measured" or identity["rustVerbose"].splitlines()[0] != run["rust"]):
+        raise BenchError("retained scale source or tool identity differs")
+    raw = {name: retained(root, name, expected) for name, expected in identity["rawFiles"].items()}
+    if identity["rawFiles"][path.name]["sha256"] != digest:
+        raise BenchError("retained scale record differs")
+    build = identity["retainedBuildFiles"]
+    for name, expected in build.items():
+        retained(root / "retained-build", name, expected)
+    if build["scale_bench"]["sha256"] != run["binarySha256"]:
+        raise BenchError("retained scale harness differs")
+    method = (root / "report-method-source.py").read_bytes()
+    method_blob = hashlib.sha1(f"blob {len(method)}\0".encode() + method).hexdigest()
+    if method_blob != identity["sourceBlobs"]["benchmarks/run.py"]:
+        raise BenchError("retained scale report method differs")
+    reports, shapes = [], set()
+    for row in run["rows"]:
+        shape = row["shape"]
+        if not re.fullmatch(r"[a-zA-Z0-9_-]+", shape) or shape in shapes or row["exit"] != 0:
+            raise BenchError("retained scale workload is incomplete or duplicated")
+        shapes.add(shape)
+        for stream in ("stdout", "stderr"):
+            name = f"{shape}.{stream}"
+            if identity["rawFiles"][name]["sha256"] != row[f"{stream}Sha256"]:
+                raise BenchError("retained scale stream identity differs")
+        report = json.loads(raw[f"{shape}.stdout"])
+        if report["shape"] != shape or report["status"] != "measured":
+            raise BenchError("retained scale workload identity differs")
+        reports.append(scale_summary(report) | {"rawStdoutSha256": row["stdoutSha256"], "rawStderrSha256": row["stderrSha256"]})
+    if not reports:
+        raise BenchError("retained scale record has no workloads")
+    observed = datetime.fromisoformat(identity["observedUtc"])
+    if observed.utcoffset() is None:
+        raise BenchError("retained scale observation has no timezone")
+    summary = {
+        "schema": "wizzy.compiler-scale-summary.v1", "sourceCommit": run["revision"], "sourceClean": run["clean"],
+        "evidenceClass": "Rust compiler-service scale harness", "cpu": run["cpu"], "system": run["system"], "rust": run["rust"],
+        "retainedDateUtc": observed.astimezone(timezone.utc).date().isoformat(), "exactStartRecorded": False, "exactEndRecorded": False,
+        "initialOneMinuteLoad": run["initialLoad"][0], "recordSha256": digest, "harnessSha256": run["binarySha256"],
+        "numericPassThreshold": False,
+        "helperSha256": build["helper.py"]["sha256"], "launcherSha256": build["launcher.sh"]["sha256"],
+        "reportMethodSourceSha256": hashlib.sha256(method).hexdigest(), "reportMethodGitBlob": method_blob,
+        "rendererSha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+        "rows": reports,
+        "limits": [
+            "One observation per cold operation and deliberate safety probe; repeated edit and query sample counts are reported per workload.",
+            "Client threads query one serialized compiler-service session; client latency includes queuing.",
+            "The load value is one observation taken before measurement.",
+            "Peak RSS covers the entire benchmark process for each workload.",
+            "The harness measures Rust compiler-service editor operations.",
+            "The date identifies evidence retention; measurement durations are elapsed times.",
+            "Workload-operation outcomes and deliberate candidate safety probes are reported separately.",
+            "SHA-256 commitments identify the retained input and collector files.",
+        ],
+    }
+    lines = [
+        "# Compiler-service scale results", "",
+        f"Rust compiler-service measurements at `{run['revision']}` cover editor operations on {run['cpu']} ({run['system']}, {run['rust']}).", "",
+        "Generated by `benchmarks/run.py results` from the original retained record. Do not edit by hand.",
+        f"Measurements retained on {summary['retainedDateUtc']} UTC; exact start and end times were not recorded.",
+        f"The initial one-minute load was {summary['initialOneMinuteLoad']}; whole-run isolation was not measured.",
+        "The [method](../README.md) describes sampling. The [JSON summary](RESULTS.json) contains the sanitized table inputs and sample counts.", "",
+        f"Record SHA-256 `{digest}`. Harness SHA-256 `{summary['harnessSha256']}`.", "",
+        *scale_results(reports), "",
+        f"Report method: `benchmarks/run.py` at the measured revision, Git blob `{method_blob}`; SHA-256 `{summary['reportMethodSourceSha256']}`.",
+        f"Helper SHA-256 `{summary['helperSha256']}`; launcher SHA-256 `{summary['launcherSha256']}`.",
+        f"Results renderer SHA-256 `{summary['rendererSha256']}`.",
+    ]
+    target = HERE / "scale" / "RESULTS.md"
+    target.with_suffix(".json").write_text(json.dumps(summary, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
+    target.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+    print(f"wrote {target.relative_to(ROOT)} and {target.with_suffix('.json').relative_to(ROOT)}")
+    return 0
 
 
 def results(args: argparse.Namespace) -> int:
     record = Path(args.record).read_bytes()
     run = json.loads(record)
     digest = hashlib.sha256(record).hexdigest()
+    if "suite" not in run:
+        return retained_scale_results(Path(args.record), run, digest)
     if run["suite"] == "linked":
         return linked_results(run, digest)
     target = HERE / {"runtime": "runtime", "memory": "memory", "compiler": "scale"}[run["suite"]] / "RESULTS.md"

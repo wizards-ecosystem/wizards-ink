@@ -1,0 +1,569 @@
+{
+  "cpu": "Intel(R) Core(TM) i7-10510U CPU @ 1.80GHz",
+  "evidenceClass": "Rust compiler-service scale harness",
+  "exactEndRecorded": false,
+  "exactStartRecorded": false,
+  "harnessSha256": "cc00fa756bf388a148a98503147142124bbdec5a010ba573e074c55e560e1eb7",
+  "helperSha256": "96d5fd0ad943e4a62163c818463e662a6951a70e10dcf4911196da0cb3627c87",
+  "initialOneMinuteLoad": 0.28125,
+  "launcherSha256": "a41f1c1ee6efae2e73df55538b7ff55c84bca1077d8aa56f1ebd52f3f32f5ee6",
+  "limits": [
+    "One observation per cold operation and deliberate safety probe; repeated edit and query sample counts are reported per workload.",
+    "Client threads query one serialized compiler-service session; client latency includes queuing.",
+    "The load value is one observation taken before measurement.",
+    "Peak RSS covers the entire benchmark process for each workload.",
+    "The harness measures Rust compiler-service editor operations.",
+    "The date identifies evidence retention; measurement durations are elapsed times.",
+    "Workload-operation outcomes and deliberate candidate safety probes are reported separately.",
+    "SHA-256 commitments identify the retained input and collector files."
+  ],
+  "numericPassThreshold": false,
+  "recordSha256": "930564ad6e493084b87029ef5ed74eac3e8409a00ba8365dae0507a2d15f2a2e",
+  "rendererSha256": "b3a901aba19ebcce40a04785542e3fa7d96cc5fe146b1786115461bcfb446964",
+  "reportMethodGitBlob": "1802c15ed2202de3369b5430f91ea96a2ad767a1",
+  "reportMethodSourceSha256": "dc9476587881a241b57d2db2ce5a1e5bc832d3a97e3bca49046e7ae7c7fa4a53",
+  "retainedDateUtc": "2027-01-01",
+  "rows": [
+    {
+      "cancellation": {
+        "answer_after_cancel_ns": 843784,
+        "outcome": "compiler-cancelled",
+        "ran_ns": 25298615,
+        "signalled": true
+      },
+      "candidate_budget-refused": {
+        "elapsed_ns": 636,
+        "outcome": {
+          "code": "compiler-budget-exceeded",
+          "status": "refused"
+        },
+        "revision_preserved": true,
+        "source_preserved": true
+      },
+      "candidate_cancelled": {
+        "elapsed_ns": 493,
+        "outcome": {
+          "code": "compiler-cancelled",
+          "status": "refused"
+        },
+        "revision_preserved": true,
+        "source_preserved": true
+      },
+      "candidate_discarded": {
+        "elapsed_ns": 390171972,
+        "outcome": {
+          "candidate": true,
+          "status": "discarded"
+        },
+        "revision_preserved": true,
+        "source_preserved": true
+      },
+      "cold_open": {
+        "outcome": {
+          "errors": 0,
+          "status": "completed"
+        }
+      },
+      "cold_open_ns": 37337609300,
+      "completion": {
+        "outcome": {
+          "status": "completed"
+        }
+      },
+      "concurrent_clients": {
+        "clients": 4,
+        "completed": 32,
+        "latency": {
+          "p50_ns": 41100087,
+          "p95_ns": 61451851,
+          "p99_ns": 62117847
+        },
+        "outcomes": [
+          {
+            "count": 32,
+            "outcome": {
+              "status": "completed"
+            }
+          }
+        ],
+        "repeats": 8,
+        "requested": 32,
+        "wall_ns": 335120952
+      },
+      "exported_type": {
+        "elapsed_ns": 13650373624,
+        "outcome": {
+          "errors": 0,
+          "status": "completed"
+        }
+      },
+      "fits_ns": 14623267424,
+      "format": {
+        "outcome": {
+          "status": "completed"
+        }
+      },
+      "format_ns": 40323838,
+      "holes": {
+        "elapsed_ns": 8247830,
+        "outcome": {
+          "status": "completed"
+        }
+      },
+      "hover": {
+        "outcome": {
+          "status": "completed"
+        }
+      },
+      "implementation_edit": {
+        "elapsed_ns": 3869050962,
+        "outcome": {
+          "errors": 0,
+          "status": "completed"
+        }
+      },
+      "import_graph": {
+        "elapsed_ns": 14256797065,
+        "outcome": {
+          "errors": 70,
+          "status": "completed"
+        }
+      },
+      "lines": 1002500,
+      "modules": 796,
+      "no_op": {
+        "elapsed_ns": 11978120,
+        "outcome": {
+          "errors": 0,
+          "status": "completed"
+        }
+      },
+      "peak_rss_bytes": 7777398784,
+      "prefix_pairing": {
+        "expected_type": {
+          "latency": {
+            "count": 8,
+            "maximum_ns": 14680725611,
+            "minimum_ns": 14527736559,
+            "p50_ns": 14598608576,
+            "p95_ns": 14680725611,
+            "p99_ns": 14680725611,
+            "percentile_method": "nearest rank: sorted[ceil(p*N)-1]"
+          }
+        },
+        "prefix_typability": {
+          "latency": {
+            "count": 8,
+            "maximum_ns": 14984694040,
+            "minimum_ns": 14690897940,
+            "p50_ns": 14749535124,
+            "p95_ns": 14984694040,
+            "p99_ns": 14984694040,
+            "percentile_method": "nearest rank: sorted[ceil(p*N)-1]"
+          }
+        },
+        "status": "completed"
+      },
+      "rawStderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "rawStdoutSha256": "faaee3069743de49508eae6f50ce69b3931e8ea5a2eee3098be4981bb5f75942",
+      "recursive_component": {
+        "outcome": {
+          "status": "not-applicable"
+        }
+      },
+      "rename": {
+        "outcome": {
+          "status": "completed"
+        }
+      },
+      "rename_ns": 18300668059,
+      "repeated_edits": {
+        "latency": {
+          "count": 8,
+          "maximum_ns": 4158319942,
+          "minimum_ns": 3929141824,
+          "p50_ns": 3983206367,
+          "p95_ns": 4158319942,
+          "p99_ns": 4158319942,
+          "percentile_method": "nearest rank: sorted[ceil(p*N)-1]"
+        },
+        "requested": 8,
+        "successful": 8
+      },
+      "semantic_summary": {
+        "elapsed_ns": 14323420234,
+        "outcome": {
+          "errors": 70,
+          "status": "completed"
+        }
+      },
+      "shape": "regular",
+      "status": "measured",
+      "target_lines": 1000000,
+      "type_at_ns": 10382811
+    },
+    {
+      "cancellation": {
+        "answer_after_cancel_ns": 311080,
+        "outcome": "compiler-cancelled",
+        "ran_ns": 25369515,
+        "signalled": true
+      },
+      "candidate_budget-refused": {
+        "elapsed_ns": 544,
+        "outcome": {
+          "code": "compiler-budget-exceeded",
+          "status": "refused"
+        },
+        "revision_preserved": true,
+        "source_preserved": true
+      },
+      "candidate_cancelled": {
+        "elapsed_ns": 863,
+        "outcome": {
+          "code": "compiler-cancelled",
+          "status": "refused"
+        },
+        "revision_preserved": true,
+        "source_preserved": true
+      },
+      "candidate_discarded": {
+        "elapsed_ns": 453256032,
+        "outcome": {
+          "candidate": true,
+          "status": "discarded"
+        },
+        "revision_preserved": true,
+        "source_preserved": true
+      },
+      "cold_open": {
+        "outcome": {
+          "errors": 0,
+          "status": "completed"
+        }
+      },
+      "cold_open_ns": 46979857137,
+      "completion": {
+        "outcome": {
+          "status": "completed"
+        }
+      },
+      "concurrent_clients": {
+        "clients": 4,
+        "completed": 32,
+        "latency": {
+          "p50_ns": 28643179,
+          "p95_ns": 31080572,
+          "p99_ns": 34730017
+        },
+        "outcomes": [
+          {
+            "count": 32,
+            "outcome": {
+              "status": "completed"
+            }
+          }
+        ],
+        "repeats": 8,
+        "requested": 32,
+        "wall_ns": 237205757
+      },
+      "exported_type": {
+        "elapsed_ns": 13960659912,
+        "outcome": {
+          "errors": 0,
+          "status": "completed"
+        }
+      },
+      "fits_ns": 25496206082,
+      "format": {
+        "outcome": {
+          "status": "completed"
+        }
+      },
+      "format_ns": 66764464,
+      "holes": {
+        "elapsed_ns": 9210068,
+        "outcome": {
+          "status": "completed"
+        }
+      },
+      "hover": {
+        "outcome": {
+          "status": "completed"
+        }
+      },
+      "implementation_edit": {
+        "elapsed_ns": 5517590674,
+        "outcome": {
+          "errors": 0,
+          "status": "completed"
+        }
+      },
+      "import_graph": {
+        "elapsed_ns": 14362258990,
+        "outcome": {
+          "errors": 0,
+          "status": "completed"
+        }
+      },
+      "lines": 1053377,
+      "modules": 796,
+      "no_op": {
+        "elapsed_ns": 17701221,
+        "outcome": {
+          "errors": 0,
+          "status": "completed"
+        }
+      },
+      "peak_rss_bytes": 9344724992,
+      "prefix_pairing": {
+        "expected_type": {
+          "latency": {
+            "count": 8,
+            "maximum_ns": 25579444730,
+            "minimum_ns": 21493042665,
+            "p50_ns": 21869016223,
+            "p95_ns": 25579444730,
+            "p99_ns": 25579444730,
+            "percentile_method": "nearest rank: sorted[ceil(p*N)-1]"
+          }
+        },
+        "prefix_typability": {
+          "latency": {
+            "count": 8,
+            "maximum_ns": 23719439967,
+            "minimum_ns": 21507384933,
+            "p50_ns": 22025074875,
+            "p95_ns": 23719439967,
+            "p99_ns": 23719439967,
+            "percentile_method": "nearest rank: sorted[ceil(p*N)-1]"
+          }
+        },
+        "status": "completed"
+      },
+      "rawStderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "rawStdoutSha256": "99b99026db2f36e3adecad8f2fbd2fc81e38bd99878acb6c9b790987f2ff485d",
+      "recursive_component": {
+        "elapsed_ns": 4717959097,
+        "outcome": {
+          "errors": 0,
+          "status": "completed"
+        }
+      },
+      "rename": {
+        "outcome": {
+          "status": "completed"
+        }
+      },
+      "rename_ns": 28765647505,
+      "repeated_edits": {
+        "latency": {
+          "count": 8,
+          "maximum_ns": 7458599613,
+          "minimum_ns": 5510445686,
+          "p50_ns": 5580597190,
+          "p95_ns": 7458599613,
+          "p99_ns": 7458599613,
+          "percentile_method": "nearest rank: sorted[ceil(p*N)-1]"
+        },
+        "requested": 8,
+        "successful": 8
+      },
+      "semantic_summary": {
+        "elapsed_ns": 14883124290,
+        "outcome": {
+          "errors": 864,
+          "status": "completed"
+        }
+      },
+      "shape": "irregular",
+      "status": "measured",
+      "target_lines": 1000000,
+      "type_at_ns": 10005721
+    },
+    {
+      "cancellation": {
+        "answer_after_cancel_ns": 451764,
+        "outcome": "compiler-cancelled",
+        "ran_ns": 25169921,
+        "signalled": true
+      },
+      "candidate_budget-refused": {
+        "elapsed_ns": 635,
+        "outcome": {
+          "code": "compiler-budget-exceeded",
+          "status": "refused"
+        },
+        "revision_preserved": true,
+        "source_preserved": true
+      },
+      "candidate_cancelled": {
+        "elapsed_ns": 469,
+        "outcome": {
+          "code": "compiler-cancelled",
+          "status": "refused"
+        },
+        "revision_preserved": true,
+        "source_preserved": true
+      },
+      "candidate_discarded": {
+        "elapsed_ns": 1180698504,
+        "outcome": {
+          "candidate": true,
+          "status": "discarded"
+        },
+        "revision_preserved": true,
+        "source_preserved": true
+      },
+      "cold_open": {
+        "outcome": {
+          "errors": 0,
+          "status": "completed"
+        }
+      },
+      "cold_open_ns": 38039544780,
+      "completion": {
+        "outcome": {
+          "status": "completed"
+        }
+      },
+      "concurrent_clients": {
+        "clients": 4,
+        "completed": 32,
+        "latency": {
+          "p50_ns": 38280911,
+          "p95_ns": 42711294,
+          "p99_ns": 48684103
+        },
+        "outcomes": [
+          {
+            "count": 32,
+            "outcome": {
+              "status": "completed"
+            }
+          }
+        ],
+        "repeats": 8,
+        "requested": 32,
+        "wall_ns": 297384708
+      },
+      "exported_type": {
+        "elapsed_ns": 16282439734,
+        "outcome": {
+          "errors": 0,
+          "status": "completed"
+        }
+      },
+      "fits_ns": 15430950818,
+      "format": {
+        "outcome": {
+          "status": "completed"
+        }
+      },
+      "format_ns": 157608067,
+      "holes": {
+        "elapsed_ns": 5726016810,
+        "outcome": {
+          "status": "completed"
+        }
+      },
+      "hover": {
+        "outcome": {
+          "status": "completed"
+        }
+      },
+      "implementation_edit": {
+        "elapsed_ns": 13718154972,
+        "outcome": {
+          "errors": 0,
+          "status": "completed"
+        }
+      },
+      "import_graph": {
+        "elapsed_ns": 15859145574,
+        "outcome": {
+          "errors": 70,
+          "status": "completed"
+        }
+      },
+      "lines": 1004090,
+      "modules": 796,
+      "no_op": {
+        "elapsed_ns": 14778256,
+        "outcome": {
+          "errors": 0,
+          "status": "completed"
+        }
+      },
+      "peak_rss_bytes": 9355509760,
+      "prefix_pairing": {
+        "expected_type": {
+          "latency": {
+            "count": 8,
+            "maximum_ns": 26061832452,
+            "minimum_ns": 15876972165,
+            "p50_ns": 16548927108,
+            "p95_ns": 26061832452,
+            "p99_ns": 26061832452,
+            "percentile_method": "nearest rank: sorted[ceil(p*N)-1]"
+          }
+        },
+        "prefix_typability": {
+          "latency": {
+            "count": 8,
+            "maximum_ns": 18279000290,
+            "minimum_ns": 16313144492,
+            "p50_ns": 16721728140,
+            "p95_ns": 18279000290,
+            "p99_ns": 18279000290,
+            "percentile_method": "nearest rank: sorted[ceil(p*N)-1]"
+          }
+        },
+        "status": "completed"
+      },
+      "rawStderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "rawStdoutSha256": "4d281eaea59b70723e19368788d17316ed9ed1d38d30cd8649753d2bfad3717b",
+      "recursive_component": {
+        "outcome": {
+          "status": "not-applicable"
+        }
+      },
+      "rename": {
+        "outcome": {
+          "status": "completed"
+        }
+      },
+      "rename_ns": 21006295605,
+      "repeated_edits": {
+        "latency": {
+          "count": 8,
+          "maximum_ns": 15263550188,
+          "minimum_ns": 13934798909,
+          "p50_ns": 14540378360,
+          "p95_ns": 15263550188,
+          "p99_ns": 15263550188,
+          "percentile_method": "nearest rank: sorted[ceil(p*N)-1]"
+        },
+        "requested": 8,
+        "successful": 8
+      },
+      "semantic_summary": {
+        "elapsed_ns": 16129252997,
+        "outcome": {
+          "errors": 70,
+          "status": "completed"
+        }
+      },
+      "shape": "holes",
+      "status": "measured",
+      "target_lines": 1000000,
+      "type_at_ns": 11339229
+    }
+  ],
+  "rust": "rustc 1.97.1 (8bab26f4f 2026-07-14)",
+  "schema": "wizzy.compiler-scale-summary.v1",
+  "sourceClean": true,
+  "sourceCommit": "5fafeda6b4b18364f2736b4b94bb2917f2c8e86e",
+  "system": "Linux-6.12.121+deb13-amd64-x86_64-with-glibc2.41"
+}

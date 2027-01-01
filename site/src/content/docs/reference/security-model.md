@@ -62,9 +62,10 @@ the program that imports it.
 `wzi add` and `wzi update` show, for every package they change, six facts: its declared
 and inferred effects, its native code, its build steps, where it came from, and its tree
 digest. The root `wzi.toml`'s `[policy]` gives declared effects, inferred effects, native
-code, provenance and artifacts `allow`, `warn` or `deny`, defaulting to `warn`. A denied
-change requires an acknowledgment in `wzi.lock` bound to its package, version, fact and
-current digest. Build steps require explicit trust instead of a policy acknowledgment.
+code, provenance and artifacts `allow`, `warn` or `deny`. The first four default to `warn`;
+artifacts defaults to `allow`. A denied change requires an acknowledgment in `wzi.lock`
+bound to its package, version, fact and current digest. Build steps require explicit trust
+instead of a policy acknowledgment.
 `wzi audit` recomputes the facts of every locked package. This is `tested` on Linux against a directory
 registry, which is a local directory. The diff shows authority, not intent, so read the source
 of a release you depend on. The [packages guide](../../guides/packages/)
