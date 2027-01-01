@@ -192,6 +192,11 @@ pub struct StdinRuns {
 }
 
 impl StdinRuns {
+    #[cfg(not(target_family = "wasm"))]
+    pub fn is_pristine(&self) -> bool {
+        self.runs.is_empty() && self.next == 0
+    }
+
     /// A read took `count` octets from the front of standard input; their runs are appended to `taken`.
     pub fn take(&mut self, mut count: usize, taken: &mut Vec<(u64, usize)>) {
         while count > 0 {

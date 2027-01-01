@@ -40,6 +40,18 @@ pub(super) struct Handles {
 }
 
 impl Handles {
+    #[cfg(not(target_family = "wasm"))]
+    pub(super) fn is_pristine(&self) -> bool {
+        self.next == Handle::default()
+            && self.open.is_empty()
+            && self.nodes.is_empty()
+            && self.metadata.is_empty()
+            && self.live_files.is_empty()
+            && self.unlinked_files.is_empty()
+            && self.last_node == 0
+            && self.initial_ms.is_none()
+    }
+
     pub(super) fn open_files(&self) -> usize {
         self.open
             .values()

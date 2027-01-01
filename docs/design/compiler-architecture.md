@@ -415,9 +415,9 @@ scheduler. On return the scheduler delivers cancellation to the root and to the
 current task, including its children. Cleanup stays shielded.
 
 A lock travels as selected package names, versions, artifact names,
-relative paths and SHA-256 digests. A plain launch uses version 1. A separate
-image can bind its lock to the image digest in version 2. A native executable
-with foreign sites uses version 3, which carries just the module names and
+relative paths and SHA-256 digests. A plain launch uses version 4. A separate
+image can bind its lock to the image digest in version 5. A native executable
+with foreign sites uses version 6, which carries just the module names and
 foreign declarations needed to check the lock. Put the locked files at their
 recorded paths under the executable directory and move that tree as a unit.
 The executable checks each digest before `main`. Loading checks it again
@@ -425,6 +425,11 @@ against the bytes used to instantiate the component. On GNU Linux the native loa
 verifies the open file before loading the library. A static musl executable cannot
 open a shared library, so the linker rejects a launch that would open one.
 A closed binding needs no shared library.
+
+The executable comparison wraps a plain or foreign executable record in version
+7 when it embeds a simulation world. That envelope carries the validated initial
+world and FIFO seed; the inner record still determines authority and execution
+limits. Production builds use the plain or foreign record directly.
 
 For output, both frontends pass a validated scalar program to
 [`wizwasm`](../../crates/wizwasm/). It compiles each basic block into a
@@ -1501,15 +1506,23 @@ comparison sweeps these images under the engine settings and the schedules.
 
 The executable comparison builds each selected run program twice from source and
 compares the linked bytes before it starts a process. Each link has its own fresh
-directory. Each executable starts with an empty environment in a fresh directory
-containing only the case's input files and directories. The VM receives the same
-argument vector, including the executable path exactly once. Output, failures and
-exit status must agree. An object refusal or a scripted world without a matching
-standalone fixture fails the check. For the process grant case the test builds a
-Wizzy helper and places it in the working directory. For the revocation case it
-binds a loopback listener before either build and grants only that endpoint. The
-peer waits for the guest to announce revocation before replying. The VM keeps
-its scripted peer and virtual time. Both runs must match the same transcript.
+directory. The native executable embeds the case's initial simulation world and
+FIFO seed in a validated binary launch record. It runs the same simulation driver
+as the VM, including byte-valued files and input, scripted peers and virtual time.
+The executable supplies its actual argument vector to that driver. The VM receives
+the same vector, including the executable path exactly once. Output, failures and
+exit status must agree. An object refusal fails the check.
+
+The comparison also builds production-driver executables for ordinary file and
+input cases and for process and network cases with real host fixtures. Network
+effects require an explicit peer fixture for this additional comparison. Each
+process starts with an empty environment in a fresh directory containing only the
+case's input files and directories. For the process grant case the test builds a
+Wizzy helper and places it there. For the revocation case it binds a loopback
+listener before either build and grants only that endpoint. The peer waits for the
+guest to announce revocation before replying. Both runs must match the same
+transcript. The internal linker API selects a simulated launch; `wzi build` emits
+production-driver executables.
 
 A native host wait keeps the argument window and any inout place owned by the
 suspended frame. The driver sees a snapshot while the operation is pending.

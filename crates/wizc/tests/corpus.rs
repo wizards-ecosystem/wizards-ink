@@ -67,7 +67,7 @@ use wizc::vm;
 use wizcore::{IMPLEMENTED, Rule};
 use wizexec::authority::Allowance;
 use wizexec::authority::Launch;
-use wizexec::authority::record::LaunchRecord;
+use wizexec::authority::record::{ExecutableDriver, LaunchRecord, SimulatedWorld};
 use wizexec::execution::ExecutionProfile;
 use wizexec::interp::heap::RuntimeCounters;
 use wizexec::runtime::{HostOccurrence, ScheduleStrategy, SimulationDriver};
@@ -1960,6 +1960,17 @@ fn executable_against_vm(
     toolchain: &wizgen::Toolchain,
 ) -> Result<(), ExecutableError> {
     let world = standalone_world(case, toolchain)?;
+    let simulated = ExecutableDriver::Simulation {
+        world: Box::new(
+            SimulatedWorld::from_driver(
+                &host(case, scheduled_by(ScheduleStrategy::Fifo)),
+                interp::TEST_SEED,
+                ExecutionProfile::default(),
+            )
+            .map_err(|error| ExecutableError::Failed(error.to_string()))?,
+        ),
+        seed: interp::TEST_SEED,
+    };
     let build = |round| {
         let started = std::time::Instant::now();
         eprintln!("building standalone {} ({round}/2)", case.label);
@@ -1969,7 +1980,27 @@ fn executable_against_vm(
         }
         let mono = mono_of(case, &case.source, &built)
             .map_err(|error| ExecutableError::Failed(format!("no mono image: {error}")))?;
-        let launch = if let StandaloneWorld::Network { listeners, .. } = &world {
+        let launch = derived(&built, &mono);
+        if launch.components().is_none()
+            && mono
+                .bindings
+                .iter()
+                .any(|site| launch.opens(site.module.0, site.item))
+        {
+            return Err(ExecutableError::Unlocked);
+        }
+        eprintln!("linking standalone {} ({round}/2)", case.label);
+        let simulated = link_program_with_driver(toolchain, &launch, &mono, &simulated)?;
+        let production = match &world {
+            None => false,
+            Some(StandaloneWorld::Plain) => !launch
+                .root()
+                .effects()
+                .iter()
+                .any(|effect| effect.starts_with("net.")),
+            Some(StandaloneWorld::Process(..) | StandaloneWorld::Network { .. }) => true,
+        };
+        let production_launch = if let Some(StandaloneWorld::Network { listeners, .. }) = &world {
             let mut grants = vec!["io".into(), "time".into()];
             for listener in listeners {
                 grants.push(format!(
@@ -1982,41 +2013,34 @@ fn executable_against_vm(
             Launch::derive(&mono, &allowance)
                 .map_err(|error| ExecutableError::Failed(format!("loopback launch: {error:?}")))?
         } else {
-            derived(&built, &mono)
+            launch
         };
-        if launch.components().is_none()
-            && mono
-                .bindings
-                .iter()
-                .any(|site| launch.opens(site.module.0, site.item))
-        {
-            return Err(ExecutableError::Unlocked);
-        }
-        eprintln!("linking standalone {} ({round}/2)", case.label);
-        let bytes = link_program(toolchain, &launch, &mono)?;
+        let production = production
+            .then(|| link_program(toolchain, &production_launch, &mono))
+            .transpose()?;
         eprintln!(
             "built standalone {} ({round}/2) in {:.2}s",
             case.label,
             started.elapsed().as_secs_f64()
         );
-        Ok((built, bytes))
+        Ok((built, (simulated, production)))
     };
     let (_, first) = build(1)?;
     let (built, second) =
         build(2).map_err(|error| ExecutableError::Failed(format!("second build: {error:?}")))?;
     if first != second {
-        let at = first
-            .iter()
-            .zip(&second)
-            .position(|(a, b)| a != b)
-            .unwrap_or(first.len().min(second.len()));
         return Err(ExecutableError::Failed(format!(
-            "two builds differ at byte {at} ({} and {} bytes)",
-            first.len(),
-            second.len()
+            "two standalone builds differ for {}",
+            case.label
         )));
     }
-    compare_executable(case, toolchain, &built, &second, world).map(drop)
+    eprintln!("comparing standalone simulation {}", case.label);
+    compare_executable(case, toolchain, &built, &second.0, StandaloneWorld::Plain)?;
+    if let Some((production, world)) = second.1.zip(world) {
+        eprintln!("comparing standalone production {}", case.label);
+        compare_executable(case, toolchain, &built, &production, world)?;
+    }
+    Ok(())
 }
 
 fn link_program(
@@ -2024,11 +2048,20 @@ fn link_program(
     launch: &Launch,
     mono: &Program,
 ) -> Result<Vec<u8>, ExecutableError> {
+    link_program_with_driver(toolchain, launch, mono, &ExecutableDriver::Production)
+}
+
+fn link_program_with_driver(
+    toolchain: &wizgen::Toolchain,
+    launch: &Launch,
+    mono: &Program,
+    driver: &ExecutableDriver,
+) -> Result<Vec<u8>, ExecutableError> {
     let record = wizexec::authority::record::LaunchRecord {
         launch: launch.clone(),
         profile: ExecutionProfile::default(),
     };
-    let object = wizgen::object(mono, &record, toolchain.target())
+    let object = wizgen::object_with_driver(mono, &record, toolchain.target(), driver)
         .map_err(|why| ExecutableError::Refused(refused_classes(&why)))?;
     wizgen::link(toolchain, &object).map_err(ExecutableError::Failed)
 }
@@ -2193,28 +2226,24 @@ const CANCELLATION_ACK: &str = "finish\n";
 fn standalone_world<'case>(
     case: &'case Case,
     toolchain: &wizgen::Toolchain,
-) -> Result<StandaloneWorld<'case>, ExecutableError> {
+) -> Result<Option<StandaloneWorld<'case>>, ExecutableError> {
     let world = &case.world;
     if world.processes.is_empty() && world.network == wizexec::runtime::ScriptedNetwork::default() {
-        return Ok(StandaloneWorld::Plain);
+        return Ok(Some(StandaloneWorld::Plain));
     }
-    let unsupported =
-        || ExecutableError::Failed("no standalone fixture for the scripted world".to_string());
     if let [child] = world.processes.as_slice()
         && world.network == wizexec::runtime::ScriptedNetwork::default()
     {
-        let name = child
-            .exe
-            .strip_prefix("./")
-            .filter(|name| {
-                !name.is_empty()
-                    && name
-                        .bytes()
-                        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
-            })
-            .ok_or_else(unsupported)?;
+        let Some(name) = child.exe.strip_prefix("./").filter(|name| {
+            !name.is_empty()
+                && name
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+        }) else {
+            return Ok(None);
+        };
         let [stdout] = child.stdout.as_slice() else {
-            return Err(unsupported());
+            return Ok(None);
         };
         if child.code != 0
             || child.pid != 0
@@ -2225,7 +2254,7 @@ fn standalone_world<'case>(
                 .bytes()
                 .all(|byte| byte.is_ascii_alphanumeric() || byte == b' ')
         {
-            return Err(unsupported());
+            return Ok(None);
         }
         let file = format!("{name}{}", toolchain.target().executable_suffix());
         let source =
@@ -2243,7 +2272,7 @@ fn standalone_world<'case>(
         let mono = vm::compile_mono(&checked, &units)
             .map_err(|error| ExecutableError::Failed(error.to_string()))?;
         let bytes = link_program(toolchain, &Launch::unflagged_for(&mono), &mono)?;
-        return Ok(StandaloneWorld::Process(file, bytes));
+        return Ok(Some(StandaloneWorld::Process(file, bytes)));
     }
     if let [server] = world.network.servers.as_slice()
         && let [response] = server.response.as_slice()
@@ -2258,17 +2287,19 @@ fn standalone_world<'case>(
         let (action, tail) = match case.label.as_str() {
             PARKED_READ_CASE => (NetworkAction::Reply(response.as_bytes()), ""),
             CANCELLED_READ_CASE => (NetworkAction::AwaitEof, CANCELLATION_ACK),
-            _ => return Err(unsupported()),
+            _ => return Ok(None),
         };
         if case.stdin != format!("{}\n{}\n{tail}", server.address, server.port).as_bytes() {
-            return Err(unsupported());
+            return Err(ExecutableError::Failed(
+                "the network fixture does not match its recorded input".to_string(),
+            ));
         }
         let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))?;
         listener.set_nonblocking(true)?;
-        return Ok(StandaloneWorld::Network {
+        return Ok(Some(StandaloneWorld::Network {
             listeners: vec![listener],
             action,
-        });
+        }));
     }
     if case.label == HTTP_HEADERS_CASE
         && world.processes.is_empty()
@@ -2287,7 +2318,9 @@ fn standalone_world<'case>(
                 || server.refuse
                 || server.delay_ms != 0
             {
-                return Err(unsupported());
+                return Err(ExecutableError::Failed(
+                    "the network fixture needs distinct, immediate loopback peers".to_string(),
+                ));
             }
             input.push_str(&server.port.to_string());
             input.push('\n');
@@ -2297,14 +2330,16 @@ fn standalone_world<'case>(
             responses.push(server.response.as_slice());
         }
         if case.stdin != input.as_bytes() {
-            return Err(unsupported());
+            return Err(ExecutableError::Failed(
+                "the network fixture does not match its recorded input".to_string(),
+            ));
         }
-        return Ok(StandaloneWorld::Network {
+        return Ok(Some(StandaloneWorld::Network {
             listeners,
             action: NetworkAction::Replies(responses),
-        });
+        }));
     }
-    Err(unsupported())
+    Ok(None)
 }
 
 fn write_executable(path: &Path, bytes: &[u8]) {

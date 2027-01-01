@@ -1,7 +1,7 @@
 use cranelift::module::{DataDescription, Module};
 use std::collections::{BTreeMap, BTreeSet};
 use std::mem::offset_of;
-use wizexec::authority::record::{ForeignPolicy, LaunchRecord, VerifiedLaunch};
+use wizexec::authority::record::{ExecutableDriver, ForeignPolicy, LaunchRecord, VerifiedLaunch};
 use wizexec::compiled::abi::Launch;
 use wizexec::compiled::sites::{Name, Site};
 use wizir::code::{BodyId, Op, Program};
@@ -16,6 +16,15 @@ pub fn object(
     record: &LaunchRecord,
     target: Target,
 ) -> Result<NativeObject, String> {
+    object_with_driver(program, record, target, &ExecutableDriver::Production)
+}
+
+pub fn object_with_driver(
+    program: &Program,
+    record: &LaunchRecord,
+    target: Target,
+    driver: &ExecutableDriver,
+) -> Result<NativeObject, String> {
     let policy = if target == Target::LinuxMusl {
         ForeignPolicy::ComponentsOnly
     } else {
@@ -28,7 +37,7 @@ pub fn object(
     let verified =
         VerifiedLaunch::new(program, &record.launch).map_err(|error| error.to_string())?;
     let record = verified
-        .encode(record.profile, policy)
+        .encode_with_driver(record.profile, policy, driver)
         .map_err(|error| format!("cannot build an executable: {error}"))?;
     let mut module = object_module(target)?;
     let code = lower(verified, &mut module, super::Placement::Linked)?;

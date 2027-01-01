@@ -42,6 +42,18 @@ pub(super) struct State {
     streams: BTreeMap<Handle, Stream>,
 }
 
+impl State {
+    #[cfg(not(target_family = "wasm"))]
+    pub(super) fn is_pristine(&self) -> bool {
+        self.resolutions.is_empty()
+            && self.reached.is_empty()
+            && self.taken.is_empty()
+            && self.next_port == 0
+            && self.listeners.is_empty()
+            && self.streams.is_empty()
+    }
+}
+
 /// Whether a listener bound at `bound` hears a connection to `address`: the same address, or a loopback one when it is bound to its family's unspecified address.
 fn hears(bound: IpAddr, address: IpAddr) -> bool {
     let any = bound.is_unspecified() && bound.is_ipv4() == address.is_ipv4();

@@ -4,7 +4,7 @@ mod object;
 mod report;
 
 pub use link::{Target, Toolchain, link};
-pub use lower::object;
+pub use lower::{object, object_with_driver};
 pub use object::NativeObject;
 
 use std::mem;

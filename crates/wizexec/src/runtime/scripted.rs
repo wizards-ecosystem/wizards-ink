@@ -115,6 +115,17 @@ pub(super) struct State {
 }
 
 impl State {
+    #[cfg(not(target_family = "wasm"))]
+    pub(super) fn is_pristine(&self) -> bool {
+        self.next_op == 0
+            && self.next_handle == Handle::default()
+            && self.spawned == 0
+            && self.used.is_empty()
+            && self.children.is_empty()
+            && self.pipes.is_empty()
+            && self.outstanding.is_empty()
+    }
+
     pub(super) fn outstanding(&self) -> usize {
         self.outstanding.len()
     }

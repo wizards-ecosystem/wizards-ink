@@ -2,6 +2,8 @@ pub mod files;
 pub mod host;
 pub mod network;
 pub mod observations;
+pub mod world;
+pub use world::{SimulationWorld, WorldError};
 mod scripted;
 mod simulated;
 mod simulated_net;
@@ -1150,6 +1152,45 @@ impl SimulationDriver {
             last_task: None,
             lowest_priority: u64::MAX,
         }
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn can_snapshot_initial_world(&self, seed: u64, profile: ExecutionProfile) -> bool {
+        self.seed == seed
+            && self.profile == profile
+            && matches!(&self.strategy, ScheduleStrategy::Fifo)
+            && self.stdin_runs.is_pristine()
+            && self.stdout.is_empty()
+            && self.stderr.is_empty()
+            && self.monotonic_ms == 0
+            && self.handles.is_pristine()
+            && self.scripted.is_pristine()
+            && self.simulated_net.is_pristine()
+            && !self.admission_refused
+            && self.entropy_rng == (self.seed ^ 0xA076_1D64_78BD_642F)
+            && self.secrets_rng == (self.seed ^ SECRETS_STREAM)
+            && self.schedule_rng == (self.seed ^ SCHEDULE_STREAM)
+            && self.trace.is_empty()
+            && self.exits.is_empty()
+            && self.delegations == 0
+            && self.decisions.is_empty()
+            && self.replay_at == 0
+            && self.expected_effects.is_none()
+            && self.expected_reads.is_none()
+            && self.replay_read_at == 0
+            && self.divergence.is_none()
+            && self.faults.is_empty()
+            && self.fault_counts.is_empty()
+            && self.host_occurrences.is_empty()
+            && self.host_counts.is_empty()
+            && self.fault_files.is_none()
+            && self.fault_stdin.is_none()
+            && self.fault_now_ms.is_none()
+            && self.task_priorities.is_empty()
+            && self.pct_changes.is_empty()
+            && !self.pct_planned
+            && self.last_task.is_none()
+            && self.lowest_priority == u64::MAX
     }
 
     /// Standard output as text, with any byte that is not UTF-8 shown as U+FFFD.

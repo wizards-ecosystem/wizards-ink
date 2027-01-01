@@ -32,7 +32,7 @@ mod static_data;
 mod tables;
 mod tasks;
 mod text;
-pub use standalone::object;
+pub use standalone::{object, object_with_driver};
 mod typing;
 mod unwind;
 mod vacancy;

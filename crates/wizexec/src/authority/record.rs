@@ -29,6 +29,23 @@ pub const VERSION: u32 = 4;
 const FOREIGN_VERSION: u32 = 5;
 #[cfg(not(target_family = "wasm"))]
 const EXECUTABLE_VERSION: u32 = 6;
+#[cfg(not(target_family = "wasm"))]
+const SIMULATION_EXECUTABLE_VERSION: u32 = 7;
+#[cfg(not(target_family = "wasm"))]
+mod simulation;
+#[cfg(not(target_family = "wasm"))]
+pub use simulation::SimulatedWorld;
+
+#[cfg(not(target_family = "wasm"))]
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub enum ExecutableDriver {
+    #[default]
+    Production,
+    Simulation {
+        world: Box<SimulatedWorld>,
+        seed: u64,
+    },
+}
 
 /// The foreign authority a build or runtime can enforce.
 #[cfg(not(target_family = "wasm"))]
@@ -57,6 +74,8 @@ pub enum RecordError {
     Image(wizir::image::ImageError),
     #[cfg(not(target_family = "wasm"))]
     Foreign(&'static str),
+    #[cfg(not(target_family = "wasm"))]
+    World(String),
 }
 
 impl fmt::Display for RecordError {
@@ -76,6 +95,8 @@ impl fmt::Display for RecordError {
             Self::Image(error) => write!(formatter, "{error}"),
             #[cfg(not(target_family = "wasm"))]
             Self::Foreign(reason) => write!(formatter, "invalid foreign launch: {reason}"),
+            #[cfg(not(target_family = "wasm"))]
+            Self::World(reason) => write!(formatter, "invalid simulated launch: {reason}"),
         }
     }
 }
@@ -207,6 +228,32 @@ impl<'program> VerifiedLaunch<'program> {
         record.write_foreign(&mut out)?;
         Ok(out)
     }
+
+    pub fn encode_with_driver(
+        &self,
+        profile: ExecutionProfile,
+        policy: ForeignPolicy,
+        driver: &ExecutableDriver,
+    ) -> Result<Vec<u8>, RecordError> {
+        let base = self.encode(profile, policy)?;
+        let ExecutableDriver::Simulation { world, seed } = driver else {
+            return Ok(base);
+        };
+        if !world.matches_launch(*seed, profile) {
+            return Err(RecordError::World(
+                "simulation seed or execution profile differs from its snapshot".to_string(),
+            ));
+        }
+        let world = simulation::encode(world)?;
+        let mut out = MAGIC.to_vec();
+        out.extend_from_slice(&SIMULATION_EXECUTABLE_VERSION.to_le_bytes());
+        put_len(&mut out, base.len());
+        out.extend_from_slice(&base);
+        out.extend_from_slice(&seed.to_le_bytes());
+        put_len(&mut out, world.len());
+        out.extend_from_slice(&world);
+        Ok(out)
+    }
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -271,6 +318,42 @@ impl LaunchRecord {
             }
             _ => Err(reader.error("a launch record version this runtime does not read")),
         }
+    }
+
+    pub fn decode_executable_with_driver(
+        bytes: &[u8],
+        policy: ForeignPolicy,
+        trusted_root: impl FnOnce() -> Option<PathBuf>,
+    ) -> Result<(Self, wizir::image::Declarations, ExecutableDriver), RecordError> {
+        if bytes.get(MAGIC.len()..MAGIC.len() + 4)
+            != Some(SIMULATION_EXECUTABLE_VERSION.to_le_bytes().as_slice())
+        {
+            let (record, declarations) = Self::decode_executable(bytes, policy, trusted_root)?;
+            return Ok((record, declarations, ExecutableDriver::Production));
+        }
+        let mut reader = Reader { bytes, at: 0 };
+        if reader.version()? != SIMULATION_EXECUTABLE_VERSION {
+            return Err(reader.error("a launch record version this runtime does not read"));
+        }
+        let base = reader.blob()?;
+        let seed = reader.u64()?;
+        let world = reader.blob()?;
+        reader.end()?;
+        if base.get(MAGIC.len()..MAGIC.len() + 4)
+            == Some(SIMULATION_EXECUTABLE_VERSION.to_le_bytes().as_slice())
+        {
+            return Err(reader.error("nested simulated launches are not allowed"));
+        }
+        let (record, declarations) = Self::decode_executable(base, policy, trusted_root)?;
+        let world = simulation::decode(world, seed, record.profile)?;
+        Ok((
+            record,
+            declarations,
+            ExecutableDriver::Simulation {
+                world: Box::new(world),
+                seed,
+            },
+        ))
     }
 
     fn selected_for(
@@ -671,9 +754,11 @@ impl Reader<'_> {
         self.at += len;
         Ok(text.to_string())
     }
+}
 
-    #[cfg(not(target_family = "wasm"))]
-    fn blob(&mut self) -> Result<&[u8], RecordError> {
+#[cfg(not(target_family = "wasm"))]
+impl<'bytes> Reader<'bytes> {
+    fn blob(&mut self) -> Result<&'bytes [u8], RecordError> {
         let len = self.u32()? as usize;
         let bytes = self
             .bytes
@@ -781,6 +866,82 @@ mod tests {
         let mut obsolete = bytes.to_vec();
         obsolete[8] = 1;
         assert!(LaunchRecord::decode(&obsolete).is_err());
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn simulated_executable_records_preserve_binary_inputs_and_refuse_malformed_worlds() {
+        use crate::runtime::{RuntimeDriver, ScheduleStrategy, SimulationDriver};
+
+        let record = plain();
+        let mut driver = SimulationDriver::with_profile(17, record.profile);
+        driver.strategy = ScheduleStrategy::Fifo;
+        driver.roots.insert("/".to_string());
+        driver.files.insert("/bytes".to_string(), vec![0, 255, 13]);
+        driver.stdin = [0, 255, 10].into_iter().collect();
+        driver.args.push("source-side argv".to_string());
+        let world = SimulatedWorld::from_driver(&driver, 17, record.profile).unwrap();
+        let encoded_world = simulation::encode(&world).unwrap();
+        let base = record.encode().unwrap();
+        let mut bytes = MAGIC.to_vec();
+        bytes.extend_from_slice(&SIMULATION_EXECUTABLE_VERSION.to_le_bytes());
+        put_len(&mut bytes, base.len());
+        bytes.extend_from_slice(&base);
+        bytes.extend_from_slice(&17u64.to_le_bytes());
+        put_len(&mut bytes, encoded_world.len());
+        bytes.extend_from_slice(&encoded_world);
+
+        let (decoded, declarations, decoded_driver) = LaunchRecord::decode_executable_with_driver(
+            &bytes,
+            ForeignPolicy::BindingsAndComponents,
+            || None,
+        )
+        .unwrap();
+        assert_eq!(decoded, record);
+        assert!(declarations.modules.is_empty());
+        assert!(declarations.bindings.is_empty());
+        assert!(declarations.components.is_empty());
+        assert_eq!(
+            decoded_driver,
+            ExecutableDriver::Simulation {
+                world: Box::new(world.clone()),
+                seed: 17
+            }
+        );
+        let restored = world.driver(vec!["/actual/program".into()]);
+        assert_eq!(restored.files["/bytes"].as_slice(), &[0, 255, 13]);
+        assert_eq!(
+            restored.stdin.into_iter().collect::<Vec<_>>(),
+            vec![0, 255, 10]
+        );
+        assert_eq!(restored.args, vec!["/actual/program".to_string()]);
+        assert!(SimulatedWorld::from_driver(&driver, 18, record.profile).is_err());
+        let other_profile = ExecutionOptions {
+            max_call_depth: 43,
+            max_memory: 8192,
+        }
+        .validate()
+        .unwrap();
+        assert!(SimulatedWorld::from_driver(&driver, 17, other_profile).is_err());
+        RuntimeDriver::stdout(&mut driver, b"partial output").unwrap();
+        assert!(SimulatedWorld::from_driver(&driver, 17, record.profile).is_err());
+
+        bytes.pop();
+        assert!(
+            LaunchRecord::decode_executable_with_driver(
+                &bytes,
+                ForeignPolicy::BindingsAndComponents,
+                || None,
+            )
+            .is_err()
+        );
+
+        let entry_end = 4 + 4 + "/bytes".len() + 4 + 3;
+        let mut duplicate = 2u32.to_le_bytes().to_vec();
+        duplicate.extend_from_slice(&encoded_world[4..entry_end]);
+        duplicate.extend_from_slice(&encoded_world[4..entry_end]);
+        duplicate.extend_from_slice(&encoded_world[entry_end..]);
+        assert!(simulation::decode(&duplicate, 17, record.profile).is_err());
     }
 
     #[cfg(not(target_family = "wasm"))]

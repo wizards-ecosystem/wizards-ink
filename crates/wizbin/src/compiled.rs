@@ -2,7 +2,7 @@ use std::ffi::{c_char, c_int};
 use std::io::{Stderr, Write};
 use std::slice;
 
-use wizexec::authority::record::{ForeignPolicy, LaunchRecord};
+use wizexec::authority::record::{ExecutableDriver, ForeignPolicy, LaunchRecord};
 use wizexec::compiled::abi::Launch;
 use wizexec::compiled::foreign::Support;
 use wizexec::compiled::sites;
@@ -38,12 +38,6 @@ pub unsafe fn entry(
         Ok(args) => args,
         Err(error) => return refused(&mut stderr, error),
     };
-    if let Err(error) = signals::install() {
-        return refused(
-            &mut stderr,
-            &format!("signal handlers: {}", wizexec::io::io_reason(&error)),
-        );
-    }
     let mut stdout = Guest::new(std::io::stdout());
     // SAFETY: The launch descriptor and its table are immutable data from this object.
     let (header, table) = unsafe {
@@ -57,13 +51,13 @@ pub unsafe fn entry(
     } else {
         ForeignPolicy::BindingsAndComponents
     };
-    let decoded = LaunchRecord::decode_executable(record, policy, || {
+    let decoded = LaunchRecord::decode_executable_with_driver(record, policy, || {
         std::env::current_exe()
             .ok()?
             .parent()
             .map(std::path::Path::to_owned)
     });
-    let (record, declarations) = match decoded {
+    let (record, declarations, driver) = match decoded {
         Ok(decoded) => decoded,
         Err(error) => return refused(&mut stderr, &error.to_string()),
     };
@@ -73,27 +67,43 @@ pub unsafe fn entry(
             "the selected runtime does not support components",
         );
     }
-    // SAFETY: All code and data came from the same verified program.
-    let result = unsafe {
-        let mut driver = ProductionDriver::on(
-            args,
-            fresh_seed(),
-            Sink::attached(&mut stdout, &std::io::stdout()),
-            Sink::attached(&mut stderr, &std::io::stderr()),
-        );
-        start::run(
-            start::Image {
-                entry: header.entry,
-                table,
-                frame: header.frame,
-                constants: header.constants,
-                launch: &record.launch,
-                declarations: &declarations,
-                components,
-            },
-            record.profile,
-            &mut driver,
-        )
+    let image = start::Image {
+        entry: header.entry,
+        table,
+        frame: header.frame,
+        constants: header.constants,
+        launch: &record.launch,
+        declarations: &declarations,
+        components,
+    };
+    let result = match driver {
+        ExecutableDriver::Production => {
+            if let Err(error) = signals::install() {
+                return refused(
+                    &mut stderr,
+                    &format!("signal handlers: {}", wizexec::io::io_reason(&error)),
+                );
+            }
+            let mut driver = ProductionDriver::on(
+                args,
+                fresh_seed(),
+                Sink::attached(&mut stdout, &std::io::stdout()),
+                Sink::attached(&mut stderr, &std::io::stderr()),
+            );
+            // SAFETY: All code and data came from the same verified program.
+            unsafe { start::run(image, record.profile, &mut driver) }
+        }
+        ExecutableDriver::Simulation { world, .. } => {
+            let mut driver = world.driver(args);
+            // SAFETY: All code and data came from the same verified program.
+            let result = unsafe { start::run(image, record.profile, &mut driver) };
+            if stdout.write_all(&driver.stdout).is_err()
+                || stderr.write_all(driver.stderr.as_bytes()).is_err()
+            {
+                return c_int::from(stdout.closed().or(stderr.closed()).unwrap_or(1));
+            }
+            result
+        }
     };
     let ended = match result {
         Ok(ended) => ended,
