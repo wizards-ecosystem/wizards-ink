@@ -337,7 +337,7 @@ ASAN_ENV = (
 
 ASAN_CORPUS: Command = (
     "cargo", NIGHTLY, "test", "-Zbuild-std", "--target", "x86_64-unknown-linux-gnu",
-    "-p", "wizc", "--locked", "--test", "corpus",
+    "-p", "wizc", "--locked", "--profile", "fuzz", "--test", "corpus",
 )
 ASAN: tuple[Command, ...] = (
     ("env", *ASAN_ENV, *ASAN_CORPUS),
@@ -902,7 +902,7 @@ def bootstrap(args: argparse.Namespace) -> int:
 def generations(args: argparse.Namespace) -> int:
     out = args.retained.resolve()
     runner = (
-        (*ASAN_ENV, *ASAN_CORPUS, "--profile", "fuzz") if args.asan
+        (*ASAN_ENV, *ASAN_CORPUS) if args.asan
         else (*TEST, "--workspace", "--test", "corpus")
     )
     part = (f"WIZZY_PART={args.part}",) if args.part else ()

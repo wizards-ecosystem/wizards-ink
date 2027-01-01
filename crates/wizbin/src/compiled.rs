@@ -98,6 +98,7 @@ pub unsafe fn entry(
             // SAFETY: All code and data came from the same verified program.
             let result = unsafe { start::run(image, record.profile, &mut driver) };
             if stdout.write_all(&driver.stdout).is_err()
+                || stdout.flush().is_err()
                 || stderr.write_all(driver.stderr.as_bytes()).is_err()
             {
                 return c_int::from(stdout.closed().or(stderr.closed()).unwrap_or(1));
