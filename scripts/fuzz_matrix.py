@@ -25,8 +25,12 @@ DEFAULT_CORPUS = Path.home() / "wizzy-fuzz-corpus"
 BUILD_SECONDS = 3600
 KILL_SLACK_SECONDS = 120
 CMIN_SECONDS = 1800
+# A failed check is a Rust panic, which exits with this code; on its own AFL counts only signals as crashes.
+PANIC_EXIT_CODE = "101"
 ENV = {
     **os.environ,
+    "AFL_CRASH_EXITCODE": PANIC_EXIT_CODE,
+    "AFL_CRASHING_SEEDS_AS_NEW_CRASH": "1",
     "AFL_NO_UI": "1",
     "AFL_NO_AFFINITY": "1",
     "AFL_SKIP_CPUFREQ": "1",

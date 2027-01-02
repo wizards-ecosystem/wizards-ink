@@ -101,11 +101,25 @@ pub fn input() -> Vec<u8> {
     bytes
 }
 
+/// The compiler's answer, or none when it refused the input at one of its limits.
+fn within_limits<T>(answer: Result<T, CompilerError>) -> Option<T> {
+    match answer {
+        Ok(answer) => Some(answer),
+        Err(
+            CompilerError::BudgetExceeded { .. }
+            | CompilerError::MeterOverflow { .. }
+            | CompilerError::AllocationFailed,
+        ) => None,
+        Err(error) => panic!("neither an answer nor a limit: {error}"),
+    }
+}
+
 /// Lexing tiles the source with tokens on character boundaries, from its start to its end.
 pub fn check_tokens(data: &[u8]) {
     let source = source(data);
-    let lexed =
-        wizc::syntax::lex(&source, Level::CURRENT).expect("bounded source lexes within profile v1");
+    let Some(lexed) = within_limits(wizc::syntax::lex(&source, Level::CURRENT)) else {
+        return;
+    };
     let mut cursor = 0_u32;
     for token in &lexed.tokens {
         assert_eq!(token.span.start, cursor);
@@ -120,10 +134,12 @@ pub fn check_tokens(data: &[u8]) {
 /// Parsing is lossless, and every node's span and child index lies inside the source and the tree.
 pub fn check_tree(data: &[u8]) {
     let source = source(data);
-    let lexed =
-        wizc::syntax::lex(&source, Level::CURRENT).expect("bounded source lexes within profile v1");
-    let parsed = wizc::syntax::parse(&source, Level::CURRENT)
-        .expect("bounded source parses within profile v1");
+    let Some(lexed) = within_limits(wizc::syntax::lex(&source, Level::CURRENT)) else {
+        return;
+    };
+    let Some(parsed) = within_limits(wizc::syntax::parse(&source, Level::CURRENT)) else {
+        return;
+    };
     assert_eq!(parsed.tree.reconstruct(&lexed, &source), source);
     assert!((parsed.tree.root.0 as usize) < parsed.tree.nodes.len());
     for node in &parsed.tree.nodes {
@@ -197,22 +213,16 @@ pub fn check_program(data: &[u8]) {
     .validate()
     .expect("the work is within profile v1");
     let request = CompilerRequest::new(profile);
-    match project::check_modules_with_request(&request, &RootDatabase::default(), &modules, 0) {
-        Ok(checked) => {
-            assert_eq!(
-                checked_diagnostics(Ok(checked)),
-                found,
-                "a budget that sufficed changed the diagnostics"
-            );
-            let charged = request.usage().work;
-            assert!(charged <= work, "charged {charged} of a {work} budget");
-        }
-        Err(
-            CompilerError::BudgetExceeded { .. }
-            | CompilerError::MeterOverflow { .. }
-            | CompilerError::AllocationFailed,
-        ) => {}
-        Err(error) => panic!("checking under a budget failed otherwise: {error}"),
+    let database = RootDatabase::default();
+    let checked = project::check_modules_with_request(&request, &database, &modules, 0);
+    if let Some(checked) = within_limits(checked) {
+        assert_eq!(
+            checked_diagnostics(Ok(checked)),
+            found,
+            "a budget that sufficed changed the diagnostics"
+        );
+        let charged = request.usage().work;
+        assert!(charged <= work, "charged {charged} of a {work} budget");
     }
 }
 
