@@ -347,7 +347,7 @@ ASAN: tuple[Command, ...] = (
 # Exercise the counted objects and their cleanup directly, without entering generated code.
 MIRI_TEST: Command = (
     "cargo", NIGHTLY, "miri", "test", "-p", "wizgen", "--test", "object", "--locked",
-    "--", "--exact", "a_refused_copy_preserves_owners_and_closes_nested_resources_newest_first",
+    "--", "--exact", "--nocapture", "a_refused_copy_preserves_owners_and_closes_nested_resources_newest_first",
     "a_bridged_call_converts_its_values_and_closes_them_when_one_is_refused",
 )
 MIRI: tuple[Command, ...] = (
@@ -586,7 +586,7 @@ def bootstrap_job(evidence: Path, _: Path) -> tuple[Command, ...]:
 
 
 # Under the sanitizer the comparison runs in parts, to stay inside a hosted runner's six hours.
-ASAN_PARTS = 3
+ASAN_PARTS = 6
 
 
 def sanitized_part(part: int, evidence: Path, temporary: Path) -> tuple[Command, ...]:

@@ -846,7 +846,7 @@ impl Generations<'_> {
     }
 }
 
-/// `WIZZY_PART=K/N` as K, from 0, and N: a run compares every Nth case from the Kth, so the N runs compare each case once.
+/// `WIZZY_PART=K/N` selects index K-1 modulo N from ordinary cases and four compiler work units.
 fn part() -> Option<(usize, usize)> {
     let wanted = std::env::var("WIZZY_PART").ok()?;
     let (part, parts) = wanted
@@ -855,6 +855,23 @@ fn part() -> Option<(usize, usize)> {
         .filter(|(part, parts)| (1..=*parts).contains(part))
         .unwrap_or_else(|| panic!("WIZZY_PART={wanted} is not K/N"));
     Some((part - 1, parts))
+}
+
+#[derive(Clone, Copy, Debug)]
+enum CompilerWork {
+    Formatting,
+    Diagnostics,
+    Image,
+    Behavior,
+}
+
+impl CompilerWork {
+    const ALL: [Self; 4] = [
+        Self::Formatting,
+        Self::Diagnostics,
+        Self::Image,
+        Self::Behavior,
+    ];
 }
 
 #[test]
@@ -940,39 +957,57 @@ fn retained_generations_compare_corpus() {
     };
     let (skipped, parts) = part().unwrap_or((0, 1));
     let whole = parts == 1 && std::env::var_os("WIZZY_CASES").is_none();
-    let chosen: Vec<_> = cases()
-        .into_iter()
-        .filter(|case| selected(&case.label))
-        .skip(skipped)
-        .step_by(parts)
-        .collect();
-    require_selection(chosen.len());
-    assert!(!chosen.is_empty(), "no corpus cases");
+    let mut chosen = Vec::new();
+    let mut compiler = None;
+    let mut compiler_work = Vec::new();
+    let mut index = 0;
+    for case in cases().into_iter().filter(|case| selected(&case.label)) {
+        if case.label == "compiler" {
+            for work in CompilerWork::ALL {
+                if index % parts == skipped {
+                    compiler_work.push(work);
+                }
+                index += 1;
+            }
+            assert!(compiler.replace(case).is_none(), "duplicate compiler case");
+        } else {
+            if index % parts == skipped {
+                chosen.push(case);
+            }
+            index += 1;
+        }
+    }
+    let work_count = chosen.len() + compiler_work.len();
+    require_selection(work_count);
+    assert!(work_count != 0, "no corpus work units");
     let tally = Mutex::new(OracleTally::new());
-    let mut failures = on_workers_where(
-        &chosen,
-        1,
-        |case| case.label != "compiler",
-        |case| generations.case(case, &tally),
-    );
+    let mut failures =
+        on_workers_where(&chosen, 1, |_| true, |case| generations.case(case, &tally));
     // Give the largest compilation the machine to itself.
-    failures.extend(on_workers_where(
-        &chosen,
-        1,
-        |case| case.label == "compiler",
-        |case| generations.compiler(case, &sources, &b_image, &tally),
-    ));
+    for &work in &compiler_work {
+        let case = compiler
+            .as_ref()
+            .expect("selected compiler work has a case");
+        failures.extend(on_workers_where(
+            std::slice::from_ref(case),
+            1,
+            |_| true,
+            |case| generations.compiler(case, &sources, &b_image, &tally, work),
+        ));
+    }
     peaks.report();
     if whole {
-        assert!(chosen.iter().any(|case| case.label == "compiler"));
+        assert!(compiler.is_some());
+        assert_eq!(compiler_work.len(), CompilerWork::ALL.len());
         failures.extend(tally.into_inner().unwrap().summary(true));
         sweep.finish(&mut failures);
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
     let projects = chosen.iter().filter(|case| case.project.is_some()).count();
     eprintln!(
-        "compared {} single files and {projects} projects or refusals{}",
+        "compared {} single files and {projects} projects or refusals, plus {} compiler work units{}",
         chosen.len() - projects,
+        compiler_work.len(),
         if whole { "" } else { " (filtered)" }
     );
 }
@@ -1000,38 +1035,56 @@ impl Generations<'_> {
         sources: &[PathBuf],
         retained: &Path,
         tally: &Mutex<OracleTally>,
+        work: CompilerWork,
     ) -> Vec<String> {
-        eprintln!("comparing the compiler on its own sources");
-        for path in sources {
-            eprintln!("comparing compiler formatting {}", path.display());
-            let source = fs::read_to_string(path).unwrap();
-            let formatted = wizc::fmt::format(&source).expect("stage 0 formats the compiler");
-            let actual = self.compare(source.as_bytes(), &["internal", "fmt"], 0);
-            compare(&path.display().to_string(), formatted.as_bytes(), &actual);
+        eprintln!("comparing compiler {work:?}");
+        match work {
+            CompilerWork::Formatting => {
+                for path in sources {
+                    eprintln!("comparing compiler formatting {}", path.display());
+                    let source = fs::read_to_string(path).unwrap();
+                    let formatted =
+                        wizc::fmt::format(&source).expect("stage 0 formats the compiler");
+                    let actual = self.compare(source.as_bytes(), &["internal", "fmt"], 0);
+                    compare(&path.display().to_string(), formatted.as_bytes(), &actual);
+                }
+            }
+            CompilerWork::Diagnostics | CompilerWork::Image => {
+                let mut files = self.host.clone();
+                seed_tree(&self.directory.join("compiler"), self.directory, &mut files);
+                let compiler = Generations {
+                    host: &files,
+                    ..*self
+                };
+                match work {
+                    CompilerWork::Diagnostics => {
+                        let mut check = SELF_BUILD.to_vec();
+                        check[1] = "project-check";
+                        check.extend(["--format", "json", "--deny-warnings"]);
+                        compiler.diagnostics(b"", &check, &[]);
+                    }
+                    CompilerWork::Image => {
+                        let (image, counters) = measured(|| compiler.compare(b"", &SELF_BUILD, 0));
+                        self.peaks
+                            .record("self-build-vm", "B-building-C", &counters);
+                        compare(
+                            "self-compilation and B",
+                            &fs::read(retained).unwrap(),
+                            &image,
+                        );
+                    }
+                    CompilerWork::Formatting | CompilerWork::Behavior => unreachable!(),
+                }
+            }
+            CompilerWork::Behavior => {
+                let built = built_of(case, Some(&self.directory.join("compiler")))
+                    .expect("stage 0 builds the compiler");
+                let expected = wizc::api::diagnostics_of(&built.modules, &built.checked).unwrap();
+                assert!(expected.is_empty(), "stage 0 diagnostics: {expected:?}");
+                return self.compare_built(case, built, &fs::read(retained).unwrap(), tally);
+            }
         }
-        let mut files = self.host.clone();
-        seed_tree(&self.directory.join("compiler"), self.directory, &mut files);
-        let compiler = Generations {
-            host: &files,
-            ..*self
-        };
-        let mut check = SELF_BUILD.to_vec();
-        check[1] = "project-check";
-        check.extend(["--format", "json", "--deny-warnings"]);
-        compiler.diagnostics(b"", &check, &[]);
-        let (image, counters) = measured(|| compiler.compare(b"", &SELF_BUILD, 0));
-        self.peaks
-            .record("self-build-vm", "B-building-C", &counters);
-        compare(
-            "self-compilation and B",
-            &fs::read(retained).unwrap(),
-            &image,
-        );
-        let built = built_of(case, Some(&self.directory.join("compiler")))
-            .expect("stage 0 builds the compiler");
-        let expected = wizc::api::diagnostics_of(&built.modules, &built.checked).unwrap();
-        assert!(expected.is_empty(), "stage 0 diagnostics: {expected:?}");
-        self.compare_built(case, built, &image, tally)
+        Vec::new()
     }
 
     fn diagnostics(&self, source: &[u8], args: &[&str], expected: &[wizc::api::FileDiagnostic]) {

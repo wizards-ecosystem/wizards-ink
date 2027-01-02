@@ -167,12 +167,14 @@ fn a_refused_copy_preserves_owners_and_closes_nested_resources_newest_first() {
     let bytes = |id| u64::from(layouts.layout(id).object_size);
     let limit = bytes(pair) + 2 * bytes(ticket) + bytes(text) + 2 * bytes(record);
     let memory = RefCell::new(Objects::new(data.table(), limit));
+    eprintln!("refused copy: setup complete");
     let failure = enter(
         &memory,
         ExecutionProfile::default(),
         0,
         &mut wizexec::runtime::SimulationDriver::new(0),
         |ctx| {
+            eprintln!("refused copy: entered");
             // SAFETY: Each allocation is within the budget up to the deliberately refused
             // copy. Every initialized child transfers one count to the containing object.
             unsafe {
@@ -194,15 +196,20 @@ fn a_refused_copy_preserves_owners_and_closes_nested_resources_newest_first() {
                 assert!(!value.is_null());
                 value.add(1).cast::<*mut Text>().write(string);
                 (*value).count.set(3);
+                eprintln!("refused copy: allocations complete");
                 let copy = wizzy_separate(ctx, value);
                 assert!(!copy.is_null() && copy != value);
+                eprintln!("refused copy: first copy complete");
                 assert!(wizzy_separate(ctx, value).is_null());
                 assert_eq!((*value).count.get(), 2);
                 assert_eq!((*string).header.count.get(), 2);
+                eprintln!("refused copy: refusal observed");
                 for owner in [copy, value, value] {
                     assert_eq!(wizzy_cleanup(ctx, owner), 0);
                 }
+                eprintln!("refused copy: owners cleaned");
                 assert_eq!(wizzy_cleanup(ctx, tickets), UNWINDING);
+                eprintln!("refused copy: nested cleanup complete");
                 wizzy_suppress(ctx);
                 UNWINDING
             }
@@ -223,6 +230,7 @@ fn a_refused_copy_preserves_owners_and_closes_nested_resources_newest_first() {
     let stats = memory.borrow().stats();
     assert_eq!(stats.live, 0);
     assert_eq!(stats.frees, stats.allocations);
+    eprintln!("refused copy: final assertions complete");
 }
 
 #[test]
