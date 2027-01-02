@@ -549,8 +549,7 @@ impl<'source, M: Budget> Lexer<'source, '_, M> {
         let mut diagnostic =
             self.diagnostic("no-block-comments", span, format_args!("{message}"))?;
         let text = span.text(self.source);
-        let rest = self.rest();
-        let after = scan::trim(self.meter, &rest[..scan::line_end(self.meter, rest, 0)?])?;
+        let after = scan::next_on_line(self.meter, self.rest())?;
         // `//` runs to the end of the line, so it can stand for the comment only where no code follows.
         if closed
             && scan::line_end(self.meter, text, 0)? == text.len()
@@ -826,8 +825,7 @@ impl<'source, M: Budget> Lexer<'source, '_, M> {
     }
 
     fn semicolon(&mut self, start: u32) -> Result<(), CompilerError> {
-        let rest = self.rest();
-        let after = scan::trim(self.meter, &rest[..scan::line_end(self.meter, rest, 0)?])?;
+        let after = scan::next_on_line(self.meter, self.rest())?;
         // Removed before more code on its line, it would join two statements.
         let ends_statement = after.is_empty()
             || scan::starts_with(self.meter, after, "//")?

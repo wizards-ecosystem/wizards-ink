@@ -81,6 +81,24 @@ pub(crate) fn line_end(
     Ok(offset)
 }
 
+/// `text` from the first character on its line that is no space, or nothing when none is left.
+pub(crate) fn next_on_line<'text>(
+    meter: &(impl Budget + ?Sized),
+    text: &'text str,
+) -> Result<&'text str, CompilerError> {
+    let mut start = 0;
+    while let Some(character) = character(meter, text, start)? {
+        if matches!(character, '\n' | '\r') {
+            return Ok("");
+        }
+        if !character.is_whitespace() {
+            break;
+        }
+        start += character.len_utf8();
+    }
+    Ok(&text[start..])
+}
+
 pub(crate) fn trim<'text>(
     meter: &(impl Budget + ?Sized),
     text: &'text str,
